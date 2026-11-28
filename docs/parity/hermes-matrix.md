@@ -1,3 +1,7 @@
+## Accept bounded ACP embedded text resources (2026-11-28)
+
+ACP prompts can include embedded `text/plain` resources, limited by the 8,000-byte combined context and explicit per-field bounds. The adapter marks content as untrusted and never fetches its URI; blobs and other embedded MIME types are refused. This advances the programmatic-interface row while leaving audio, embedded binary media and wider host/server capabilities open. ACP and Hermes parity remain **partial**; remaining microphone verification is deferred until final acceptance as requested.
+
 ## Verify bounded ACP image prompts on hosted Windows CI (2026-11-28)
 
 Exact-source Windows workflow [46179783561](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46179783561) passed on `8cb1809205dc001643b266fc47f6846258a6bc38`: **1,898 passed, 50 skipped**, and the official A2A SDK and process-recovery acceptance steps passed. Docker, WSL and installer jobs were skipped for this source change. This hosted source evidence covers the ACP image/resource-link slice; packaged ACP media handling and broader programmatic-interface behavior remain open, so ACP/Hermes parity remains **partial**.
