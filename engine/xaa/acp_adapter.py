@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import ipaddress
 import json
 import logging
 import os
 import re
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal, cast
 from urllib.parse import quote, urlsplit
@@ -34,6 +37,7 @@ from acp.schema import (
     ContentToolCallContent,
     Implementation,
     ListSessionsResponse,
+    PromptCapabilities,
     SessionCapabilities,
     SessionCloseCapabilities,
     SessionInfo,
@@ -61,6 +65,10 @@ _TERMINAL_STATES = {
     "waiting_for_approval",
     "paused",
 }
+_MAX_ACP_PROMPT_BYTES = 8_000
+_MAX_ACP_IMAGE_BYTES = 3 * 1024 * 1024
+_MAX_ACP_IMAGE_BASE64_BYTES = 4 * 1024 * 1024
+_ACP_IMAGE_MEDIA_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
 
 
 class _ACPInitializeResponse(InitializeResponse):
@@ -120,21 +128,132 @@ def validate_local_api_url(value: str) -> str:
     return value.rstrip("/")
 
 
-def _text_from_prompt(prompt: list[Any]) -> str:
+def _prompt_field(block: object, name: str, alias: str | None = None) -> object:
+    if isinstance(block, Mapping):
+        values = cast(Mapping[str, object], block)
+        if alias is not None and alias in values:
+            return values[alias]
+        return values.get(name)
+    return cast(object, getattr(block, name, None))
+
+
+def _prompt_content(prompt: Sequence[object]) -> tuple[str, str | None, str | None]:
+    if not prompt or len(prompt) > 32:
+        raise RequestError(-32602, "ACP prompts must contain between 1 and 32 content blocks.")
     chunks: list[str] = []
+    image_data_url: str | None = None
+    image_media_type: str | None = None
     for block in prompt:
-        value = (
-            cast(dict[str, Any], block).get("text")
-            if isinstance(block, dict)
-            else getattr(block, "text", None)
+        kind = _prompt_field(block, "type")
+        value = _prompt_field(block, "text")
+        if (kind is None or kind == "text") and isinstance(value, str):
+            try:
+                if len(value.encode("utf-8")) > _MAX_ACP_PROMPT_BYTES:
+                    raise RequestError(
+                        -32602, "An ACP text block exceeds the 8,000-byte prompt limit."
+                    )
+            except UnicodeEncodeError:
+                raise RequestError(-32602, "ACP prompt text must be valid UTF-8.") from None
+            chunks.append(value)
+            continue
+        if kind == "image":
+            if image_data_url is not None:
+                raise RequestError(-32602, "Attach at most one image to an ACP prompt.")
+            data = _prompt_field(block, "data")
+            media_type = _prompt_field(block, "mime_type", "mimeType")
+            uri = _prompt_field(block, "uri")
+            if uri is not None:
+                raise RequestError(
+                    -32602, "ACP image URIs are not fetched; send a bounded inline image instead."
+                )
+            if not isinstance(media_type, str) or media_type.lower() not in _ACP_IMAGE_MEDIA_TYPES:
+                raise RequestError(
+                    -32602, "ACP images must use PNG, JPEG, GIF or WebP media types."
+                )
+            if not isinstance(data, str) or len(data) > _MAX_ACP_IMAGE_BASE64_BYTES:
+                raise RequestError(-32602, "ACP image data must be no larger than 3 MiB.")
+            try:
+                encoded_size = len(data.encode("ascii"))
+                raw = base64.b64decode(data, validate=True)
+            except (UnicodeEncodeError, ValueError, binascii.Error):
+                raise RequestError(-32602, "ACP image data must be valid base64.") from None
+            if (
+                encoded_size > _MAX_ACP_IMAGE_BASE64_BYTES
+                or not raw
+                or len(raw) > _MAX_ACP_IMAGE_BYTES
+                or base64.b64encode(raw).decode("ascii") != data
+            ):
+                raise RequestError(-32602, "ACP image data must be between 1 byte and 3 MiB.")
+            image_media_type = media_type.lower()
+            image_data_url = f"data:{image_media_type};base64,{data}"
+            continue
+        if kind == "resource_link":
+            name, uri = _prompt_field(block, "name"), _prompt_field(block, "uri")
+            title = _prompt_field(block, "title")
+            description = _prompt_field(block, "description")
+            media_type = _prompt_field(block, "mime_type", "mimeType")
+            if (
+                not isinstance(name, str)
+                or not name.strip()
+                or not isinstance(uri, str)
+                or not uri.strip()
+                or (title is not None and not isinstance(title, str))
+                or (description is not None and not isinstance(description, str))
+                or (media_type is not None and not isinstance(media_type, str))
+            ):
+                raise RequestError(
+                    -32602, "ACP resource links exceed the supported metadata limits."
+                )
+            try:
+                if (
+                    len(name.encode("utf-8")) > 256
+                    or len(uri.encode("utf-8")) > 2048
+                    or (title is not None and len(title.encode("utf-8")) > 256)
+                    or (description is not None and len(description.encode("utf-8")) > 2000)
+                    or (media_type is not None and len(media_type.encode("utf-8")) > 128)
+                ):
+                    raise RequestError(
+                        -32602, "ACP resource links exceed the supported metadata limits."
+                    )
+            except UnicodeEncodeError:
+                raise RequestError(
+                    -32602, "ACP resource link metadata must be valid UTF-8."
+                ) from None
+            details: dict[str, str] = {"name": name.strip(), "uri": uri.strip()}
+            if isinstance(title, str) and title:
+                details["title"] = title.strip()
+            if isinstance(media_type, str) and media_type:
+                details["mime_type"] = media_type.strip()
+            if isinstance(description, str) and description:
+                details["description"] = description.strip()
+            chunks.append(
+                "[Untrusted ACP resource link reference; X.A.A. did not fetch it]\n"
+                + json.dumps(details, ensure_ascii=False, separators=(",", ":"))
+            )
+            continue
+        raise RequestError(
+            -32602,
+            "This X.A.A. ACP integration accepts text, inline images and resource links only.",
         )
-        if not isinstance(value, str):
-            raise RequestError(-32602, "This X.A.A. ACP integration currently accepts text only.")
-        chunks.append(value)
     text = "\n".join(chunks).strip()
-    if not text or len(text.encode("utf-8")) > 2_000:
-        raise RequestError(-32602, "Prompt text must contain 1–2,000 UTF-8 bytes.")
-    return text
+    if not text and image_data_url is not None:
+        text = "Inspect the attached image."
+    try:
+        text_size = len(text.encode("utf-8"))
+    except UnicodeEncodeError:
+        raise RequestError(-32602, "ACP prompt text must be valid UTF-8.") from None
+    if not text or text_size > _MAX_ACP_PROMPT_BYTES:
+        raise RequestError(-32602, "Prompt text and resource links must total 1–8,000 UTF-8 bytes.")
+    return text, image_data_url, image_media_type
+
+
+def _saved_prompt_text(text: str, image_media_type: str | None) -> str:
+    if image_media_type is None:
+        return text
+    return (
+        f"{text}\n\n[Image attachment ({image_media_type}) was supplied to this run; "
+        "it is not included in later ACP turn context. Resend it for visual follow-up.]"
+    )
 
 
 def _chat_transcript(record: dict[str, Any]) -> list[tuple[str, str]]:
@@ -228,6 +347,7 @@ class XaaAcpAgent:
             ),
             agent_capabilities=AgentCapabilities(
                 load_session=True,
+                prompt_capabilities=PromptCapabilities(image=True),
                 session_capabilities=SessionCapabilities(
                     close=SessionCloseCapabilities(), list=SessionListCapabilities()
                 ),
@@ -364,7 +484,7 @@ class XaaAcpAgent:
             raise RequestError(-32602, "ACP session does not belong to this X.A.A. process.")
         if session_id in self._active_runs:
             raise RequestError(-32602, "This ACP session already has an active run.")
-        current = _text_from_prompt(prompt)
+        current, image_data_url, image_media_type = _prompt_content(prompt)
         self._pending_sessions.add(session_id)
         try:
             session_response = await self._client.get(f"/chat/sessions/{session_id}")
@@ -387,6 +507,7 @@ class XaaAcpAgent:
                 "/runs",
                 json={
                     "objective": _conversation_objective(transcript, current),
+                    "image": image_data_url,
                     "model": self.model,
                     "workspace": str(self.workspace),
                     "mode": self.mode,
@@ -411,7 +532,7 @@ class XaaAcpAgent:
                             "model": self.model,
                             "workspace": str(self.workspace),
                             "mode": self.mode,
-                            "user_message": current,
+                            "user_message": _saved_prompt_text(current, image_media_type),
                             "assistant_message": answer[:16_000],
                         },
                     )

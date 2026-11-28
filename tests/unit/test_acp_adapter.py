@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import os
 import socket
 import sys
@@ -10,11 +11,13 @@ from typing import Any, cast
 import httpx
 import pytest
 import uvicorn
-from acp import PROTOCOL_VERSION, spawn_agent_process, text_block
+from acp import PROTOCOL_VERSION, image_block, spawn_agent_process, text_block
+from acp.exceptions import RequestError
 from acp.interfaces import Client
+from acp.schema import ResourceContentBlock
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
-from xaa.acp_adapter import XaaAcpAgent, validate_local_api_url
+from xaa.acp_adapter import XaaAcpAgent, _prompt_content, validate_local_api_url
 from xaa.cli import _resolve_api_token, _resolve_api_url
 from xaa.credentials import API_LAUNCH_TOKEN_PROFILE, API_LAUNCH_URL_PROFILE
 from xaa.version import APP_VERSION
@@ -251,12 +254,114 @@ async def test_acp_initialize_advertises_stable_session_delete(tmp_path: Path) -
             mode="json", by_alias=True, exclude_none=True, exclude_unset=True
         )
         assert encoded["agentCapabilities"]["sessionCapabilities"]["delete"] == {}
+        assert encoded["agentCapabilities"]["promptCapabilities"]["image"] is True
     finally:
         await agent.aclose()
 
 
 @pytest.mark.asyncio
-async def test_acp_stdio_delegates_two_turns_to_authenticated_run_api(tmp_path: Path) -> None:
+async def test_acp_inline_image_is_forwarded_to_durable_run_and_not_lost_silently(
+    tmp_path: Path,
+) -> None:
+    app, state = _api_fixture(tmp_path.resolve())
+    api_url = "http://127.0.0.1:43210"
+    client = httpx.AsyncClient(
+        base_url=api_url,
+        headers={"Authorization": f"Bearer {TOKEN}"},
+        transport=httpx.ASGITransport(app=app),
+    )
+    agent = XaaAcpAgent(
+        api_url=api_url,
+        api_token=TOKEN,
+        model="fixture-model",
+        workspace=tmp_path.resolve(),
+        mode="observe",
+        client=client,
+    )
+    agent.on_connect(cast(Client, UpdateSink()))
+    try:
+        session = await agent.new_session(cwd=str(tmp_path.resolve()), mcp_servers=[])
+        png = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ipk0AAAAASUVORK5CYII="
+        )
+        encoded = base64.b64encode(png).decode("ascii")
+        response = await agent.prompt(
+            prompt=[text_block("What is in this picture?"), image_block(encoded, "image/png")],
+            session_id=session.session_id,
+        )
+    finally:
+        await client.aclose()
+
+    assert response.stop_reason == "end_turn"
+    assert state["requests"][0]["objective"] == "What is in this picture?"
+    assert state["requests"][0]["image"] == f"data:image/png;base64,{encoded}"
+    saved_user_message = state["sessions"][session.session_id]["messages"][0]["content"]
+    assert "What is in this picture?" in saved_user_message
+    assert "image/png" in saved_user_message
+    assert "not included in later ACP turn context" in saved_user_message
+
+
+def test_acp_resource_links_are_untrusted_references_and_are_not_fetched() -> None:
+    text, image_url, media_type = _prompt_content(
+        [
+            text_block("Summarize the linked page."),
+            ResourceContentBlock(
+                type="resource_link",
+                name="page",
+                title="Example",
+                uri="https://example.invalid/reference",
+                description="Fixture reference only.",
+                mimeType="text/html",
+            ),
+        ]
+    )
+    assert "Summarize the linked page." in text
+    assert "[Untrusted ACP resource link reference; X.A.A. did not fetch it]" in text
+    assert "https://example.invalid/reference" in text
+    assert image_url is None
+    assert media_type is None
+
+
+def test_acp_rejects_an_image_over_the_three_mib_limit() -> None:
+    oversized = base64.b64encode(b"x" * (3 * 1024 * 1024 + 1)).decode("ascii")
+    with pytest.raises(RequestError):
+        _prompt_content([image_block(oversized, "image/png")])
+
+
+def test_acp_bounds_combined_resource_link_context() -> None:
+    prompt = [
+        ResourceContentBlock(
+            type="resource_link",
+            name=f"page-{index}",
+            uri=f"https://example.invalid/{index}",
+            description="x" * 1950,
+        )
+        for index in range(4)
+    ]
+    with pytest.raises(RequestError):
+        _prompt_content(prompt)
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        [image_block("not-base64", "image/png")],
+        [image_block("aGVsbG8=", "image/png", uri="https://example.invalid/image.png")],
+        [image_block("aGVsbG8=", "image/svg+xml")],
+        [image_block("aGVsbG8=", "image/png"), image_block("aGVsbG8=", "image/jpeg")],
+        [{"type": "audio", "data": "AA==", "mimeType": "audio/wav"}],
+        [{"type": [], "text": "invalid discriminator"}],
+    ],
+)
+def test_acp_rejects_invalid_or_unsupported_prompt_media(prompt: list[Any]) -> None:
+    with pytest.raises(RequestError):
+        _prompt_content(prompt)
+
+
+@pytest.mark.asyncio
+async def test_acp_stdio_delegates_image_and_two_turns_to_authenticated_run_api(
+    tmp_path: Path,
+) -> None:
     app, state = _api_fixture(tmp_path.resolve())
     state["run_events"]["run-1"] = [
         {
@@ -367,13 +472,25 @@ async def test_acp_stdio_delegates_two_turns_to_authenticated_run_api(tmp_path: 
             assert initialized.protocol_version == PROTOCOL_VERSION
             assert initialized.agent_info is not None
             assert initialized.agent_info.version == APP_VERSION
+            assert initialized.agent_capabilities is not None
+            assert initialized.agent_capabilities.prompt_capabilities is not None
+            assert initialized.agent_capabilities.prompt_capabilities.image is True
             session = await connection.new_session(cwd=str(tmp_path.resolve()), mcp_servers=[])
+            png = base64.b64encode(
+                base64.b64decode(
+                    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ipk0AAAAASUVORK5CYII="
+                )
+            ).decode("ascii")
             first = await connection.prompt(
-                session_id=session.session_id, prompt=[text_block("Read the project status.")]
+                session_id=session.session_id,
+                prompt=[text_block("What is in this picture?"), image_block(png, "image/png")],
             )
+            assert state["requests"][0]["image"] == f"data:image/png;base64,{png}"
             second = await connection.prompt(
                 session_id=session.session_id, prompt=[text_block("Now summarize that again.")]
             )
+            assert state["requests"][1]["image"] is None
+            assert "not included in later ACP turn context" in state["requests"][1]["objective"]
             closed = await connection.close_session(session_id=session.session_id)
             assert closed is not None
 
@@ -434,8 +551,12 @@ async def test_acp_stdio_delegates_two_turns_to_authenticated_run_api(tmp_path: 
             cancelled_prompt = await asyncio.wait_for(active_prompt, timeout=5)
             assert cancelled_prompt.stop_reason == "cancelled"
         assert third.stop_reason == "end_turn"
+        image_turn_note = (
+            "What is in this picture?\n\n[Image attachment (image/png) was supplied to this run; "
+            "it is not included in later ACP turn context. Resend it for visual follow-up.]"
+        )
         assert [text for _, text in replay_sink.updates] == [
-            "Read the project status.",
+            image_turn_note,
             "Fixture answer for run-1",
             "Now summarize that again.",
             "Fixture answer for run-2",
@@ -452,7 +573,8 @@ async def test_acp_stdio_delegates_two_turns_to_authenticated_run_api(tmp_path: 
         assert all(item["model"] == "fixture-model" for item in state["requests"])
         assert all(item["workspace"] == str(tmp_path.resolve()) for item in state["requests"])
         assert all(item["mode"] == "observe" for item in state["requests"])
-        assert "Read the project status." in state["requests"][1]["objective"]
+        assert "What is in this picture?" in state["requests"][1]["objective"]
+        assert "not included in later ACP turn context" in state["requests"][1]["objective"]
         assert "Now summarize that again." in state["requests"][1]["objective"]
         assert "Now summarize that again." in state["requests"][2]["objective"]
         assert saved_messages[-2]["content"] == "Continue after restart."
