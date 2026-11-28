@@ -1,3 +1,7 @@
+## Accept embedded ACP image resources through the managed image path (2026-11-28)
+
+ACP now accepts one embedded PNG/JPEG/GIF/WebP blob alongside text resources and inline images. Its base64 is canonical and bounded to 3 MiB; supplied URIs remain metadata and are never fetched. The resource is labeled as untrusted visual input, and its image bytes are not stored in later ACP turn context. The official SDK stdio flow now sends an embedded image and embedded text through the authenticated run API; focused adapter coverage passes (**22 tests**) with Ruff and strict Pyright. Other blobs, unsupported media, audio and microphone acceptance remain deferred; broader ACP/Hermes parity remains partial.
+
 ## Verify embedded ACP text resources on the hosted Windows source gate (2026-11-28)
 
 Manual source acceptance [46183396404](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46183396404) passed on `2b3b0ffdf74d638c27fc88a8dba320bebdec5b2a`: **1,902 passed, 50 skipped**, with repository Ruff, formatting, strict Pyright, API/TypeScript contracts, the official A2A SDK check, and specialist/Telegram/schedule process-recovery checks all green. This run included only synthetic Telegram speech acceptance; no physical microphone was used. Docker, WSL and installer jobs were skipped. The earlier push run stopped at a 30-second timeout in the long procedure browser scenario; that scenario now has a 60-second budget and passed locally and in the hosted source run. ACP remains partial; packaged ACP media handling and wider protocol behavior remain open.

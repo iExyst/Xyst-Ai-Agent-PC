@@ -137,6 +137,27 @@ def _prompt_field(block: object, name: str, alias: str | None = None) -> object:
     return cast(object, getattr(block, name, None))
 
 
+def _acp_image_data_url(data: object, media_type: object) -> tuple[str, str]:
+    if not isinstance(media_type, str) or media_type.lower() not in _ACP_IMAGE_MEDIA_TYPES:
+        raise RequestError(-32602, "ACP images must use PNG, JPEG, GIF or WebP media types.")
+    if not isinstance(data, str) or len(data) > _MAX_ACP_IMAGE_BASE64_BYTES:
+        raise RequestError(-32602, "ACP image data must be no larger than 3 MiB.")
+    try:
+        encoded_size = len(data.encode("ascii"))
+        raw = base64.b64decode(data, validate=True)
+    except (UnicodeEncodeError, ValueError, binascii.Error):
+        raise RequestError(-32602, "ACP image data must be valid base64.") from None
+    if (
+        encoded_size > _MAX_ACP_IMAGE_BASE64_BYTES
+        or not raw
+        or len(raw) > _MAX_ACP_IMAGE_BYTES
+        or base64.b64encode(raw).decode("ascii") != data
+    ):
+        raise RequestError(-32602, "ACP image data must be between 1 byte and 3 MiB.")
+    normalized_type = media_type.lower()
+    return f"data:{normalized_type};base64,{data}", normalized_type
+
+
 def _prompt_content(prompt: Sequence[object]) -> tuple[str, str | None, str | None]:
     if not prompt or len(prompt) > 32:
         raise RequestError(-32602, "ACP prompts must contain between 1 and 32 content blocks.")
@@ -166,26 +187,7 @@ def _prompt_content(prompt: Sequence[object]) -> tuple[str, str | None, str | No
                 raise RequestError(
                     -32602, "ACP image URIs are not fetched; send a bounded inline image instead."
                 )
-            if not isinstance(media_type, str) or media_type.lower() not in _ACP_IMAGE_MEDIA_TYPES:
-                raise RequestError(
-                    -32602, "ACP images must use PNG, JPEG, GIF or WebP media types."
-                )
-            if not isinstance(data, str) or len(data) > _MAX_ACP_IMAGE_BASE64_BYTES:
-                raise RequestError(-32602, "ACP image data must be no larger than 3 MiB.")
-            try:
-                encoded_size = len(data.encode("ascii"))
-                raw = base64.b64decode(data, validate=True)
-            except (UnicodeEncodeError, ValueError, binascii.Error):
-                raise RequestError(-32602, "ACP image data must be valid base64.") from None
-            if (
-                encoded_size > _MAX_ACP_IMAGE_BASE64_BYTES
-                or not raw
-                or len(raw) > _MAX_ACP_IMAGE_BYTES
-                or base64.b64encode(raw).decode("ascii") != data
-            ):
-                raise RequestError(-32602, "ACP image data must be between 1 byte and 3 MiB.")
-            image_media_type = media_type.lower()
-            image_data_url = f"data:{image_media_type};base64,{data}"
+            image_data_url, image_media_type = _acp_image_data_url(data, media_type)
             continue
         if kind == "resource_link":
             name, uri = _prompt_field(block, "name"), _prompt_field(block, "uri")
@@ -234,8 +236,27 @@ def _prompt_content(prompt: Sequence[object]) -> tuple[str, str | None, str | No
         if kind == "resource":
             resource = _prompt_field(block, "resource")
             text_value = _prompt_field(resource, "text")
+            blob = _prompt_field(resource, "blob")
             uri = _prompt_field(resource, "uri")
             media_type = _prompt_field(resource, "mime_type", "mimeType")
+            if blob is not None:
+                if image_data_url is not None:
+                    raise RequestError(-32602, "Attach at most one image to an ACP prompt.")
+                if text_value is not None or not isinstance(uri, str) or not uri.strip():
+                    raise RequestError(-32602, "ACP embedded image resources are malformed.")
+                try:
+                    if len(uri.encode("utf-8")) > 2048:
+                        raise RequestError(-32602, "ACP embedded image URI exceeds its size limit.")
+                except UnicodeEncodeError:
+                    raise RequestError(
+                        -32602, "ACP image resource URI must be valid UTF-8."
+                    ) from None
+                image_data_url, image_media_type = _acp_image_data_url(blob, media_type)
+                chunks.append(
+                    "[ACP embedded image resource supplied as untrusted visual input; "
+                    "its URI was not fetched.]"
+                )
+                continue
             if (
                 not isinstance(text_value, str)
                 or not isinstance(uri, str)
@@ -262,7 +283,7 @@ def _prompt_content(prompt: Sequence[object]) -> tuple[str, str | None, str | No
             continue
         raise RequestError(
             -32602,
-            "This X.A.A. ACP integration accepts text, inline images, and text resources only.",
+            "This X.A.A. ACP integration accepts text, images, and text resources only.",
         )
     text = "\n".join(chunks).strip()
     if not text and image_data_url is not None:

@@ -1,3 +1,7 @@
+## Accept embedded ACP image resources through the managed image path (2026-11-28)
+
+The ACP programmatic interface accepts one canonical, bounded base64 PNG/JPEG/GIF/WebP blob as an embedded resource, in addition to inline image blocks. The URI is never fetched; the image uses the authenticated run API's standard decoder and vision-capability check. The official ACP SDK stdio acceptance covers embedded image plus text resources, and focused coverage passes locally (**22 tests**, Ruff, strict Pyright). Other embedded blobs/media, audio and wider host operations remain open. ACP/Hermes parity is still **partial**.
+
 ## Verify embedded ACP text resources on hosted Windows source acceptance (2026-11-28)
 
 Exact-head source acceptance [46183396404](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46183396404) passed on `2b3b0ffdf74d638c27fc88a8dba320bebdec5b2a`: **1,902 passed, 50 skipped**, including Ruff, formatting, strict Pyright, contracts, official A2A SDK interoperability and process recovery. The long procedure browser workflow passed with its corrected 60-second test timeout. Docker, WSL and installer checks were skipped; no physical microphone was used. ACP embedded text and inline image handling are now verified in source, while packaged media and broader protocol capabilities remain open. ACP/Hermes parity stays **partial**.
