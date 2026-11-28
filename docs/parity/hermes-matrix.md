@@ -1,6 +1,6 @@
 ## Fork saved ACP sessions with independent history (2026-11-28)
 
-X.A.A. implements the ACP SDK's unstable `session/fork` extension using an authenticated, settings-scoped SQLite transcript copy. The fork inherits model/workspace/mode, is replayed to the host, and subsequent turns persist independently. Focused API/storage/official-SDK tests pass (**45 tests**), with Ruff and strict Pyright green. ACP session lifecycle coverage advances; other unstable configuration/model/mode controls and wider host capabilities remain open, so ACP/Hermes parity remains **partial**.
+X.A.A. implements the ACP SDK's unstable `session/fork` extension using an authenticated, settings-scoped SQLite transcript copy. The fork inherits model/workspace/mode, is replayed to the host, and subsequent turns persist independently. Focused API/storage/official-SDK tests pass (**45 tests**), with Ruff and strict Pyright green. Exact-head Windows workflow [46189652571](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46189652571) passed on `14e250e7efc3536376730fda05bb75905c8d66a0` with **1,904 passed, 50 skipped** and SDK/process-recovery checks green; Docker, WSL and installer jobs were skipped. ACP session lifecycle coverage advances; other unstable configuration/model/mode controls and wider host capabilities remain open, so ACP/Hermes parity remains **partial**.
 
 ## Accept embedded ACP image resources through the managed image path (2026-11-28)
 
