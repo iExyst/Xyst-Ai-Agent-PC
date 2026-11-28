@@ -1,6 +1,6 @@
 ## Announce the current run activity to screen readers (2026-11-28)
 
-The desktop now marks the changing current-activity text in the Active Run panel as one polite, atomic status update. The detailed event timeline remains `aria-live="off"` so assistive technology announces the concise current state without reading the full history. The focused streaming browser flow and the complete `tests/browser/streaming.spec.ts` file pass (**5 tests**), including checks for the live-region semantics; `npm run typecheck` passes. This verifies the selected dynamic run-status behavior, not a full screen-reader audit or Phase 6 completion.
+The desktop now marks the changing current-activity text in the Active Run panel as one polite, atomic status update. The detailed event timeline remains `aria-live="off"` so assistive technology announces the concise current state without reading the full history. The focused streaming browser flow and the complete `tests/browser/streaming.spec.ts` file pass (**5 tests**), including checks for the live-region semantics; `npm run typecheck` passes. Exact-source hosted Windows workflow [46177847617](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46177847617) passed on `dde69a80`; Docker, WSL and installer jobs were skipped for this UI-only change. This verifies the selected dynamic run-status behavior, not a full screen-reader audit or Phase 6 completion.
 
 ## Record the final-pass microphone result and defer more microphone work (2026-11-28)
 
