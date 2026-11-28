@@ -3562,3 +3562,88 @@ def test_a2a_streaming_forwards_incremental_model_deltas(workspace_tmp_path):
         assembled = assembled + chunk if update["append"] else chunk
     assert assembled == "hello world"
     assert "".join(part["text"] for part in updates[-1]["artifact"]["parts"]) == assembled
+
+
+def test_a2a_resubscribe_replays_stream_for_an_active_task(workspace_tmp_path):
+    class Credentials:
+        def get(self, profile="lm-studio"):
+            return "fixture-peer-token" if profile == "a2a-inbound" else None
+
+    store = RunStore(workspace_tmp_path / "a2a-resubscribe.sqlite3")
+    app = create_app(
+        FakeProvider(),
+        SecretStr(TOKEN),
+        store=store,
+        credential_store=Credentials(),
+    )
+    peer_headers = {"Authorization": "Bearer fixture-peer-token"}
+    with TestClient(app) as client:
+        queued = store.create_run(
+            objective="Keep this task queued",
+            acceptance_criteria=[],
+            workspace=None,
+            mode="observe",
+            model="fixture/model",
+            client_request_id="a2a:resubscribe-fixture",
+            request_digest=hashlib.sha256(b"resubscribe-fixture").hexdigest(),
+        )
+        task_id = str(queued["id"])
+        assert store.get_run(task_id)["state"] == RunState.QUEUED.value
+        with client.stream(
+            "POST",
+            "/a2a",
+            headers=peer_headers,
+            json={
+                "jsonrpc": "2.0",
+                "id": "resubscribe-active",
+                "method": "tasks/resubscribe",
+                "params": {"id": task_id},
+            },
+        ) as response:
+            assert response.status_code == 200
+            assert response.headers["content-type"].startswith("text/event-stream")
+            first_event = next(line for line in response.iter_lines() if line.startswith("data: "))
+        payload = json.loads(first_event.removeprefix("data: "))["result"]
+        assert payload["task"]["id"] == task_id
+        assert payload["task"]["status"]["state"] == "TASK_STATE_SUBMITTED"
+
+
+def test_a2a_resubscribe_rejects_terminal_tasks(workspace_tmp_path):
+    class Credentials:
+        def get(self, profile="lm-studio"):
+            return "fixture-peer-token" if profile == "a2a-inbound" else None
+
+    store = RunStore(workspace_tmp_path / "a2a-resubscribe-terminal.sqlite3")
+    app = create_app(
+        TextReplyProvider(),
+        SecretStr(TOKEN),
+        store=store,
+        credential_store=Credentials(),
+    )
+    peer_headers = {"Authorization": "Bearer fixture-peer-token"}
+    failed = store.create_run(
+        objective="Already finished",
+        acceptance_criteria=[],
+        workspace=None,
+        mode="observe",
+        model="fixture/model",
+        client_request_id="a2a:terminal-resubscribe-fixture",
+        request_digest=hashlib.sha256(b"terminal-resubscribe-fixture").hexdigest(),
+    )
+    task_id = str(failed["id"])
+    store.transition(task_id, RunState.PLANNING)
+    store.transition(task_id, RunState.FAILED)
+    with TestClient(app) as client:
+        assert store.get_run(task_id)["state"] == RunState.FAILED.value
+        response = client.post(
+            "/a2a",
+            headers=peer_headers,
+            json={
+                "jsonrpc": "2.0",
+                "id": "terminal-resubscribe",
+                "method": "tasks/resubscribe",
+                "params": {"id": task_id},
+            },
+        )
+        assert response.status_code == 200
+        assert response.json()["error"]["code"] == -32002

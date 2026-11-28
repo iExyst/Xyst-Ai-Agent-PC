@@ -4752,16 +4752,50 @@ def create_app(
                 media_type="application/json",
             )
 
-        if rpc.method in a2a_channel.SEND_METHODS | a2a_channel.STREAM_METHODS:
-            try:
-                record, context_id = await create_a2a_run(rpc.params)
-            except ValueError as exc:
-                return Response(
-                    content=json.dumps(a2a_channel.jsonrpc_error(rpc.id, -32000, str(exc))),
-                    media_type="application/json",
-                    status_code=409,
-                )
-            task_id = str(record["id"])
+        if (
+            rpc.method
+            in a2a_channel.SEND_METHODS
+            | a2a_channel.STREAM_METHODS
+            | a2a_channel.RESUBSCRIBE_METHODS
+        ):
+            if rpc.method in a2a_channel.RESUBSCRIBE_METHODS:
+                task_id = str(rpc.params.get("taskId") or rpc.params.get("id"))
+                record = a2a_run_for_task(task_id)
+                if record is None:
+                    return Response(
+                        content=json.dumps(
+                            a2a_channel.jsonrpc_error(rpc.id, -32001, "A2A task not found.")
+                        ),
+                        media_type="application/json",
+                    )
+                if record["state"] in {
+                    "completed",
+                    "failed",
+                    "cancelled",
+                    "paused",
+                    "waiting_for_approval",
+                    "blocked",
+                    "verifying",
+                }:
+                    return Response(
+                        content=json.dumps(
+                            a2a_channel.jsonrpc_error(
+                                rpc.id, -32002, "A2A task is no longer active."
+                            )
+                        ),
+                        media_type="application/json",
+                    )
+                context_id = a2a_task_context(task_id)
+            else:
+                try:
+                    record, context_id = await create_a2a_run(rpc.params)
+                except ValueError as exc:
+                    return Response(
+                        content=json.dumps(a2a_channel.jsonrpc_error(rpc.id, -32000, str(exc))),
+                        media_type="application/json",
+                        status_code=409,
+                    )
+                task_id = str(record["id"])
             if rpc.method in a2a_channel.SEND_METHODS:
                 task = a2a_task_record(record, context_id)
                 result: object = {"task": task} if rpc.method == "SendMessage" else task
