@@ -1,3 +1,7 @@
+## Verify embedded ACP text resources on hosted Windows source acceptance (2026-11-28)
+
+Exact-head source acceptance [46183396404](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46183396404) passed on `2b3b0ffdf74d638c27fc88a8dba320bebdec5b2a`: **1,902 passed, 50 skipped**, including Ruff, formatting, strict Pyright, contracts, official A2A SDK interoperability and process recovery. The long procedure browser workflow passed with its corrected 60-second test timeout. Docker, WSL and installer checks were skipped; no physical microphone was used. ACP embedded text and inline image handling are now verified in source, while packaged media and broader protocol capabilities remain open. ACP/Hermes parity stays **partial**.
+
 ## Accept bounded ACP embedded text resources (2026-11-28)
 
 ACP prompts can include embedded `text/plain` resources, limited by the 8,000-byte combined context and explicit per-field bounds. The adapter marks content as untrusted and never fetches its URI; blobs and other embedded MIME types are refused. This advances the programmatic-interface row while leaving audio, embedded binary media and wider host/server capabilities open. ACP and Hermes parity remain **partial**; remaining microphone verification is deferred until final acceptance as requested.

@@ -1,3 +1,7 @@
+## Verify embedded ACP text resources on the hosted Windows source gate (2026-11-28)
+
+Manual source acceptance [46183396404](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46183396404) passed on `2b3b0ffdf74d638c27fc88a8dba320bebdec5b2a`: **1,902 passed, 50 skipped**, with repository Ruff, formatting, strict Pyright, API/TypeScript contracts, the official A2A SDK check, and specialist/Telegram/schedule process-recovery checks all green. This run included only synthetic Telegram speech acceptance; no physical microphone was used. Docker, WSL and installer jobs were skipped. The earlier push run stopped at a 30-second timeout in the long procedure browser scenario; that scenario now has a 60-second budget and passed locally and in the hosted source run. ACP remains partial; packaged ACP media handling and wider protocol behavior remain open.
+
 ## Accept bounded ACP embedded text resources (2026-11-28)
 
 ACP prompts now accept embedded `text/plain` resources as JSON-escaped, explicitly untrusted context, with URI and text bounds and the existing 8,000-byte combined prompt limit. The adapter does not dereference the supplied URI; blobs, HTML and other media remain rejected. The focused adapter suite passes (**21 tests**), including an official ACP SDK stdio round trip carrying both an image and embedded text; Ruff and strict Pyright pass. ACP/Hermes parity remains partial; audio, embedded blobs, and broader host capabilities remain open. Further microphone acceptance is deferred to the final pass per user direction.
