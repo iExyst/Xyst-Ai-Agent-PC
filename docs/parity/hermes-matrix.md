@@ -1,6 +1,6 @@
 ## Accept embedded ACP image resources through the managed image path (2026-11-28)
 
-The ACP programmatic interface accepts one canonical, bounded base64 PNG/JPEG/GIF/WebP blob as an embedded resource, in addition to inline image blocks. The URI is never fetched; the image uses the authenticated run API's standard decoder and vision-capability check. The official ACP SDK stdio acceptance covers embedded image plus text resources, and focused coverage passes locally (**22 tests**, Ruff, strict Pyright). Other embedded blobs/media, audio and wider host operations remain open. ACP/Hermes parity is still **partial**.
+The ACP programmatic interface accepts one canonical, bounded base64 PNG/JPEG/GIF/WebP blob as an embedded resource, in addition to inline image blocks. The URI is never fetched; the image uses the authenticated run API's standard decoder and vision-capability check. The official ACP SDK stdio acceptance covers embedded image plus text resources. Exact-head Windows source workflow [46185256586](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46185256586) passed on `b76114e0f27049e9b9018da04b312934d7d75881` with **1,903 passed, 50 skipped**, including SDK interoperability and process recovery. Local focused checks passed (**22 tests**, Ruff, strict Pyright); Docker, WSL and installer checks were skipped. Other embedded blobs/media, audio and wider host operations remain open. ACP/Hermes parity is still **partial**.
 
 ## Verify embedded ACP text resources on hosted Windows source acceptance (2026-11-28)
 
