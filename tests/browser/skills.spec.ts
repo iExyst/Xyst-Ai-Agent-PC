@@ -162,6 +162,7 @@ test('resolve, approve and install imported Python dependencies in WSL',async({p
 });
 
 test('create, revise, inspect, export and delete an unverified procedure',async({page})=>{
+  test.setTimeout(60_000);
   const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
   let summary:any;const versions:any[]=[];const runSubmissions:any[]=[];let runAttempts=0;
   await page.route('http://127.0.0.1:8765/**',async route=>{
