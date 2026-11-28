@@ -36,13 +36,14 @@ _METHODS = {
     "message/stream",
     "tasks/get",
     "tasks/cancel",
+    "SubscribeToTask",
     "tasks/resubscribe",
 }
 SEND_METHODS = {"SendMessage", "message/send"}
 STREAM_METHODS = {"SendStreamingMessage", "message/stream"}
 GET_METHODS = {"GetTask", "tasks/get"}
 CANCEL_METHODS = {"CancelTask", "tasks/cancel"}
-RESUBSCRIBE_METHODS = {"tasks/resubscribe"}
+RESUBSCRIBE_METHODS = {"SubscribeToTask", "tasks/resubscribe"}
 
 
 class A2ARequest(BaseModel):

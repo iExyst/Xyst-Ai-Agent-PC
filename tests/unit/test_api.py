@@ -3596,7 +3596,7 @@ def test_a2a_resubscribe_replays_stream_for_an_active_task(workspace_tmp_path):
             json={
                 "jsonrpc": "2.0",
                 "id": "resubscribe-active",
-                "method": "tasks/resubscribe",
+                "method": "SubscribeToTask",
                 "params": {"id": task_id},
             },
         ) as response:
@@ -3641,7 +3641,7 @@ def test_a2a_resubscribe_rejects_terminal_tasks(workspace_tmp_path):
             json={
                 "jsonrpc": "2.0",
                 "id": "terminal-resubscribe",
-                "method": "tasks/resubscribe",
+                "method": "SubscribeToTask",
                 "params": {"id": task_id},
             },
         )

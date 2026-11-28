@@ -163,6 +163,7 @@ async def _run() -> dict[str, object]:
     Part = sdk_types.Part
     Role = sdk_types.Role
     SendMessageRequest = sdk_types.SendMessageRequest
+    SubscribeToTaskRequest = sdk_types.SubscribeToTaskRequest
     TaskState = sdk_types.TaskState
     AgentCard = sdk_types.AgentCard
     AgentCapabilities = sdk_types.AgentCapabilities
@@ -449,6 +450,26 @@ async def _run() -> dict[str, object]:
                     raise AssertionError("Task polling did not preserve the candidate response.")
                 if len(task.history) != 2:
                     raise AssertionError("Task polling did not return user/agent history.")
+                resumable = store.create_run(
+                    objective="Official SDK resubscription fixture",
+                    acceptance_criteria=[],
+                    workspace=None,
+                    mode="observe",
+                    model=None,
+                    client_request_id=f"a2a:{uuid4().hex}",
+                    request_digest=hashlib.sha256(uuid4().bytes).hexdigest(),
+                )
+                resubscribed_task_id: str | None = None
+                async for event in client.subscribe(
+                    SubscribeToTaskRequest(id=str(resumable["id"]))
+                ):
+                    if event.HasField("task"):
+                        resubscribed_task_id = event.task.id
+                        break
+                if resubscribed_task_id != resumable["id"]:
+                    raise AssertionError(
+                        "Official A2A SDK could not resubscribe to an active task."
+                    )
                 image_bytes = png_fixture_bytes()
                 image_request = SendMessageRequest(
                     message=Message(
@@ -821,6 +842,7 @@ async def _run() -> dict[str, object]:
                     "task_id": task_id,
                     "artifact_id": streamed_artifact_id,
                     "history_count": len(task.history),
+                    "resubscribed_task_id": resubscribed_task_id,
                     "owner_api_exposed_on_peer_listener": False,
                     "outbound_peer_task_id": outbound.json()["remote_task_id"],
                     "outbound_task_poll_state": remote_status,

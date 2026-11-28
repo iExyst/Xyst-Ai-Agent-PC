@@ -1,6 +1,6 @@
 ## Reconnect to active A2A task streams (2026-11-28)
 
-Inbound A2A now accepts `tasks/resubscribe` for active tasks and replays available durable model deltas plus the current task snapshot through the existing SSE path. It uses the original task ID and history, never creates a second run, and returns JSON-RPC errors for unknown, paused, or finished tasks. Focused coverage verifies reconnect framing and inactive-task rejection (2 tests); the existing incremental stream test also passes. Ruff, formatting, channel-inventory verification, and strict Pyright pass. This is a source-only slice pending hosted verification; no model or microphone work was used. Broader A2A parity remains partial, including push notifications and automatic replies.
+Inbound A2A now accepts `SubscribeToTask` (with the `tasks/resubscribe` alias) for active tasks and replays available durable model deltas plus the current task snapshot through the existing SSE path. It uses the original task ID and history, never creates a second run, and returns JSON-RPC errors for unknown, paused, or finished tasks. Focused coverage verifies reconnect framing and inactive-task rejection (2 tests); the existing incremental stream test also passes. Ruff, formatting, channel-inventory verification, and strict Pyright pass. This is a source-only slice pending hosted verification; no model or microphone work was used. Broader A2A parity remains partial, including push notifications and automatic replies.
 
 ## Fork saved ACP sessions with independent history (2026-11-28)
 

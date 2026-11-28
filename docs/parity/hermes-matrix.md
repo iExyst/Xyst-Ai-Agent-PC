@@ -1,6 +1,6 @@
 ## Resume active A2A task streams (2026-11-28)
 
-The authenticated A2A listener accepts `tasks/resubscribe` for an existing active task, replays available durable model deltas and the current task snapshot over SSE, and does not create a duplicate run. Unknown, paused and terminal tasks are rejected. The focused API coverage passes (2 new tests plus the incremental-stream regression), with Ruff, channel-inventory verification and strict Pyright green. This implements the reconnect method only; push notifications, automatic replies, external-peer interoperability and broader A2A parity remain open.
+The authenticated A2A listener accepts `SubscribeToTask` (with the `tasks/resubscribe` alias) for an existing active task, replays available durable model deltas and the current task snapshot over SSE, and does not create a duplicate run. Unknown, paused and terminal tasks are rejected. The focused API coverage passes (2 new tests plus the incremental-stream regression and official SDK stream resubscription), with Ruff, channel-inventory verification and strict Pyright green. The official `a2a-sdk==1.3.1` client resubscription flow also passes locally ([report](../.acceptance/a2a-sdk-interop-c4df03ebed7949eeb9909dc86f2a909c/report.json)). This implements the reconnect method only; push notifications, automatic replies, external-peer interoperability and broader A2A parity remain open.
 
 ## Fork saved ACP sessions with independent history (2026-11-28)
 
