@@ -4757,7 +4757,151 @@ def create_app(
             in a2a_channel.SEND_METHODS
             | a2a_channel.STREAM_METHODS
             | a2a_channel.RESUBSCRIBE_METHODS
+            | a2a_channel.LIST_METHODS
         ):
+            if rpc.method in a2a_channel.LIST_METHODS:
+                params = rpc.params
+                page_size_value = params.get("pageSize", 20)
+                page_size = page_size_value if type(page_size_value) is int else 20
+                history_length_value = params.get("historyLength")
+                history_length = history_length_value if type(history_length_value) is int else None
+                status_value = params.get("status")
+                task_status_to_run_states: dict[str, set[str]] = {
+                    "TASK_STATE_SUBMITTED": {"queued"},
+                    "TASK_STATE_WORKING": {"planning", "running"},
+                    "TASK_STATE_INPUT_REQUIRED": {
+                        "paused",
+                        "waiting_for_approval",
+                        "blocked",
+                        "verifying",
+                    },
+                    "TASK_STATE_COMPLETED": {"completed"},
+                    "TASK_STATE_FAILED": {"failed"},
+                    "TASK_STATE_CANCELED": {"cancelled"},
+                }
+                run_states = (
+                    task_status_to_run_states.get(status_value)
+                    if isinstance(status_value, str) and status_value
+                    else None
+                )
+                if status_value and run_states is None:
+                    return Response(
+                        content=json.dumps(
+                            a2a_channel.jsonrpc_error(rpc.id, -32602, "A2A status is invalid.")
+                        ),
+                        media_type="application/json",
+                    )
+                cursor_created_at: str | None = None
+                cursor_id: str | None = None
+                page_token = params.get("pageToken")
+                if page_token:
+                    try:
+                        raw_cursor = base64.b64decode(
+                            page_token + "=" * (-len(page_token) % 4),
+                            altchars=b"-_",
+                            validate=True,
+                        )
+                        decoded_cursor: object = json.loads(raw_cursor)
+                        cursor_value = (
+                            cast(dict[str, Any], decoded_cursor)
+                            if isinstance(decoded_cursor, dict)
+                            else None
+                        )
+                        if (
+                            not isinstance(cursor_value, dict)
+                            or not isinstance(cursor_value.get("created_at"), str)
+                            or not isinstance(cursor_value.get("id"), str)
+                            or not re.fullmatch(r"[0-9a-fA-F-]{36}", cursor_value["id"])
+                        ):
+                            raise ValueError("Invalid cursor shape.")
+                        created_at_value = cast(str, cursor_value["created_at"])
+                        id_value = cast(str, cursor_value["id"])
+                        datetime.fromisoformat(created_at_value)
+                        cursor_created_at = created_at_value
+                        cursor_id = id_value
+                    except (ValueError, TypeError, json.JSONDecodeError):
+                        return Response(
+                            content=json.dumps(
+                                a2a_channel.jsonrpc_error(
+                                    rpc.id, -32602, "A2A pageToken is invalid."
+                                )
+                            ),
+                            media_type="application/json",
+                        )
+                base_clauses = [
+                    (
+                        "EXISTS (SELECT 1 FROM idempotent_run_requests i "
+                        "WHERE i.run_id=r.id AND i.request_id LIKE 'a2a:%')"
+                    )
+                ]
+                base_values: list[object] = []
+                context_id = params.get("contextId")
+                if context_id:
+                    base_clauses.append(
+                        "EXISTS (SELECT 1 FROM run_events e WHERE e.run_id=r.id "
+                        "AND e.event_type='a2a.task_bound' "
+                        "AND json_extract(e.payload,'$.context_id')=?)"
+                    )
+                    base_values.append(context_id)
+                if run_states:
+                    base_clauses.append("r.state IN (" + ",".join("?" for _ in run_states) + ")")
+                    base_values.extend(sorted(run_states))
+                clauses = list(base_clauses)
+                values = list(base_values)
+                if cursor_created_at is not None and cursor_id is not None:
+                    clauses.append("(r.created_at < ? OR (r.created_at = ? AND r.id < ?))")
+                    values.extend([cursor_created_at, cursor_created_at, cursor_id])
+                with run_store.connection() as connection:
+                    rows = connection.execute(
+                        "SELECT r.id,r.state,r.created_at FROM runs r WHERE "
+                        + " AND ".join(clauses)
+                        + " ORDER BY r.created_at DESC,r.id DESC LIMIT ?",
+                        (*values, page_size + 1),
+                    ).fetchall()
+                    total = connection.execute(
+                        "SELECT COUNT(*) FROM runs r WHERE " + " AND ".join(base_clauses),
+                        tuple(base_values),
+                    ).fetchone()[0]
+                has_more = len(rows) > page_size
+                selected_rows = rows[:page_size]
+                tasks: list[dict[str, object]] = []
+                for row in selected_rows:
+                    run = run_store.get_run(str(row["id"]))
+                    if run is None:
+                        continue
+                    task = a2a_task_record(
+                        run,
+                        a2a_task_context(str(row["id"])),
+                        history_length=history_length,
+                    )
+                    if not params.get("includeArtifacts"):
+                        task.pop("artifacts", None)
+                    tasks.append(task)
+                next_page_token = None
+                if has_more and selected_rows:
+                    anchor = selected_rows[-1]
+                    next_page_token = (
+                        base64.urlsafe_b64encode(
+                            json.dumps(
+                                {"created_at": anchor["created_at"], "id": anchor["id"]},
+                                separators=(",", ":"),
+                            ).encode()
+                        )
+                        .decode()
+                        .rstrip("=")
+                    )
+                result = {
+                    "tasks": tasks,
+                    "nextPageToken": next_page_token,
+                    "pageSize": page_size,
+                    "totalSize": total,
+                }
+                return Response(
+                    content=json.dumps(
+                        a2a_channel.jsonrpc_result(rpc.id, result), ensure_ascii=False
+                    ),
+                    media_type="application/json",
+                )
             if rpc.method in a2a_channel.RESUBSCRIBE_METHODS:
                 task_id = str(rpc.params.get("taskId") or rpc.params.get("id"))
                 record = a2a_run_for_task(task_id)

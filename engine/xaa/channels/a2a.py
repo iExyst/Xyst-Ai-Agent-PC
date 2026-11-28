@@ -38,12 +38,15 @@ _METHODS = {
     "tasks/cancel",
     "SubscribeToTask",
     "tasks/resubscribe",
+    "ListTasks",
+    "tasks/list",
 }
 SEND_METHODS = {"SendMessage", "message/send"}
 STREAM_METHODS = {"SendStreamingMessage", "message/stream"}
 GET_METHODS = {"GetTask", "tasks/get"}
 CANCEL_METHODS = {"CancelTask", "tasks/cancel"}
 RESUBSCRIBE_METHODS = {"SubscribeToTask", "tasks/resubscribe"}
+LIST_METHODS = {"ListTasks", "tasks/list"}
 
 
 class A2ARequest(BaseModel):
@@ -88,6 +91,29 @@ def parse_request(body: bytes) -> A2ARequest:
         raise InvalidA2ARequest("A2A method is not supported.", code=-32601, request_id=request.id)
     if request.method in SEND_METHODS | STREAM_METHODS:
         _validate_message(request.params, request.id)
+    elif request.method in LIST_METHODS:
+        context_id = request.params.get("contextId")
+        if context_id is not None and not _valid_task_id(context_id):
+            raise InvalidA2ARequest("A2A context ID is invalid.", request_id=request.id)
+        page_size = request.params.get("pageSize")
+        if page_size is not None and (type(page_size) is not int or not 1 <= page_size <= 50):
+            raise InvalidA2ARequest("A2A pageSize must be between 1 and 50.", request_id=request.id)
+        for key in ("pageToken", "status"):
+            value = request.params.get(key)
+            if value is not None and (not isinstance(value, str) or len(value) > 1024):
+                raise InvalidA2ARequest(f"A2A {key} is invalid.", request_id=request.id)
+        include_artifacts = request.params.get("includeArtifacts")
+        if include_artifacts is not None and type(include_artifacts) is not bool:
+            raise InvalidA2ARequest(
+                "A2A includeArtifacts must be a boolean.", request_id=request.id
+            )
+        history_length = request.params.get("historyLength")
+        if history_length is not None and (
+            type(history_length) is not int or not 0 <= history_length <= 100
+        ):
+            raise InvalidA2ARequest(
+                "A2A historyLength must be between 0 and 100.", request_id=request.id
+            )
     else:
         if not _valid_task_id(request.params.get("id") or request.params.get("taskId")):
             raise InvalidA2ARequest("A2A task ID is missing or invalid.", request_id=request.id)

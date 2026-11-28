@@ -2109,6 +2109,63 @@ def test_a2a_text_ingress_is_authenticated_deduplicated_and_restart_queryable(wo
         assert record is not None
         assert record["mode"] == "observe" and record["workspace"] is None
         assert record["approved_mcp_tools"] == [] and record["command_grant"] is None
+        task_list = client.post(
+            "/a2a",
+            headers=peer_headers,
+            json={
+                "jsonrpc": "2.0",
+                "id": "list-a2a-tasks",
+                "method": "ListTasks",
+                "params": {"contextId": "fixture-context", "pageSize": 1},
+            },
+        ).json()["result"]
+        assert [item["id"] for item in task_list["tasks"]] == [run_id]
+        assert task_list["totalSize"] == 1 and task_list["nextPageToken"] is None
+        assert "artifacts" not in task_list["tasks"][0]
+        assert task_list["tasks"][0]["history"][:1] == task["history"]
+        assert task_list["tasks"][0]["history"][-1]["role"] == "ROLE_AGENT"
+        store.create_run(
+            objective="Second A2A list fixture",
+            acceptance_criteria=[],
+            workspace=None,
+            mode="observe",
+            model="fixture/model",
+            client_request_id="a2a:list-pagination-fixture",
+            request_digest=hashlib.sha256(b"list-pagination-fixture").hexdigest(),
+        )
+        first_page = client.post(
+            "/a2a",
+            headers=peer_headers,
+            json={
+                "jsonrpc": "2.0",
+                "id": "list-a2a-page-one",
+                "method": "ListTasks",
+                "params": {"pageSize": 1},
+            },
+        ).json()["result"]
+        second_page = client.post(
+            "/a2a",
+            headers=peer_headers,
+            json={
+                "jsonrpc": "2.0",
+                "id": "list-a2a-page-two",
+                "method": "ListTasks",
+                "params": {"pageSize": 1, "pageToken": first_page["nextPageToken"]},
+            },
+        ).json()["result"]
+        assert first_page["totalSize"] == second_page["totalSize"] == 2
+        assert first_page["tasks"][0]["id"] != second_page["tasks"][0]["id"]
+        invalid_list_cursor = client.post(
+            "/a2a",
+            headers=peer_headers,
+            json={
+                "jsonrpc": "2.0",
+                "id": "list-a2a-invalid-cursor",
+                "method": "tasks/list",
+                "params": {"pageToken": "not-a-valid-cursor"},
+            },
+        )
+        assert invalid_list_cursor.json()["error"]["code"] == -32602
         replay = client.post(
             "/a2a",
             json={**rpc, "id": "different-jsonrpc-id"},

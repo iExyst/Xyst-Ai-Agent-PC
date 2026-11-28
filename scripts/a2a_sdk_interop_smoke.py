@@ -159,6 +159,7 @@ async def _run() -> dict[str, object]:
     ClientConfig = sdk_client.ClientConfig
     create_client = sdk_client.create_client
     GetTaskRequest = sdk_types.GetTaskRequest
+    ListTasksRequest = sdk_types.ListTasksRequest
     Message = sdk_types.Message
     Part = sdk_types.Part
     Role = sdk_types.Role
@@ -470,6 +471,9 @@ async def _run() -> dict[str, object]:
                     raise AssertionError(
                         "Official A2A SDK could not resubscribe to an active task."
                     )
+                listed_tasks = await client.list_tasks(ListTasksRequest(page_size=50))
+                if str(resumable["id"]) not in {item.id for item in listed_tasks.tasks}:
+                    raise AssertionError("Official A2A SDK could not list its submitted task.")
                 image_bytes = png_fixture_bytes()
                 image_request = SendMessageRequest(
                     message=Message(
