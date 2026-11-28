@@ -596,9 +596,17 @@ async def test_acp_stdio_delegates_image_and_two_turns_to_authenticated_run_api(
                 mcp_servers=[],
             )
             assert forked.session_id == "f" * 32
-            assert [text for sid, text in sink.updates if sid == forked.session_id] == [
+            expected_fork_messages = [
                 item["content"] for item in state["sessions"][session.session_id]["messages"]
             ]
+            for _ in range(100):
+                replayed_count = sum(sid == forked.session_id for sid, _ in sink.updates)
+                if replayed_count >= len(expected_fork_messages):
+                    break
+                await asyncio.sleep(0.01)
+            assert [text for sid, text in sink.updates if sid == forked.session_id] == (
+                expected_fork_messages
+            )
             fork_deleted = await connection._conn.send_request(
                 "session/delete", {"sessionId": forked.session_id}
             )
