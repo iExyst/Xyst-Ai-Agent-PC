@@ -1158,3 +1158,32 @@ def test_schema_thirty_nine_adds_specialist_procedure_environment_selection(work
         assert "procedure_python_environment_digest" in profile_columns
         assert "procedure_npm_environment_digest" in profile_columns
         assert connection.execute("PRAGMA user_version").fetchone()[0] == DATABASE_SCHEMA_VERSION
+
+
+def test_schema_forty_seven_adds_durable_a2a_push_tables(workspace_tmp_path):
+    database = workspace_tmp_path / "schema-forty-seven-a2a-push.sqlite3"
+    store = RunStore(database)
+    with store.connection() as connection:
+        connection.execute("DROP TABLE a2a_push_outbox")
+        connection.execute("DROP TABLE a2a_push_configs")
+        connection.execute("PRAGMA user_version=47")
+
+    migrated = RunStore(database)
+    with migrated.connection() as connection:
+        tables = {
+            row["name"]
+            for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        assert {"a2a_push_configs", "a2a_push_outbox"}.issubset(tables)
+        config_columns = {
+            row["name"] for row in connection.execute("PRAGMA table_info(a2a_push_configs)")
+        }
+        outbox_columns = {
+            row["name"] for row in connection.execute("PRAGMA table_info(a2a_push_outbox)")
+        }
+        assert {"url_sha256", "credential_profile", "last_event_sequence"}.issubset(config_columns)
+        assert {"config_id", "event_sequence", "attempts", "next_attempt_at"}.issubset(
+            outbox_columns
+        )
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 48
+        assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"

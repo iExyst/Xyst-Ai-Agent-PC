@@ -23,7 +23,7 @@ from xaa.runtime.states import ALLOWED_TRANSITIONS, RunState
 from xaa.storage.artifact_names import safe_upload_filename
 from xaa.storage.conversation_index import install_index
 
-DATABASE_SCHEMA_VERSION = 47
+DATABASE_SCHEMA_VERSION = 48
 
 
 def _is_normalized_relative_workspace_path(path: str) -> bool:
@@ -758,6 +758,32 @@ class RunStore:
                 );
                 CREATE INDEX IF NOT EXISTS a2a_outbound_tasks_peer_created
                     ON a2a_outbound_tasks(peer_id,created_at DESC);
+                CREATE TABLE IF NOT EXISTS a2a_push_configs (
+                    id TEXT PRIMARY KEY,
+                    run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+                    url_sha256 TEXT NOT NULL CHECK(length(url_sha256)=64),
+                    credential_profile TEXT NOT NULL,
+                    last_event_sequence INTEGER NOT NULL DEFAULT 0 CHECK(last_event_sequence>=0),
+                    active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
+                    created_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS a2a_push_configs_run_created
+                    ON a2a_push_configs(run_id,created_at,id);
+                CREATE TABLE IF NOT EXISTS a2a_push_outbox (
+                    id TEXT PRIMARY KEY,
+                    config_id TEXT NOT NULL REFERENCES a2a_push_configs(id) ON DELETE CASCADE,
+                    event_sequence INTEGER NOT NULL,
+                    payload TEXT NOT NULL CHECK(length(payload)<=65536),
+                    state TEXT NOT NULL CHECK(state IN ('pending','sending','sent','dead')),
+                    attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts BETWEEN 0 AND 5),
+                    next_attempt_at TEXT NOT NULL,
+                    last_error TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE(config_id,event_sequence)
+                );
+                CREATE INDEX IF NOT EXISTS a2a_push_outbox_ready
+                    ON a2a_push_outbox(state,next_attempt_at,created_at);
                 CREATE TABLE IF NOT EXISTS telegram_pairing_codes (
                     code_hash TEXT PRIMARY KEY,
                     created_at TEXT NOT NULL,

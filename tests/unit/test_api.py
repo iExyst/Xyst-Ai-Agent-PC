@@ -3704,3 +3704,106 @@ def test_a2a_resubscribe_rejects_terminal_tasks(workspace_tmp_path):
         )
         assert response.status_code == 200
         assert response.json()["error"]["code"] == -32002
+
+
+def test_a2a_push_configuration_methods_are_scoped_and_authenticated(workspace_tmp_path):
+    class Credentials:
+        def __init__(self):
+            self.values = {"a2a-inbound": "fixture-peer-token"}
+
+        def get(self, profile="lm-studio"):
+            return self.values.get(profile)
+
+        def set(self, token, profile="lm-studio"):
+            self.values[profile] = token
+
+        def delete(self, profile="lm-studio"):
+            self.values.pop(profile, None)
+
+    store = RunStore(workspace_tmp_path / "a2a-push-api.sqlite3")
+    queued = store.create_run(
+        objective="A2A push config API fixture",
+        acceptance_criteria=[],
+        workspace=None,
+        mode="observe",
+        model="fixture/model",
+        client_request_id="a2a:push-api-fixture",
+        request_digest=hashlib.sha256(b"push-api-fixture").hexdigest(),
+    )
+    task_id = str(queued["id"])
+    store.transition(task_id, RunState.PLANNING)
+    store.transition(task_id, RunState.PAUSED)
+    credentials = Credentials()
+    app = create_app(
+        FakeProvider(),
+        SecretStr(TOKEN),
+        store=store,
+        credential_store=credentials,  # type: ignore[arg-type]
+    )
+    peer_headers = {"Authorization": "Bearer fixture-peer-token"}
+    with TestClient(app) as client:
+        assert client.get("/.well-known/agent-card.json").json()["capabilities"][
+            "pushNotifications"
+        ]
+
+        def rpc(method, params, request_id):
+            return client.post(
+                "/a2a",
+                headers=peer_headers,
+                json={"jsonrpc": "2.0", "id": request_id, "method": method, "params": params},
+            )
+
+        created = rpc(
+            "CreateTaskPushNotificationConfig",
+            {
+                "taskId": task_id,
+                "url": "https://1.1.1.1/a2a-hook",
+                "token": "receiver-token",
+                "authentication": {"scheme": "Bearer", "credentials": "receiver-bearer"},
+            },
+            "push-create",
+        )
+        assert created.status_code == 200, created.text
+        config = created.json()["result"]
+        assert config["taskId"] == task_id
+        assert config["url"] == "https://1.1.1.1/a2a-hook"
+        assert config["token"] == "receiver-token"
+
+        fetched = rpc(
+            "GetTaskPushNotificationConfig",
+            {"taskId": task_id, "id": config["id"]},
+            "push-get",
+        )
+        assert fetched.json()["result"] == config
+        listed = rpc("ListTaskPushNotificationConfigs", {"taskId": task_id}, "push-list").json()[
+            "result"
+        ]
+        assert listed == {"configs": [config], "nextPageToken": None}
+        rejected_url = rpc(
+            "CreateTaskPushNotificationConfig",
+            {"taskId": task_id, "url": "http://127.0.0.1/private"},
+            "push-reject-ssrf",
+        )
+        assert rejected_url.json()["error"]["code"] == -32602
+        assert (
+            rpc(
+                "DeleteTaskPushNotificationConfig",
+                {"taskId": task_id, "id": config["id"]},
+                "push-delete",
+            ).json()["result"]
+            == {}
+        )
+        assert (
+            rpc(
+                "DeleteTaskPushNotificationConfig",
+                {"taskId": task_id, "id": config["id"]},
+                "push-delete-idempotent",
+            ).json()["result"]
+            == {}
+        )
+        missing_task = rpc(
+            "ListTaskPushNotificationConfigs",
+            {"taskId": "00000000-0000-0000-0000-000000000000"},
+            "push-missing-task",
+        )
+        assert missing_task.json()["error"]["code"] == -32001

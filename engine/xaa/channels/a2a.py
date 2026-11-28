@@ -40,6 +40,10 @@ _METHODS = {
     "tasks/resubscribe",
     "ListTasks",
     "tasks/list",
+    "CreateTaskPushNotificationConfig",
+    "GetTaskPushNotificationConfig",
+    "ListTaskPushNotificationConfigs",
+    "DeleteTaskPushNotificationConfig",
 }
 SEND_METHODS = {"SendMessage", "message/send"}
 STREAM_METHODS = {"SendStreamingMessage", "message/stream"}
@@ -47,6 +51,16 @@ GET_METHODS = {"GetTask", "tasks/get"}
 CANCEL_METHODS = {"CancelTask", "tasks/cancel"}
 RESUBSCRIBE_METHODS = {"SubscribeToTask", "tasks/resubscribe"}
 LIST_METHODS = {"ListTasks", "tasks/list"}
+CREATE_PUSH_CONFIG_METHODS = {"CreateTaskPushNotificationConfig"}
+GET_PUSH_CONFIG_METHODS = {"GetTaskPushNotificationConfig"}
+LIST_PUSH_CONFIG_METHODS = {"ListTaskPushNotificationConfigs"}
+DELETE_PUSH_CONFIG_METHODS = {"DeleteTaskPushNotificationConfig"}
+PUSH_CONFIG_METHODS = (
+    CREATE_PUSH_CONFIG_METHODS
+    | GET_PUSH_CONFIG_METHODS
+    | LIST_PUSH_CONFIG_METHODS
+    | DELETE_PUSH_CONFIG_METHODS
+)
 
 
 class A2ARequest(BaseModel):
@@ -114,6 +128,42 @@ def parse_request(body: bytes) -> A2ARequest:
             raise InvalidA2ARequest(
                 "A2A historyLength must be between 0 and 100.", request_id=request.id
             )
+    elif request.method in CREATE_PUSH_CONFIG_METHODS:
+        if not _valid_task_id(request.params.get("taskId")):
+            raise InvalidA2ARequest(
+                "A2A push task ID is missing or invalid.", request_id=request.id
+            )
+        config_id = request.params.get("id")
+        if config_id is not None and not _valid_task_id(config_id):
+            raise InvalidA2ARequest("A2A push configuration ID is invalid.", request_id=request.id)
+        url = request.params.get("url")
+        if not isinstance(url, str) or not url or len(url) > 2048:
+            raise InvalidA2ARequest("A2A push URL is missing or invalid.", request_id=request.id)
+        token = request.params.get("token")
+        if token is not None and (not isinstance(token, str) or len(token) > 512):
+            raise InvalidA2ARequest("A2A push token is invalid.", request_id=request.id)
+    elif request.method in GET_PUSH_CONFIG_METHODS | DELETE_PUSH_CONFIG_METHODS:
+        if not _valid_task_id(request.params.get("taskId")):
+            raise InvalidA2ARequest(
+                "A2A push task ID is missing or invalid.", request_id=request.id
+            )
+        if not _valid_task_id(request.params.get("id")):
+            raise InvalidA2ARequest(
+                "A2A push configuration ID is missing or invalid.", request_id=request.id
+            )
+    elif request.method in LIST_PUSH_CONFIG_METHODS:
+        if not _valid_task_id(request.params.get("taskId")):
+            raise InvalidA2ARequest(
+                "A2A push task ID is missing or invalid.", request_id=request.id
+            )
+        page_size = request.params.get("pageSize")
+        if page_size is not None and (type(page_size) is not int or not 1 <= page_size <= 50):
+            raise InvalidA2ARequest(
+                "A2A push pageSize must be between 1 and 50.", request_id=request.id
+            )
+        page_token = request.params.get("pageToken")
+        if page_token is not None and (not isinstance(page_token, str) or len(page_token) > 1024):
+            raise InvalidA2ARequest("A2A push pageToken is invalid.", request_id=request.id)
     else:
         if not _valid_task_id(request.params.get("id") or request.params.get("taskId")):
             raise InvalidA2ARequest("A2A task ID is missing or invalid.", request_id=request.id)

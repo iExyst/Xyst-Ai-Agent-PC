@@ -77,6 +77,7 @@ from xaa.channels.a2a_outbound import (
     A2AUnsupportedInputError,
     validate_agent_card_url,
 )
+from xaa.channels.a2a_push import A2APushService
 from xaa.channels.email import EmailConfig, EmailService, EmailStore
 from xaa.channels.telegram import TelegramApiError, TelegramBotApi, TelegramService, TelegramStore
 from xaa.channels.webhook import InvalidWebhook, parse_delivery, request_identity
@@ -1187,12 +1188,14 @@ def create_app(
             provider.openai_compatible = OpenAICompatibleProvider(compatible_endpoint, token)
 
     a2a_listener: A2AListener
+    a2a_push_service = A2APushService(run_store, credential_store)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
         await provider.configure_endpoint(endpoint)
         supervisor.start()
         schedule_service.start()
+        await a2a_push_service.start()
         with run_store.connection() as connection:
             connection.execute(
                 "UPDATE a2a_outbound_tasks SET state='unknown',"
@@ -1240,6 +1243,7 @@ def create_app(
             await telegram_service.close()
         if email_service is not None:
             await email_service.close()
+        await a2a_push_service.close()
         await a2a_listener.close()
         await schedule_service.close()
         await supervisor.close()
@@ -4298,7 +4302,7 @@ def create_app(
             ],
             "capabilities": {
                 "streaming": True,
-                "pushNotifications": False,
+                "pushNotifications": a2a_push_service.available,
                 "stateTransitionHistory": False,
                 "extendedAgentCard": False,
             },
@@ -4758,7 +4762,124 @@ def create_app(
             | a2a_channel.STREAM_METHODS
             | a2a_channel.RESUBSCRIBE_METHODS
             | a2a_channel.LIST_METHODS
+            | a2a_channel.PUSH_CONFIG_METHODS
         ):
+            if rpc.method in a2a_channel.PUSH_CONFIG_METHODS:
+                task_id = str(rpc.params.get("taskId", ""))
+                if a2a_run_for_task(task_id) is None:
+                    return Response(
+                        content=json.dumps(
+                            a2a_channel.jsonrpc_error(rpc.id, -32001, "A2A task not found.")
+                        ),
+                        media_type="application/json",
+                    )
+                if rpc.method in a2a_channel.CREATE_PUSH_CONFIG_METHODS:
+                    try:
+                        config = a2a_push_service.register(
+                            task_id,
+                            requested_id=cast(str | None, rpc.params.get("id")),
+                            url=cast(str, rpc.params["url"]),
+                            token=cast(str | None, rpc.params.get("token")),
+                            authentication=rpc.params.get("authentication"),
+                        )
+                    except ValueError as exc:
+                        return Response(
+                            content=json.dumps(a2a_channel.jsonrpc_error(rpc.id, -32602, str(exc))),
+                            media_type="application/json",
+                        )
+                    except (KeyringError, OSError, RuntimeError) as exc:
+                        logger.warning(
+                            "Could not store A2A push credentials: %s", type(exc).__name__
+                        )
+                        return Response(
+                            content=json.dumps(
+                                a2a_channel.jsonrpc_error(
+                                    rpc.id, -32003, "A2A push credential storage failed."
+                                )
+                            ),
+                            media_type="application/json",
+                        )
+                    result: object = config
+                elif rpc.method in a2a_channel.GET_PUSH_CONFIG_METHODS:
+                    try:
+                        result = a2a_push_service.get(task_id, str(rpc.params["id"]))
+                    except (KeyringError, OSError, RuntimeError, ValueError, TypeError) as exc:
+                        logger.warning(
+                            "Could not read A2A push credentials: %s", type(exc).__name__
+                        )
+                        return Response(
+                            content=json.dumps(
+                                a2a_channel.jsonrpc_error(
+                                    rpc.id, -32003, "A2A push credential storage failed."
+                                )
+                            ),
+                            media_type="application/json",
+                        )
+                    if result is None:
+                        return Response(
+                            content=json.dumps(
+                                a2a_channel.jsonrpc_error(
+                                    rpc.id, -32001, "A2A push configuration not found."
+                                )
+                            ),
+                            media_type="application/json",
+                        )
+                elif rpc.method in a2a_channel.LIST_PUSH_CONFIG_METHODS:
+                    try:
+                        result = a2a_push_service.list(
+                            task_id,
+                            page_size=(
+                                cast(int, rpc.params["pageSize"])
+                                if type(rpc.params.get("pageSize")) is int
+                                else 50
+                            ),
+                            page_token=cast(str | None, rpc.params.get("pageToken")),
+                        )
+                    except ValueError as exc:
+                        return Response(
+                            content=json.dumps(a2a_channel.jsonrpc_error(rpc.id, -32602, str(exc))),
+                            media_type="application/json",
+                        )
+                    except (
+                        KeyringError,
+                        OSError,
+                        RuntimeError,
+                        TypeError,
+                        json.JSONDecodeError,
+                    ) as exc:
+                        logger.warning(
+                            "Could not list A2A push credentials: %s", type(exc).__name__
+                        )
+                        return Response(
+                            content=json.dumps(
+                                a2a_channel.jsonrpc_error(
+                                    rpc.id, -32003, "A2A push credential storage failed."
+                                )
+                            ),
+                            media_type="application/json",
+                        )
+                else:
+                    try:
+                        a2a_push_service.delete(task_id, str(rpc.params["id"]))
+                    except (KeyringError, OSError, RuntimeError) as exc:
+                        logger.warning(
+                            "Could not delete A2A push credentials: %s", type(exc).__name__
+                        )
+                        return Response(
+                            content=json.dumps(
+                                a2a_channel.jsonrpc_error(
+                                    rpc.id, -32003, "A2A push credential storage failed."
+                                )
+                            ),
+                            media_type="application/json",
+                        )
+                    result = {}
+                return Response(
+                    content=json.dumps(
+                        a2a_channel.jsonrpc_result(rpc.id, result), ensure_ascii=False
+                    ),
+                    media_type="application/json",
+                )
             if rpc.method in a2a_channel.LIST_METHODS:
                 params = rpc.params
                 page_size_value = params.get("pageSize", 20)
@@ -6325,6 +6446,7 @@ def create_app(
                 value = credential_store.get(profile)
                 if value:
                     secrets_to_redact.append(value)
+            secrets_to_redact.extend(a2a_push_service.read_secret_values())
         try:
             trajectory = export_trajectory(run_store, run_id, secrets=tuple(secrets_to_redact))
         except ValueError as exc:
