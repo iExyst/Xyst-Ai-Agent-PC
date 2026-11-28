@@ -193,6 +193,22 @@ def _api_fixture(
             state["sessions"].pop(session_id)
         return Response(status_code=204)
 
+    @app.post("/chat/acp-sessions/{session_id}/fork")
+    async def fork_acp_session(session_id: str, request: Request) -> Any:
+        source = state["sessions"].get(session_id)
+        params = request.query_params
+        if source is None or any(
+            source.get(key) != params.get(key) for key in ("model", "workspace", "mode")
+        ):
+            return JSONResponse(status_code=404, content={"detail": "not found"})
+        fork_id = "f" * 32
+        state["sessions"][fork_id] = {
+            **source,
+            "session_id": fork_id,
+            "messages": [dict(item) for item in source["messages"]],
+        }
+        return {"session_id": fork_id}
+
     @app.post("/runs/{run_id}/cancel")
     async def cancel_run(run_id: str) -> dict[str, str]:
         state["run_states"][run_id] = "cancelled"
@@ -262,6 +278,7 @@ async def test_acp_initialize_advertises_stable_session_delete(tmp_path: Path) -
             mode="json", by_alias=True, exclude_none=True, exclude_unset=True
         )
         assert encoded["agentCapabilities"]["sessionCapabilities"]["delete"] == {}
+        assert encoded["agentCapabilities"]["sessionCapabilities"]["fork"] == {}
         assert encoded["agentCapabilities"]["promptCapabilities"]["image"] is True
     finally:
         await agent.aclose()
@@ -573,6 +590,19 @@ async def test_acp_stdio_delegates_image_and_two_turns_to_authenticated_run_api(
             )
             assert state["requests"][1]["image"] is None
             assert "not included in later ACP turn context" in state["requests"][1]["objective"]
+            forked = await connection.fork_session(
+                cwd=str(tmp_path.resolve()),
+                session_id=session.session_id,
+                mcp_servers=[],
+            )
+            assert forked.session_id == "f" * 32
+            assert [text for sid, text in sink.updates if sid == forked.session_id] == [
+                item["content"] for item in state["sessions"][session.session_id]["messages"]
+            ]
+            fork_deleted = await connection._conn.send_request(
+                "session/delete", {"sessionId": forked.session_id}
+            )
+            assert fork_deleted == {}
             closed = await connection.close_session(session_id=session.session_id)
             assert closed is not None
 
@@ -666,7 +696,7 @@ async def test_acp_stdio_delegates_image_and_two_turns_to_authenticated_run_api(
         assert "Now summarize that again." in state["requests"][1]["objective"]
         assert "Now summarize that again." in state["requests"][2]["objective"]
         assert saved_messages[-2]["content"] == "Continue after restart."
-        assert [text for _, text in sink.updates] == [
+        assert [text for sid, text in sink.updates if sid == session.session_id] == [
             "Fixture ",
             "answer for run-1",
             "Fixture answer for run-2",

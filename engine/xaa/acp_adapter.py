@@ -35,11 +35,13 @@ from acp.schema import (
     AgentMessageChunk,
     CloseSessionResponse,
     ContentToolCallContent,
+    ForkSessionResponse,
     Implementation,
     ListSessionsResponse,
     PromptCapabilities,
     SessionCapabilities,
     SessionCloseCapabilities,
+    SessionForkCapabilities,
     SessionInfo,
     SessionListCapabilities,
     SessionNotification,
@@ -372,6 +374,7 @@ class XaaAcpAgent:
         self._sessions: set[str] = set()
         self._active_runs: dict[str, str] = {}
         self._pending_sessions: set[str] = set()
+        self._forking_sessions: set[str] = set()
         self._cancel_requested: set[str] = set()
         self._deleted_sessions: set[str] = set()
         self._session_locks: dict[str, asyncio.Lock] = {}
@@ -401,7 +404,9 @@ class XaaAcpAgent:
                 load_session=True,
                 prompt_capabilities=PromptCapabilities(image=True),
                 session_capabilities=SessionCapabilities(
-                    close=SessionCloseCapabilities(), list=SessionListCapabilities()
+                    close=SessionCloseCapabilities(),
+                    fork=SessionForkCapabilities(),
+                    list=SessionListCapabilities(),
                 ),
             ),
         )
@@ -534,7 +539,7 @@ class XaaAcpAgent:
     ) -> PromptResponse:
         if session_id not in self._sessions:
             raise RequestError(-32602, "ACP session does not belong to this X.A.A. process.")
-        if session_id in self._active_runs:
+        if session_id in self._active_runs or session_id in self._forking_sessions:
             raise RequestError(-32602, "This ACP session already has an active run.")
         current, image_data_url, image_media_type = _prompt_content(prompt)
         self._pending_sessions.add(session_id)
@@ -639,6 +644,78 @@ class XaaAcpAgent:
             self._cancel_requested.add(session_id)
         self._sessions.discard(session_id)
         return CloseSessionResponse()
+
+    async def fork_session(
+        self,
+        cwd: str,
+        session_id: str,
+        mcp_servers: list[Any] | None = None,
+        **kwargs: Any,
+    ) -> ForkSessionResponse:
+        if re.fullmatch(r"[0-9a-f]{32}", session_id) is None:
+            raise RequestError(-32602, "Session ID is not an X.A.A. ACP session ID.")
+        if mcp_servers or kwargs.get("additional_directories"):
+            raise RequestError(-32602, "Host resources are not enabled in this integration.")
+        try:
+            requested_workspace = Path(cwd).expanduser().resolve(strict=True)
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise RequestError(-32602, "ACP session working directory is unavailable.") from exc
+        if requested_workspace != self.workspace:
+            raise RequestError(-32602, "ACP working directory must match the selected workspace.")
+        if session_id in self._active_runs or session_id in self._pending_sessions:
+            raise RequestError(-32602, "An active ACP session cannot be forked.")
+        if session_id in self._forking_sessions:
+            raise RequestError(-32602, "This ACP session is already being forked.")
+        if self._connection is None:
+            raise RequestError(-32603, "ACP client connection is not available.")
+        self._forking_sessions.add(session_id)
+        try:
+            response = await self._client.post(
+                f"/chat/acp-sessions/{session_id}/fork",
+                params={
+                    "model": self.model,
+                    "workspace": str(self.workspace),
+                    "mode": self.mode,
+                },
+            )
+            if response.status_code == 404:
+                raise RequestError(-32602, "Saved ACP session was not found for forking.")
+            response.raise_for_status()
+            fork_id = cast(str, response.json()["session_id"])
+            if re.fullmatch(r"[0-9a-f]{32}", fork_id) is None:
+                raise RequestError(-32603, "X.A.A. returned an invalid forked session ID.")
+            session_response = await self._client.get(f"/chat/sessions/{fork_id}")
+            session_response.raise_for_status()
+            record = cast(dict[str, Any], session_response.json())
+            if (
+                record.get("model") != self.model
+                or record.get("workspace") != str(self.workspace)
+                or record.get("mode") != self.mode
+            ):
+                raise RequestError(-32603, "Forked ACP session settings do not match this server.")
+            for role, content in _chat_transcript(record):
+                update = (
+                    UserMessageChunk(
+                        session_update="user_message_chunk",
+                        content=TextContentBlock(type="text", text=content),
+                    )
+                    if role == "user"
+                    else AgentMessageChunk(
+                        session_update="agent_message_chunk",
+                        content=TextContentBlock(type="text", text=content),
+                    )
+                )
+                await self._connection.session_update(session_id=fork_id, update=update)
+            self._sessions.add(fork_id)
+            return ForkSessionResponse(session_id=fork_id)
+        except httpx.HTTPStatusError as exc:
+            logger.warning("ACP fork request failed with HTTP %d", exc.response.status_code)
+            raise RequestError(-32000, "X.A.A. could not fork the saved ACP session.") from exc
+        except httpx.HTTPError as exc:
+            logger.warning("ACP fork request failed: %s", type(exc).__name__)
+            raise RequestError(-32000, "Cannot communicate with the local X.A.A. API.") from exc
+        finally:
+            self._forking_sessions.discard(session_id)
 
     async def delete_session(self, params: Any) -> dict[str, Any]:
         """Implement ACP v1 session/delete over the scoped durable-session API."""

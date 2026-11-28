@@ -1,3 +1,7 @@
+## Fork saved ACP sessions with independent history (2026-11-28)
+
+X.A.A. implements the ACP SDK's unstable `session/fork` extension using an authenticated, settings-scoped SQLite transcript copy. The fork inherits model/workspace/mode, is replayed to the host, and subsequent turns persist independently. Focused API/storage/official-SDK tests pass (**45 tests**), with Ruff and strict Pyright green. ACP session lifecycle coverage advances; other unstable configuration/model/mode controls and wider host capabilities remain open, so ACP/Hermes parity remains **partial**.
+
 ## Accept embedded ACP image resources through the managed image path (2026-11-28)
 
 The ACP programmatic interface accepts one canonical, bounded base64 PNG/JPEG/GIF/WebP blob as an embedded resource, in addition to inline image blocks. The URI is never fetched; the image uses the authenticated run API's standard decoder and vision-capability check. The official ACP SDK stdio acceptance covers embedded image plus text resources. Exact-head Windows source workflow [46185256586](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46185256586) passed on `b76114e0f27049e9b9018da04b312934d7d75881` with **1,903 passed, 50 skipped**, including SDK interoperability and process recovery. Local focused checks passed (**22 tests**, Ruff, strict Pyright); Docker, WSL and installer checks were skipped. Other embedded blobs/media, audio and wider host operations remain open. ACP/Hermes parity is still **partial**.

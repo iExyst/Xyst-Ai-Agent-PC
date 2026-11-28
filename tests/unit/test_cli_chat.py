@@ -668,3 +668,66 @@ def test_acp_delete_api_is_scoped_and_idempotent(workspace_tmp_path):
             ).status_code
             == 422
         )
+
+
+def test_acp_fork_copies_transcript_and_keeps_runtime_scope(workspace_tmp_path):
+    store = RunStore(workspace_tmp_path / "acp-fork.sqlite3")
+    chat = CLIChatStore(store)
+    run_id = store.create_run(
+        objective="Create a forkable ACP session",
+        acceptance_criteria=[],
+        workspace=str(workspace_tmp_path),
+        mode="observe",
+        model="local/model",
+    )["id"]
+    session_id = "c" * 32
+    chat.append_turn(
+        session_id,
+        run_id=run_id,
+        model="local/model",
+        workspace=str(workspace_tmp_path),
+        mode="observe",
+        user_message="First prompt",
+        assistant_message="First answer",
+    )
+    params = {
+        "model": "local/model",
+        "workspace": str(workspace_tmp_path),
+        "mode": "observe",
+    }
+    with TestClient(create_app(QuietProvider(), SecretStr(TOKEN), store=store)) as client:
+        assert (
+            client.post(f"/chat/acp-sessions/{session_id}/fork", params=params).status_code == 401
+        )
+        mismatch = client.post(
+            f"/chat/acp-sessions/{session_id}/fork",
+            headers=HEADERS,
+            params={**params, "model": "other/model"},
+        )
+        assert mismatch.status_code == 404
+        fork_response = client.post(
+            f"/chat/acp-sessions/{session_id}/fork", headers=HEADERS, params=params
+        )
+        assert fork_response.status_code == 200
+    fork_id = fork_response.json()["session_id"]
+    assert fork_id != session_id
+    forked = chat.get(fork_id)
+    original = chat.get(session_id)
+    assert forked is not None and original is not None
+    assert forked["model"] == original["model"] == "local/model"
+    assert forked["workspace"] == original["workspace"] == str(workspace_tmp_path)
+    assert forked["mode"] == original["mode"] == "observe"
+    assert [item["content"] for item in forked["messages"]] == [
+        item["content"] for item in original["messages"]
+    ]
+    chat.append_turn(
+        fork_id,
+        run_id=run_id,
+        model="local/model",
+        workspace=str(workspace_tmp_path),
+        mode="observe",
+        user_message="Fork only",
+        assistant_message="Independent answer",
+    )
+    assert len(chat.get(fork_id)["messages"]) == 4
+    assert len(chat.get(session_id)["messages"]) == 2

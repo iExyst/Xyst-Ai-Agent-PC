@@ -5514,6 +5514,22 @@ def create_app(
         # ACP deletion is intentionally idempotent, including unknown or already-deleted IDs.
         return Response(status_code=204)
 
+    @app.post("/chat/acp-sessions/{session_id}/fork", response_model=dict[str, str])
+    def fork_acp_chat_session(
+        session_id: str,
+        model: str,
+        workspace: str,
+        mode: Literal["observe", "workspace"],
+        _: None = Depends(authenticate),
+    ) -> dict[str, str]:
+        try:
+            fork_id = cli_chat_store.fork_acp(
+                session_id, model=model, workspace=workspace, mode=mode
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail="ACP session was not found.") from exc
+        return {"session_id": fork_id}
+
     @app.get("/chat/sessions/{session_id}", response_model=CLIChatSessionRecord)
     def get_cli_chat_session(session_id: str, _: None = Depends(authenticate)) -> dict[str, Any]:
         try:

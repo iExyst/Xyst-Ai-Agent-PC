@@ -6,6 +6,7 @@ import json
 import re
 import unicodedata
 from typing import Any, Literal
+from uuid import uuid4
 
 from xaa.storage.artifact_names import safe_upload_filename
 from xaa.storage.runs import RunStore, utc_now
@@ -352,3 +353,42 @@ class CLIChatStore:
                 (session_id, model, workspace, mode),
             )
             return result.rowcount == 1
+
+    def fork_acp(self, session_id: str, *, model: str, workspace: str, mode: ChatMode) -> str:
+        """Copy an ACP transcript into an independent session with identical settings."""
+        if re.fullmatch(r"[0-9a-f]{32}", session_id) is None:
+            raise ValueError("ACP session ID must be a lowercase UUID hex string.")
+        self._validate_settings(model, workspace, mode)
+        fork_id = uuid4().hex
+        now = utc_now()
+        with self.runs.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            source = connection.execute(
+                "SELECT s.title,c.model,c.workspace,c.mode FROM sessions AS s "
+                "JOIN cli_chat_config AS c ON c.session_id=s.id "
+                "WHERE s.id=? AND s.channel='cli' AND s.account_id='local-user'",
+                (session_id,),
+            ).fetchone()
+            if source is None or (
+                source["model"] != model
+                or source["workspace"] != workspace
+                or source["mode"] != mode
+            ):
+                raise ValueError("ACP session was not found for the selected runtime settings.")
+            title = f"Fork of {source['title']}"[:80]
+            connection.execute(
+                "INSERT INTO sessions(id,channel,account_id,title,created_at,updated_at) "
+                "VALUES(?,'cli','local-user',?,?,?)",
+                (fork_id, title, now, now),
+            )
+            connection.execute(
+                "INSERT INTO cli_chat_config(session_id,model,workspace,mode) VALUES(?,?,?,?)",
+                (fork_id, model, workspace, mode),
+            )
+            connection.execute(
+                "INSERT INTO messages(id,session_id,run_id,sequence,role,content,created_at) "
+                "SELECT lower(hex(randomblob(16))),?,run_id,sequence,role,content,created_at "
+                "FROM messages WHERE session_id=? ORDER BY sequence",
+                (fork_id, session_id),
+            )
+        return fork_id
