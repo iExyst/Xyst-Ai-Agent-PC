@@ -18,7 +18,11 @@ Reviewed 2026-11-11 against Hermes commit `1e208b280deb18f01d015b0acdf3ef3552d08
 
 ## Review boundary
 
-Only the two listed core source files were hash-reviewed here. No skill package was installed or executed during this audit, no external repository was contacted, and no claim is made that all discovery roots, package assets, permission declarations, or platform-specific behaviors are covered. See `hermes-matrix.md` and `catalog-inventory.json` for the separate capability and catalog boundaries.
+Only the two listed core source files were hash-reviewed in the original source audit. No claim is made that all discovery roots, package assets, permission declarations, or platform-specific behaviors are covered. See `hermes-matrix.md` and `catalog-inventory.json` for the separate capability and catalog boundaries.
 ## Separate catalog package review: 0bull (2026-11-29)
 
 The three `SKILL.md` files in the pinned [0bull Agent Plugin source](external-plugin-source-audit.md#0bull-iphone-control-and-publishing) were reviewed as part of a catalog source audit. They describe physical phone control and social-media posting through a hosted OAuth MCP service. Their safety requirements are instructional; no local plugin code enforces them. The source and hashes are in [the review report](../../.acceptance/catalog-source-review-0bull-240890a7/review.json). No package was installed or executed. This is one package-level source review only; the exhaustive catalog, cross-platform compatibility and representative runtime gaps recorded above remain open.
+
+## Authenticated inactive-candidate lifecycle acceptance (2026-11-29)
+
+The pinned `agent-merge-conflict-arbiter` package was imported through the authenticated local API from Hermes commit `1e208b280deb18f01d015b0acdf3ef3552d08039`; its `SKILL.md` SHA-256 was checked against the exhaustive package inventory. The persisted version retained Hermes provenance and the exact source digest. An unauthenticated import and lifecycle decision were rejected; activation before evaluation returned HTTP 409, left the candidate inactive with no lifecycle events, and created no runs or tool calls. The package instructions/assets were never executed and no inference was requested. The repeatable acceptance is `scripts/accept_hermes_skill_lifecycle.py`, run by the Windows source workflow with its report uploaded as an artifact. This verifies one model-free import/lifecycle path only; package execution, evaluation, compatibility across all packages, and broader parity remain open.
