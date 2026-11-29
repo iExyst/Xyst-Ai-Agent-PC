@@ -118,18 +118,33 @@ def _api_fixture(
             else value
         )
 
+    @app.get("/models")
+    async def models() -> list[dict[str, str]]:
+        return [{"id": "fixture-model"}, {"id": "alternate-fixture-model"}]
+
     @app.get("/chat/acp-sessions")
     async def list_sessions(
-        model: str, workspace: str, mode: str, after: str = "", limit: int = 50
+        workspace: str, mode: str, after: str = "", limit: int = 50
     ) -> list[dict[str, str]]:
         return [
             {"id": key, "title": f"ACP {key}", "updated_at": "2026-11-06T00:00:00Z"}
             for key, value in sorted(state["sessions"].items())
-            if key > after
-            and value["model"] == model
-            and value["workspace"] == workspace
-            and value["mode"] == mode
+            if key > after and value["workspace"] == workspace and value["mode"] == mode
         ][:limit]
+
+    @app.put("/chat/acp-sessions/{session_id}/model", status_code=204)
+    async def set_model(session_id: str, request: Request) -> Response:
+        params = request.query_params
+        value = state["sessions"].get(session_id)
+        if (
+            value is None
+            or value["model"] != params.get("expected_model")
+            or value["workspace"] != params.get("workspace")
+            or value["mode"] != params.get("mode")
+        ):
+            return Response(status_code=404)
+        value["model"] = params["model"]
+        return Response(status_code=204)
 
     @app.post("/runs")
     async def create_run(request: Request) -> dict[str, str]:
@@ -257,6 +272,46 @@ async def test_acp_returns_candidate_while_run_awaits_independent_review(tmp_pat
         )
     ]
     assert state["sessions"] == {}
+
+
+@pytest.mark.asyncio
+async def test_acp_session_model_selection_changes_run_model_without_changing_scope(
+    tmp_path: Path,
+) -> None:
+    app, state = _api_fixture(tmp_path.resolve())
+    api_url = "http://127.0.0.1:43210"
+    client = httpx.AsyncClient(
+        base_url=api_url,
+        headers={"Authorization": f"Bearer {TOKEN}"},
+        transport=httpx.ASGITransport(app=app),
+    )
+    agent = XaaAcpAgent(
+        api_url=api_url,
+        api_token=TOKEN,
+        model="fixture-model",
+        workspace=tmp_path.resolve(),
+        mode="observe",
+        client=client,
+    )
+    agent.on_connect(cast(Client, UpdateSink()))
+    try:
+        session = await agent.new_session(cwd=str(tmp_path.resolve()), mcp_servers=[])
+        assert session.models is not None
+        assert session.models.current_model_id == "fixture-model"
+        assert {item.model_id for item in session.models.available_models} == {
+            "fixture-model",
+            "alternate-fixture-model",
+        }
+        await agent.set_session_model("alternate-fixture-model", session.session_id)
+        await agent.prompt(
+            prompt=[text_block("Run using the selected model.")], session_id=session.session_id
+        )
+        assert state["requests"][0]["model"] == "alternate-fixture-model"
+        assert state["requests"][0]["workspace"] == str(tmp_path.resolve())
+        assert state["requests"][0]["mode"] == "observe"
+    finally:
+        await agent.aclose()
+        await client.aclose()
 
 
 @pytest.mark.asyncio
@@ -559,6 +614,11 @@ async def test_acp_stdio_delegates_image_and_two_turns_to_authenticated_run_api(
             assert initialized.agent_capabilities.prompt_capabilities is not None
             assert initialized.agent_capabilities.prompt_capabilities.image is True
             session = await connection.new_session(cwd=str(tmp_path.resolve()), mcp_servers=[])
+            assert session.models is not None
+            assert session.models.current_model_id == "fixture-model"
+            await connection.set_session_model(
+                session_id=session.session_id, model_id="alternate-fixture-model"
+            )
             png = base64.b64encode(
                 base64.b64decode(
                     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ipk0AAAAASUVORK5CYII="
@@ -583,6 +643,7 @@ async def test_acp_stdio_delegates_image_and_two_turns_to_authenticated_run_api(
                 ],
             )
             assert state["requests"][0]["image"] == f"data:image/png;base64,{png}"
+            assert state["requests"][0]["model"] == "alternate-fixture-model"
             assert "[Untrusted ACP embedded text resource" in state["requests"][0]["objective"]
             assert "The pictured fixture is a test image." in state["requests"][0]["objective"]
             second = await connection.prompt(
@@ -590,6 +651,10 @@ async def test_acp_stdio_delegates_image_and_two_turns_to_authenticated_run_api(
             )
             assert state["requests"][1]["image"] is None
             assert "not included in later ACP turn context" in state["requests"][1]["objective"]
+            await connection.set_session_model(
+                session_id=session.session_id, model_id="fixture-model"
+            )
+            assert state["sessions"][session.session_id]["model"] == "fixture-model"
             forked = await connection.fork_session(
                 cwd=str(tmp_path.resolve()),
                 session_id=session.session_id,
@@ -638,6 +703,7 @@ async def test_acp_stdio_delegates_image_and_two_turns_to_authenticated_run_api(
             await connection.load_session(
                 cwd=str(tmp_path.resolve()), session_id=session.session_id, mcp_servers=[]
             )
+            assert state["sessions"][session.session_id]["model"] == "fixture-model"
             third = await connection.prompt(
                 session_id=session.session_id, prompt=[text_block("Continue after restart.")]
             )
@@ -696,7 +762,12 @@ async def test_acp_stdio_delegates_image_and_two_turns_to_authenticated_run_api(
         assert active_session.session_id not in state["sessions"]
         assert state["cancellations"] == ["run-4"]
         assert len(state["requests"]) == 4
-        assert all(item["model"] == "fixture-model" for item in state["requests"])
+        assert [item["model"] for item in state["requests"]] == [
+            "alternate-fixture-model",
+            "alternate-fixture-model",
+            "fixture-model",
+            "fixture-model",
+        ]
         assert all(item["workspace"] == str(tmp_path.resolve()) for item in state["requests"])
         assert all(item["mode"] == "observe" for item in state["requests"])
         assert "What is in this picture?" in state["requests"][1]["objective"]

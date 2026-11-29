@@ -177,9 +177,9 @@ class CLIChatStore:
             return result.rowcount == 1
 
     def list_acp(
-        self, *, model: str, workspace: str, mode: ChatMode, after: str = "", limit: int = 50
+        self, *, workspace: str, mode: ChatMode, after: str = "", limit: int = 50
     ) -> list[dict[str, str]]:
-        """List only ACP generated sessions matching this adapter's fixed settings."""
+        """List ACP sessions in this workspace and permission mode, across models."""
         if after and re.fullmatch(r"[0-9a-f]{32}", after) is None:
             raise ValueError("Invalid ACP session cursor.")
         if not 1 <= limit <= 50:
@@ -189,12 +189,37 @@ class CLIChatStore:
                 "SELECT s.id,s.title,s.updated_at FROM sessions AS s "
                 "JOIN cli_chat_config AS c ON c.session_id=s.id "
                 "WHERE s.channel='cli' AND s.account_id='local-user' "
-                "AND c.model=? AND c.workspace=? AND c.mode=? AND s.id>? "
+                "AND c.workspace=? AND c.mode=? AND s.id>? "
                 "AND length(s.id)=32 AND s.id NOT GLOB '*[^0-9a-f]*' "
                 "ORDER BY s.id LIMIT ?",
-                (model, workspace, mode, after, limit),
+                (workspace, mode, after, limit),
             ).fetchall()
         return [dict(row) for row in rows]
+
+    def set_acp_model(
+        self,
+        session_id: str,
+        *,
+        expected_model: str,
+        model: str,
+        workspace: str,
+        mode: ChatMode,
+    ) -> bool:
+        """Change the model bound to an ACP transcript without changing its permission scope."""
+        if re.fullmatch(r"[0-9a-f]{32}", session_id) is None:
+            raise ValueError("ACP session ID must be a lowercase UUID hex string.")
+        self._validate_settings(expected_model, workspace, mode)
+        self._validate_settings(model, workspace, mode)
+        with self.runs.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            result = connection.execute(
+                "UPDATE cli_chat_config SET model=? WHERE session_id=? AND model=? "
+                "AND workspace=? AND mode=? "
+                "AND EXISTS (SELECT 1 FROM sessions AS s WHERE s.id=cli_chat_config.session_id "
+                "AND s.channel='cli' AND s.account_id='local-user')",
+                (model, session_id, expected_model, workspace, mode),
+            )
+            return result.rowcount == 1
 
     def append_turn(
         self,

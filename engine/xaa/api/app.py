@@ -5784,7 +5784,6 @@ def create_app(
 
     @app.get("/chat/acp-sessions")
     def list_acp_chat_sessions(
-        model: str,
         workspace: str,
         mode: Literal["observe", "workspace"],
         after: str = "",
@@ -5792,11 +5791,31 @@ def create_app(
         _: None = Depends(authenticate),
     ) -> list[dict[str, str]]:
         try:
-            return cli_chat_store.list_acp(
-                model=model, workspace=workspace, mode=mode, after=after, limit=limit
-            )
+            return cli_chat_store.list_acp(workspace=workspace, mode=mode, after=after, limit=limit)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.put("/chat/acp-sessions/{session_id}/model", status_code=204)
+    def set_acp_chat_session_model(
+        session_id: str,
+        expected_model: str = Query(min_length=1, max_length=256),
+        model: str = Query(min_length=1, max_length=256),
+        workspace: str = Query(min_length=1, max_length=4096),
+        mode: Literal["observe", "workspace"] = "observe",
+        _: None = Depends(authenticate),
+    ) -> Response:
+        try:
+            if not cli_chat_store.set_acp_model(
+                session_id,
+                expected_model=expected_model,
+                model=model,
+                workspace=workspace,
+                mode=mode,
+            ):
+                raise HTTPException(status_code=404, detail="ACP session was not found.")
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return Response(status_code=204)
 
     @app.delete("/chat/acp-sessions/{session_id}", status_code=204)
     def delete_acp_chat_session(

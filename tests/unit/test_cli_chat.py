@@ -47,13 +47,9 @@ def test_acp_session_listing_filters_scope_and_cursor(workspace_tmp_path):
             user_message="Hello",
             assistant_message="World",
         )
-    first = chat.list_acp(
-        model="local/model", workspace=str(workspace_tmp_path), mode="observe", limit=1
-    )
-    second = chat.list_acp(
-        model="local/model", workspace=str(workspace_tmp_path), mode="observe", after=first[0]["id"]
-    )
-    assert [item["id"] for item in first + second] == ["a" * 32, "c" * 32]
+    first = chat.list_acp(workspace=str(workspace_tmp_path), mode="observe", limit=1)
+    second = chat.list_acp(workspace=str(workspace_tmp_path), mode="observe", after=first[0]["id"])
+    assert [item["id"] for item in first + second] == ["a" * 32, "b" * 32, "c" * 32]
 
 
 def test_acp_session_delete_is_idempotent_and_bound_to_session_settings(workspace_tmp_path):
@@ -668,6 +664,54 @@ def test_acp_delete_api_is_scoped_and_idempotent(workspace_tmp_path):
             ).status_code
             == 422
         )
+
+
+def test_acp_model_change_is_authenticated_and_keeps_workspace_mode_scope(workspace_tmp_path):
+    store = RunStore(workspace_tmp_path / "acp-model.sqlite3")
+    chat = CLIChatStore(store)
+    run_id = store.create_run(
+        objective="Create model-selectable ACP history",
+        acceptance_criteria=[],
+        workspace=str(workspace_tmp_path),
+        mode="observe",
+        model="local/model",
+    )["id"]
+    session_id = "d" * 32
+    chat.append_turn(
+        session_id,
+        run_id=run_id,
+        model="local/model",
+        workspace=str(workspace_tmp_path),
+        mode="observe",
+        user_message="Keep this history.",
+        assistant_message="Saved.",
+    )
+    path = f"/chat/acp-sessions/{session_id}/model"
+    params = {
+        "expected_model": "local/model",
+        "model": "other/model",
+        "workspace": str(workspace_tmp_path),
+        "mode": "observe",
+    }
+    with TestClient(create_app(QuietProvider(), SecretStr(TOKEN), store=store)) as client:
+        assert client.put(path, params=params).status_code == 401
+        assert (
+            client.put(path, headers=HEADERS, params={**params, "workspace": "/other"}).status_code
+            == 404
+        )
+        assert (
+            client.put(
+                path, headers=HEADERS, params={**params, "expected_model": "stale/model"}
+            ).status_code
+            == 404
+        )
+        assert client.put(path, headers=HEADERS, params=params).status_code == 204
+    record = chat.get(session_id)
+    assert record is not None
+    assert record["model"] == "other/model"
+    assert record["workspace"] == str(workspace_tmp_path)
+    assert record["mode"] == "observe"
+    assert [item["content"] for item in record["messages"]] == ["Keep this history.", "Saved."]
 
 
 def test_acp_fork_copies_transcript_and_keeps_runtime_scope(workspace_tmp_path):
