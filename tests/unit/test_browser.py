@@ -43,6 +43,45 @@ def test_browser_arguments_reject_unbounded_or_empty_link_actions() -> None:
         BrowserArguments(url="https://docs.example.com", links=[""])
     with pytest.raises(ValueError):
         BrowserArguments(url="https://docs.example.com", links=["x"] * 6)
+    for pages in (-1, 6):
+        with pytest.raises(ValueError):
+            BrowserArguments(url="https://docs.example.com", scroll_pages=pages)
+    assert BROWSER_METADATA["limits"]["scroll_pages"] == 5
+
+
+@pytest.mark.asyncio
+async def test_browser_scroll_is_bounded_and_reports_worker_result() -> None:
+    class FakePage:
+        def __init__(self) -> None:
+            self.expression: str | None = None
+            self.pages: int | None = None
+
+        async def evaluate(self, expression: str, pages: int) -> int:
+            self.expression = expression
+            self.pages = pages
+            return 2
+
+    page = FakePage()
+    assert await browser_worker._scroll_page(page, 5) == 2
+    assert page.pages == 5
+    assert page.expression is not None
+    assert "window.scrollBy" in page.expression
+    assert "setTimeout(resolve, 100)" in page.expression
+    assert await browser_worker._scroll_page(page, 0) == 0
+    output = BrowserOutput.model_validate(
+        {"status": "ok", "trust": "untrusted_web_content", "scrolled_pages": 2}
+    )
+    assert output.scrolled_pages == 2
+
+
+def test_browser_worker_does_not_combine_scrolling_with_button_actions() -> None:
+    with pytest.raises(ValueError, match="only page action"):
+        browser_worker.BrowserRequest(
+            url="https://docs.example.com",
+            approved_hosts=["docs.example.com"],
+            scroll_pages=1,
+            button_name="Open",
+        )
 
 
 def test_browser_form_inspection_is_opt_in_and_output_contains_metadata_only() -> None:

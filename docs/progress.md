@@ -5441,3 +5441,10 @@ Manual installer workflow [46228433795](https://github.com/iExyst/Xyst-Ai-Agent-
 ## Re-audit locked dependencies for release readiness (2026-11-29)
 
 Current-lock scans report zero vulnerabilities: `uv audit --locked` found zero across 81 Python packages, `npm audit` found zero across 95 npm dependencies, and Cargo Audit 0.23.0 found zero across 411 Rust packages and for Windows x86_64. Cargo still reports informational warnings for `chrono`, `proc-macro-error`, and `glib`; Windows-target reverse dependency checks confirm none are active for Windows. Release-notice package coverage and locked-resolution checks pass. Raw reports are in `.acceptance/dependency-security-20261129/`; Cargo's advisory database last updated 2026-11-28. This does not close full-text license or legal review.
+
+
+## Add bounded scrolling to managed browser reads (2026-11-29)
+
+Extended `browser_run` with an optional `scroll_pages` argument (0–5). Each step scrolls by 80% of the viewport, waits 100 ms for lazy-loaded content and stops at the page bottom; the worker returns `scrolled_pages`. The worker rejects combining scrolling with button, form-fill, form-submit or download actions. Updated the browser architecture guide and Hermes matrix; the browser row remains **implemented / partial** because this slice does not close the broader browser/search/coding scope.
+
+Verification: `uv run pytest tests/unit/test_browser.py -q --basetemp=.pytest-tmp-browser-scroll-20261129-a` passed (**52 tests**); Ruff, Ruff format check, strict Pyright for both worker modules and `git diff --check` passed. The first pytest attempt hit a permissions error in the host default temp directory before nine tests could set up; the workspace-temp retry passed. No live website, model inference or microphone acceptance was used. Hosted verification is still pending.

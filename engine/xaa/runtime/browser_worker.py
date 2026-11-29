@@ -69,6 +69,7 @@ class BrowserRequest(BaseModel):
     url: str = Field(min_length=9, max_length=2048)
     approved_hosts: list[str] = Field(min_length=1, max_length=10)
     links: list[str] = Field(default_factory=list, max_length=5)
+    scroll_pages: int = Field(default=0, ge=0, le=5)
     button_name: str | None = Field(default=None, min_length=1, max_length=200)
     screenshot: bool = False
     inspect_forms: bool = False
@@ -90,15 +91,23 @@ class BrowserRequest(BaseModel):
             )
         if self.button_name is not None and (
             self.links
+            or self.scroll_pages
             or self.submission is not None
             or self.filling is not None
             or self.download_link_name is not None
         ):
             raise ValueError("A button interaction must be the only page action in this request.")
         if self.filling is not None and (
-            self.links or self.submission is not None or self.download_link_name is not None
+            self.links
+            or self.scroll_pages
+            or self.submission is not None
+            or self.download_link_name is not None
         ):
             raise ValueError("A form fill must be the only page action in this request.")
+        if self.submission is not None and (self.links or self.scroll_pages):
+            raise ValueError("A form submission cannot be combined with read navigation actions.")
+        if self.download_link_name is not None and (self.links or self.scroll_pages):
+            raise ValueError("A download cannot be combined with read navigation actions.")
         return self
 
     @field_validator("links")
@@ -483,6 +492,28 @@ async def _proxy_client(
             pass
 
 
+async def _scroll_page(page: Any, pages: int) -> int:
+    if pages == 0:
+        return 0
+    moved = await page.evaluate(
+        """async maxPages => {
+          let completed = 0;
+          for (let index = 0; index < maxPages; index += 1) {
+            const before = window.scrollY;
+            window.scrollBy(0, Math.max(1, Math.floor(window.innerHeight * 0.8)));
+            await new Promise(resolve => setTimeout(resolve, 100));
+            if (window.scrollY <= before) break;
+            completed += 1;
+          }
+          return completed;
+        }""",
+        pages,
+    )
+    if type(moved) is not int or not 0 <= moved <= pages:
+        raise RuntimeError("Browser page returned an invalid scroll result.")
+    return moved
+
+
 async def run(request: BrowserRequest) -> dict[str, Any]:
     from playwright.async_api import async_playwright
 
@@ -575,6 +606,7 @@ async def run(request: BrowserRequest) -> dict[str, Any]:
                             )
                         await link.click(timeout=8000)
                         await page.wait_for_load_state("domcontentloaded", timeout=10000)
+                    scrolled_pages = await _scroll_page(page, request.scroll_pages)
                     clicked_button: str | None = None
                     filled_fields: list[str] | None = None
                     button_expanded_before: bool | None = None
@@ -719,6 +751,7 @@ async def run(request: BrowserRequest) -> dict[str, Any]:
                         "title": (await page.title())[:500],
                         "content": text,
                         "truncated": len(text) >= MAX_PAGE_TEXT,
+                        "scrolled_pages": scrolled_pages,
                         "submitted": submitted_fields is not None,
                         "submitted_fields": submitted_fields,
                         "filled_fields": filled_fields,
