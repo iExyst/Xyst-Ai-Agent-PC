@@ -301,8 +301,8 @@ def normalize_license_text(value: str) -> str:
     ).rstrip("\n")
 
 
-def pyinstaller_notice_source_errors(root: Path) -> list[str]:
-    """Compare pinned build-tool license blocks with their locked distributions."""
+def python_notice_source_errors(root: Path) -> list[str]:
+    """Compare selected Python runtime/build license blocks with locked distributions."""
     notice_path = root / "docs/releases/THIRD_PARTY_NOTICES.md"
     notice = notice_path.read_text(encoding="utf-8")
     locked = expected_python_inventory(root)
@@ -310,6 +310,7 @@ def pyinstaller_notice_source_errors(root: Path) -> list[str]:
     targets = (
         ("pyinstaller", "COPYING.txt"),
         ("pyinstaller-hooks-contrib", "LICENSE"),
+        ("Pillow", "LICENSE"),
     )
     for package_name, license_filename in targets:
         try:
@@ -712,7 +713,7 @@ def main() -> int:
     errors.extend(project_license_inventory_errors(root))
     errors.extend(notice_document_errors(notice_path))
     errors.extend(pdfium_notice_source_errors(root))
-    errors.extend(pyinstaller_notice_source_errors(root))
+    errors.extend(python_notice_source_errors(root))
     errors.extend(npm_notice_source_errors(root))
     errors.extend(audio_dependency_notice_source_errors(root))
     for ecosystem, packages in expected_inventory.items():
@@ -756,7 +757,7 @@ def main() -> int:
         + ", ".join(f"{ecosystem}={len(packages)}" for ecosystem, packages in expected.items())
     )
     print(
-        "This check compares PDFium, PyInstaller, npm runtime and audio license and component-attribution text with locked package sources; it does not verify other license texts or legal completeness."
+        "This check compares PDFium, selected Python runtime/build, npm runtime, and audio license and component-attribution text with locked package sources; it does not verify other license texts or legal completeness."
     )
     print(
         "Release inventory exactly matches its resolution sources: "

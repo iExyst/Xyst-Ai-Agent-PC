@@ -1,3 +1,4 @@
+import importlib.metadata
 from pathlib import Path
 from runpy import run_path
 
@@ -8,7 +9,7 @@ count_unknown_additional_notice_placeholders = run_path(str(_SCRIPT))[
 ]
 notice_document_errors = run_path(str(_SCRIPT))["notice_document_errors"]
 pdfium_notice_source_errors = run_path(str(_SCRIPT))["pdfium_notice_source_errors"]
-pyinstaller_notice_source_errors = run_path(str(_SCRIPT))["pyinstaller_notice_source_errors"]
+python_notice_source_errors = run_path(str(_SCRIPT))["python_notice_source_errors"]
 npm_notice_source_errors = run_path(str(_SCRIPT))["npm_notice_source_errors"]
 audio_dependency_notice_source_errors = run_path(str(_SCRIPT))[
     "audio_dependency_notice_source_errors"
@@ -182,10 +183,41 @@ def test_pdfium_notice_text_matches_locked_wheel_sources():
     assert pdfium_notice_source_errors(root) == []
 
 
-def test_pyinstaller_notice_text_matches_locked_wheel_sources():
+def test_selected_python_notice_text_matches_locked_wheel_sources():
     root = _SCRIPT.parents[1]
 
-    assert pyinstaller_notice_source_errors(root) == []
+    assert python_notice_source_errors(root) == []
+
+
+def test_python_notice_source_check_rejects_changed_pillow_license_text(
+    workspace_tmp_path: Path, monkeypatch
+):
+    root = workspace_tmp_path / "pillow-notice"
+    notice_path = root / "docs/releases/THIRD_PARTY_NOTICES.md"
+    notice_path.parent.mkdir(parents=True)
+    source_notice = (_SCRIPT.parents[1] / "docs/releases/THIRD_PARTY_NOTICES.md").read_text(
+        encoding="utf-8"
+    )
+    notice_path.write_text(
+        source_notice.replace(
+            "The Python Imaging Library (PIL) is", "The altered Python Imaging Library (PIL) is", 1
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setitem(
+        python_notice_source_errors.__globals__,
+        "expected_python_inventory",
+        lambda _root: {
+            (name.casefold(), importlib.metadata.version(name))
+            for name in ("pyinstaller", "pyinstaller-hooks-contrib", "Pillow")
+        },
+    )
+
+    errors = python_notice_source_errors(root)
+
+    assert errors == [
+        "Third-party notice must reproduce Pillow LICENSE exactly once; found 0 matching text block(s)."
+    ]
 
 
 def test_npm_notice_text_matches_locked_runtime_package_sources():
