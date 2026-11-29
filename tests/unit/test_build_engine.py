@@ -68,6 +68,48 @@ def _use_archive(monkeypatch: pytest.MonkeyPatch, archive: _Archive) -> None:
     monkeypatch.setattr(frozen_archive.importlib, "import_module", _import_module)
 
 
+def _locked_audio_license_resources() -> dict[str, bytes]:
+    specifications = {
+        "_soundfile_data/COPYING": (
+            "soundfile",
+            "0.14.0",
+            "_soundfile_data/COPYING",
+        ),
+        "soundfile-0.14.0.dist-info/LICENSE": (
+            "soundfile",
+            "0.14.0",
+            "soundfile-0.14.0.dist-info/LICENSE",
+        ),
+    }
+    result: dict[str, bytes] = {}
+    for archive_path, (package_name, expected_version, source_path) in specifications.items():
+        distribution = build_engine.importlib.metadata.distribution(package_name)
+        assert distribution.version == expected_version
+        matches = [
+            item
+            for item in distribution.files or []
+            if item.as_posix().lower() == source_path.lower()
+        ]
+        assert len(matches) == 1
+        result[archive_path] = Path(str(distribution.locate_file(str(matches[0])))).read_bytes()
+    numpy = build_engine.importlib.metadata.distribution("numpy")
+    assert numpy.version == "2.5.5"
+    numpy_licenses = [
+        item for item in numpy.files or [] if ".dist-info/licenses/" in item.as_posix()
+    ]
+    for item in numpy_licenses:
+        archive_path = item.as_posix().lower()
+        result[archive_path] = Path(str(numpy.locate_file(str(item)))).read_bytes()
+    return result
+
+
+def _audio_archive_entries() -> dict[str, bytes]:
+    return {
+        "_soundfile_data/libsndfile_x64.dll": b"decoder",
+        **_locked_audio_license_resources(),
+    }
+
+
 def test_frozen_runtime_size_verifier_sums_uncompressed_archive_members(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -150,20 +192,90 @@ def test_frozen_audio_resources_allow_decoder_and_numpy_license_only(
         "find_spec",
         lambda _name: SimpleNamespace(origin=str(binding)),
     )
-    resources = {
-        "_soundfile_data/libsndfile_x64.dll": b"decoder",
-        "_soundfile_data/COPYING": b"decoder license",
-        "soundfile-0.14.0.dist-info/LICENSE": b"soundfile license",
-        "numpy-2.5.5.dist-info/licenses/LICENSE.txt": b"numpy license",
-    }
+    resources = _audio_archive_entries()
     _use_archive(monkeypatch, _Archive(resources, {"_soundfile"}))
 
     fingerprints = build_engine.verify_audio_decoder_resources(tmp_path / "engine.exe")
 
-    assert set(fingerprints) == {
-        "_soundfile",
-        "_soundfile_data/libsndfile_x64.dll",
-        "_soundfile_data/copying",
-        "soundfile-0.14.0.dist-info/license",
-        "numpy-2.5.5.dist-info/licenses/license.txt",
+    numpy_license_paths = {
+        item.as_posix().lower()
+        for item in build_engine.importlib.metadata.distribution("numpy").files or []
+        if ".dist-info/licenses/" in item.as_posix()
     }
+    assert (
+        set(fingerprints)
+        == {
+            "_soundfile",
+            "_soundfile_data/libsndfile_x64.dll",
+            "_soundfile_data/copying",
+            "soundfile-0.14.0.dist-info/license",
+        }
+        | numpy_license_paths
+    )
+
+
+def test_frozen_audio_resources_reject_changed_locked_license_copy(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    binding = tmp_path / "_soundfile.pyd"
+    binding.write_bytes(b"soundfile binding")
+    monkeypatch.setattr(
+        build_engine.importlib.util,
+        "find_spec",
+        lambda _name: SimpleNamespace(origin=str(binding)),
+    )
+    resources = _audio_archive_entries()
+    resources["_soundfile_data/COPYING"] += b" modified"
+    _use_archive(monkeypatch, _Archive(resources, {"_soundfile"}))
+
+    with pytest.raises(RuntimeError, match="differs from its locked source"):
+        build_engine.verify_audio_decoder_resources(tmp_path / "engine.exe")
+
+
+def test_frozen_audio_resources_require_every_numpy_license_file(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    binding = tmp_path / "_soundfile.pyd"
+    binding.write_bytes(b"soundfile binding")
+    monkeypatch.setattr(
+        build_engine.importlib.util,
+        "find_spec",
+        lambda _name: SimpleNamespace(origin=str(binding)),
+    )
+    resources = _audio_archive_entries()
+    removed = next(path for path in resources if "numpy-2.5.5.dist-info/licenses/" in path)
+    resources.pop(removed)
+    _use_archive(monkeypatch, _Archive(resources, {"_soundfile"}))
+
+    with pytest.raises(
+        RuntimeError, match="Frozen NumPy license files differ from the locked wheel"
+    ):
+        build_engine.verify_audio_decoder_resources(tmp_path / "engine.exe")
+
+
+def test_frozen_audio_resources_reject_changed_numpy_component_license(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    binding = tmp_path / "_soundfile.pyd"
+    binding.write_bytes(b"soundfile binding")
+    monkeypatch.setattr(
+        build_engine.importlib.util,
+        "find_spec",
+        lambda _name: SimpleNamespace(origin=str(binding)),
+    )
+    resources = _audio_archive_entries()
+    component = next(
+        path
+        for path in resources
+        if "numpy-2.5.5.dist-info/licenses/numpy/_core/src/highway/license" in path
+    )
+    resources[component] += b" modified"
+    _use_archive(monkeypatch, _Archive(resources, {"_soundfile"}))
+
+    with pytest.raises(
+        RuntimeError, match="Frozen NumPy license resource differs from its locked source"
+    ):
+        build_engine.verify_audio_decoder_resources(tmp_path / "engine.exe")

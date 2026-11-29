@@ -200,7 +200,8 @@ def count_unknown_additional_notice_placeholders(path: Path) -> int:
 def notice_document_errors(path: Path) -> list[str]:
     """Reject duplicate top-level notice sections and corrupted replacement characters."""
     text = path.read_text(encoding="utf-8")
-    headings = re.findall(r"(?m)^## .+$", text)
+    markdown_text = re.sub(r"(?ms)^```[^\n]*\n.*?^```[ \t]*$", "", text)
+    headings = re.findall(r"(?m)^## .+$", markdown_text)
     duplicate_headings = sorted(
         heading for heading, count in Counter(headings).items() if count > 1
     )
@@ -450,6 +451,108 @@ def npm_notice_source_errors(root: Path) -> list[str]:
     return errors
 
 
+def audio_dependency_notice_source_errors(root: Path) -> list[str]:
+    """Compare bundled SoundFile and all NumPy license blocks with locked wheel files."""
+    locked = expected_python_inventory(root)
+    notice_path = root / "docs/releases/THIRD_PARTY_NOTICES.md"
+    notice = notice_path.read_text(encoding="utf-8")
+    heading = "### Python locked runtime — SoundFile and NumPy"
+    if notice.count(heading) != 1:
+        return [f"Third-party notices must contain exactly one {heading!r} section."]
+    start = notice.index(heading)
+    section_end = notice.find("\n### ", start + len(heading))
+    section = notice[start : section_end if section_end >= 0 else len(notice)]
+
+    package_refs = read_notice_references(notice_path)["Python"]
+    errors: list[str] = []
+    code_blocks = re.findall(r"```text\n(.*?)\n```", section, re.DOTALL)
+    normalized_blocks = [normalize_license_text(block) for block in code_blocks]
+
+    targets: list[tuple[str, str, str]] = [
+        ("soundfile", "0.14.0", "soundfile-0.14.0.dist-info/LICENSE"),
+        ("soundfile", "0.14.0", "_soundfile_data/COPYING"),
+    ]
+    try:
+        numpy = importlib.metadata.distribution("numpy")
+    except importlib.metadata.PackageNotFoundError:
+        numpy = None
+    if numpy is None:
+        errors.append("Locked audio license source numpy@2.5.5 is unavailable.")
+    elif numpy.version != "2.5.5":
+        errors.append(f"Installed numpy@{numpy.version} does not match locked version 2.5.5.")
+    else:
+        numpy_license_files = [
+            path for path in numpy.files or [] if ".dist-info/licenses/" in path.as_posix()
+        ]
+        if not numpy_license_files:
+            errors.append("The locked NumPy wheel contains no license files.")
+        targets.extend(("numpy", "2.5.5", path.as_posix()) for path in numpy_license_files)
+
+    for package_name, expected_version, source_relative in targets:
+        package = python_key(package_name)
+        if (package, expected_version) not in locked:
+            errors.append(
+                f"Installed audio license source {package_name}@{expected_version} "
+                "does not match the Python lockfile."
+            )
+            continue
+        if (package, expected_version) not in package_refs:
+            errors.append(
+                f"Third-party notices do not attribute {package_name}@{expected_version}."
+            )
+            continue
+        if f"{package_name}@{expected_version}:{source_relative}" not in section:
+            errors.append(
+                f"Third-party notices do not list the source file "
+                f"{package_name}@{expected_version}:{source_relative}."
+            )
+            continue
+        try:
+            distribution = importlib.metadata.distribution(package_name)
+        except importlib.metadata.PackageNotFoundError:
+            errors.append(
+                f"Locked audio license source {package_name}@{expected_version} is unavailable."
+            )
+            continue
+        if distribution.version != expected_version:
+            errors.append(
+                f"Installed {package_name}@{distribution.version} does not match locked "
+                f"version {expected_version}."
+            )
+            continue
+        source_files = [
+            path
+            for path in distribution.files or []
+            if path.as_posix().lower() == source_relative.lower()
+        ]
+        if len(source_files) != 1:
+            errors.append(
+                f"Expected one locked {package_name} audio license source ending in "
+                f"{source_relative}; found {len(source_files)}."
+            )
+            continue
+        source_path = Path(str(distribution.locate_file(str(source_files[0]))))
+        if not source_path.is_file():
+            errors.append(f"Locked audio license source is missing: {source_path.name}.")
+            continue
+        raw = source_path.read_bytes()
+        try:
+            source_text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            try:
+                source_text = raw.decode("cp1252")
+            except UnicodeDecodeError:
+                source_text = raw.decode("latin-1")
+        expected_text = normalize_license_text(source_text)
+        matching_blocks = sum(block == expected_text for block in normalized_blocks)
+        if matching_blocks != 1:
+            errors.append(
+                f"Third-party notices must reproduce {package_name}@{expected_version}/"
+                f"{source_relative} exactly once; found {matching_blocks} matching text block(s)."
+            )
+    return errors
+
+
 def run_json(command: list[str], *, cwd: Path) -> Any:
     executable = shutil.which(command[0])
     if executable is None:
@@ -610,6 +713,7 @@ def main() -> int:
     errors.extend(pdfium_notice_source_errors(root))
     errors.extend(pyinstaller_notice_source_errors(root))
     errors.extend(npm_notice_source_errors(root))
+    errors.extend(audio_dependency_notice_source_errors(root))
     for ecosystem, packages in expected_inventory.items():
         missing_rows, stale_rows = inventory_set_mismatches(ecosystem, packages, inventory)
         if missing_rows:
@@ -651,7 +755,7 @@ def main() -> int:
         + ", ".join(f"{ecosystem}={len(packages)}" for ecosystem, packages in expected.items())
     )
     print(
-        "This check compares PDFium, PyInstaller and npm runtime license text with locked package sources; it does not verify other license texts or legal completeness."
+        "This check compares PDFium, PyInstaller, npm runtime and audio license text with locked package sources; it does not verify other license texts or legal completeness."
     )
     print(
         "Release inventory exactly matches its resolution sources: "

@@ -2,6 +2,7 @@
 
 import hashlib
 import importlib
+import importlib.metadata
 import importlib.util
 import json
 import subprocess
@@ -44,7 +45,6 @@ def verify_audio_decoder_resources(executable: Path) -> dict[str, str]:
         "_soundfile_data/libsndfile_x64.dll",
         "_soundfile_data/copying",
         "soundfile-0.14.0.dist-info/license",
-        "numpy-2.5.5.dist-info/licenses/license.txt",
     )
     fingerprints: dict[str, str] = {}
     python_archive = archive.open_embedded_archive("PYZ.pyz")
@@ -81,7 +81,68 @@ def verify_audio_decoder_resources(executable: Path) -> dict[str, str]:
         if member is None:
             raise RuntimeError(f"Frozen engine is missing audio decoder resource {suffix}.")
         data: bytes = archive.extract(member)
+        if suffix == "_soundfile_data/copying":
+            package_name = "soundfile"
+            expected_version = "0.14.0"
+            source_suffix = "_soundfile_data/copying"
+        elif suffix == "soundfile-0.14.0.dist-info/license":
+            package_name = "soundfile"
+            expected_version = "0.14.0"
+            source_suffix = "soundfile-0.14.0.dist-info/license"
+        else:
+            fingerprints[suffix] = hashlib.sha256(data).hexdigest()
+            continue
+        distribution = importlib.metadata.distribution(package_name)
+        if distribution.version != expected_version:
+            raise RuntimeError(
+                f"Frozen audio license source {package_name} is {distribution.version}; "
+                f"expected locked version {expected_version}."
+            )
+        source_files = [
+            path
+            for path in distribution.files or []
+            if path.as_posix().lower().endswith(source_suffix)
+        ]
+        if len(source_files) != 1:
+            raise RuntimeError(
+                f"Expected one {package_name} source for frozen audio resource {suffix}; "
+                f"found {len(source_files)}."
+            )
+        source_path = Path(str(distribution.locate_file(str(source_files[0]))))
+        if not source_path.is_file() or data != source_path.read_bytes():
+            raise RuntimeError(f"Frozen audio resource differs from its locked source: {suffix}.")
         fingerprints[suffix] = hashlib.sha256(data).hexdigest()
+
+    numpy = importlib.metadata.distribution("numpy")
+    if numpy.version != "2.5.5":
+        raise RuntimeError(
+            f"Frozen audio license source NumPy is {numpy.version}; expected locked version 2.5.5."
+        )
+    numpy_license_files = [
+        path for path in numpy.files or [] if ".dist-info/licenses/" in path.as_posix()
+    ]
+    numpy_license_prefix = "numpy-2.5.5.dist-info/licenses/"
+    expected_license_paths = {path.as_posix().lower() for path in numpy_license_files}
+    archived_license_paths = {path for path in names if path.startswith(numpy_license_prefix)}
+    if not expected_license_paths:
+        raise RuntimeError("The locked NumPy wheel contains no license files.")
+    missing_license_paths = sorted(expected_license_paths - archived_license_paths)
+    extra_license_paths = sorted(archived_license_paths - expected_license_paths)
+    if missing_license_paths or extra_license_paths:
+        raise RuntimeError(
+            "Frozen NumPy license files differ from the locked wheel; "
+            f"missing={missing_license_paths[:8]}, extra={extra_license_paths[:8]}."
+        )
+    for source_file in numpy_license_files:
+        source_path = Path(str(numpy.locate_file(str(source_file))))
+        archive_path = source_file.as_posix().lower()
+        member = names[archive_path]
+        data = archive.extract(member)
+        if not source_path.is_file() or data != source_path.read_bytes():
+            raise RuntimeError(
+                f"Frozen NumPy license resource differs from its locked source: {archive_path}."
+            )
+        fingerprints[archive_path] = hashlib.sha256(data).hexdigest()
     return fingerprints
 
 

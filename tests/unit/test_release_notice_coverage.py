@@ -10,6 +10,9 @@ notice_document_errors = run_path(str(_SCRIPT))["notice_document_errors"]
 pdfium_notice_source_errors = run_path(str(_SCRIPT))["pdfium_notice_source_errors"]
 pyinstaller_notice_source_errors = run_path(str(_SCRIPT))["pyinstaller_notice_source_errors"]
 npm_notice_source_errors = run_path(str(_SCRIPT))["npm_notice_source_errors"]
+audio_dependency_notice_source_errors = run_path(str(_SCRIPT))[
+    "audio_dependency_notice_source_errors"
+]
 project_license_inventory_errors = run_path(str(_SCRIPT))["project_license_inventory_errors"]
 inventory_metadata_errors = run_path(str(_SCRIPT))["inventory_metadata_errors"]
 inventory_set_mismatches = run_path(str(_SCRIPT))["inventory_set_mismatches"]
@@ -161,6 +164,18 @@ def test_notice_document_rejects_duplicate_sections_and_replacement_characters(
     ]
 
 
+def test_notice_document_ignores_heading_like_text_inside_license_blocks(
+    workspace_tmp_path: Path,
+):
+    notice = workspace_tmp_path / "notices-with-license-heading.md"
+    notice.write_text(
+        "## SoundFile\n\n```text\n## The MIT License\n\nlicense words\n```\n",
+        encoding="utf-8",
+    )
+
+    assert notice_document_errors(notice) == []
+
+
 def test_pdfium_notice_text_matches_locked_wheel_sources():
     root = _SCRIPT.parents[1]
 
@@ -177,6 +192,12 @@ def test_npm_notice_text_matches_locked_runtime_package_sources():
     root = _SCRIPT.parents[1]
 
     assert npm_notice_source_errors(root) == []
+
+
+def test_audio_dependency_notice_text_matches_locked_wheel_sources():
+    root = _SCRIPT.parents[1]
+
+    assert audio_dependency_notice_source_errors(root) == []
 
 
 def test_npm_notice_source_check_rejects_changed_license_text(
@@ -241,3 +262,28 @@ def test_npm_notice_source_check_rejects_changed_license_text(
     errors = npm_notice_source_errors(root)
     assert len(errors) == 3
     assert all("LICENSE exactly once" in error and "found 0" in error for error in errors)
+
+
+def test_audio_dependency_notice_source_check_rejects_changed_license_text(
+    workspace_tmp_path: Path, monkeypatch
+):
+    root = workspace_tmp_path / "audio-notice"
+    notice = root / "docs/releases/THIRD_PARTY_NOTICES.md"
+    notice.parent.mkdir(parents=True, exist_ok=True)
+    source_notice = _SCRIPT.parents[1] / "docs/releases/THIRD_PARTY_NOTICES.md"
+    content = source_notice.read_text(encoding="utf-8")
+    marker = "Copyright (c) 2005-2025, NumPy Developers."
+    assert content.count(marker) == 1
+    notice.write_text(content.replace(marker, "Edited NumPy license"), encoding="utf-8")
+    locked = {("soundfile", "0.14.0"), ("numpy", "2.5.5")}
+    monkeypatch.setitem(
+        audio_dependency_notice_source_errors.__globals__,
+        "expected_python_inventory",
+        lambda _root: locked,
+    )
+
+    errors = audio_dependency_notice_source_errors(root)
+
+    assert len(errors) == 1
+    assert "numpy@2.5.5" in errors[0]
+    assert "found 0 matching text block(s)" in errors[0]
