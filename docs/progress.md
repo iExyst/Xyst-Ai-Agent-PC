@@ -5451,6 +5451,8 @@ Verification: `uv run pytest tests/unit/test_browser.py -q --basetemp=.pytest-tm
 
 Exact-source Windows workflow [46231238080](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46231238080) passed on `bd9978f2a45ddd68b93efb0e5b449bbe6fb6feaf`: **1,921 Python tests passed, 50 skipped**. Hosted Edge security/interaction, pinned Hermes inventory, Ruff, formatting, strict Pyright, API contracts, desktop UI, synthetic Telegram audio, official A2A SDK and process-recovery checks passed. Installer, WSL, migration and Docker jobs were skipped by path filters. No live model or physical microphone acceptance was used. The browser row remains partial.
 
+The source Microsoft Edge acceptance then read the public W3C disclosure page with `scroll_pages: 1` and returned exactly one completed step with the untrusted content label; the report is retained at `.acceptance/browser-scroll-source-20261129-02/report.json`. The Windows installer diagnostic now also requests one scroll step through the frozen packaged worker and asserts its count and trust label; exact-head packaged acceptance is pending this harness change.
+
 
 ## Consolidate and verify the PDFium third-party notice bundle (2026-11-29)
 

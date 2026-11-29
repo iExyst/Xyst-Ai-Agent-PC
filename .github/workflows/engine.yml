@@ -823,7 +823,7 @@ jobs:
       - name: Verify frozen snapshot worker and packaged execution resources
         run: uv run python scripts/frozen_command_diagnostic.py --snapshot-only
         timeout-minutes: 2
-      - name: Verify frozen browser read and process-tree cancellation
+      - name: Verify frozen browser scrolling, read and process-tree cancellation
         run: uv run python scripts/frozen_browser_diagnostic.py
         timeout-minutes: 3
       - uses: actions/upload-artifact@v4

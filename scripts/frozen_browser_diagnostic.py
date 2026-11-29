@@ -42,6 +42,28 @@ def main() -> None:
     screenshot = base64.b64decode(result.pop("screenshot_png"), validate=True)
     if result.get("title") != "Example Domain" or not screenshot.startswith(b"\x89PNG\r\n\x1a\n"):
         raise RuntimeError("Frozen browser worker returned invalid page or screenshot evidence.")
+    scroll_request = {
+        "url": "https://www.w3.org/WAI/ARIA/apg/patterns/disclosure/examples/disclosure-navigation/",
+        "approved_hosts": ["www.w3.org", "aria-at.w3.org"],
+        "scroll_pages": 1,
+    }
+    scroll_completed = subprocess.run(
+        [str(executable.resolve()), "--browser-worker"],
+        input=json.dumps(scroll_request, separators=(",", ":")).encode(),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        timeout=60,
+        check=False,
+        creationflags=0x08000000,
+    )
+    if scroll_completed.returncode != 0 or len(scroll_completed.stdout) > 1_048_576:
+        raise RuntimeError("Frozen browser scroll worker exited without a bounded result.")
+    scroll_response = WorkerResult.model_validate_json(scroll_completed.stdout)
+    if not scroll_response.ok:
+        raise RuntimeError(scroll_response.error or "Frozen browser scroll failed.")
+    scroll = scroll_response.result
+    if scroll.get("scrolled_pages") != 1 or scroll.get("trust") != "untrusted_web_content":
+        raise RuntimeError("Frozen browser worker did not verify one bounded scroll step.")
     interaction_request = {
         "url": "https://www.w3.org/WAI/ARIA/apg/patterns/disclosure/examples/disclosure-navigation/",
         "approved_hosts": ["www.w3.org", "aria-at.w3.org"],
@@ -153,6 +175,13 @@ def main() -> None:
             "content_characters": len(result["content"]),
             "screenshot_bytes": len(screenshot),
             "screenshot_sha256": hashlib.sha256(screenshot).hexdigest(),
+            "scroll": {
+                "url": scroll["url"],
+                "requested_pages": scroll_request["scroll_pages"],
+                "scrolled_pages": scroll["scrolled_pages"],
+                "content_characters": len(str(scroll.get("content", ""))),
+                "trust": scroll["trust"],
+            },
             "interaction": {
                 "url": interaction["url"],
                 "clicked_button": interaction["clicked_button"],
