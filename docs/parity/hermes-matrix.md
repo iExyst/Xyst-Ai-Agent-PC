@@ -20,7 +20,7 @@ The authenticated A2A listener accepts `SubscribeToTask` (with the `tasks/resubs
 
 ## Resume saved ACP sessions through the pinned SDK (2026-11-29)
 
-X.A.A. implements the pinned SDK's unstable `session/resume` method for existing saved sessions. It reuses the `session/load` workspace, model and launch-grant checks, replays the saved text transcript, and returns current model, mode and configuration options; it does not reconnect to an in-flight coordinator run. The official SDK stdio acceptance resumes after adapter restart. **23 focused ACP adapter tests**, Ruff, formatting and strict Pyright pass. Hosted Windows source verification is pending; programmatic-interface parity remains **partial**.
+X.A.A. implements the pinned SDK's unstable `session/resume` method for existing saved sessions. It reuses the `session/load` workspace, model and launch-grant checks, replays the saved text transcript, and returns current model, mode and configuration options; it does not reconnect to an in-flight coordinator run. The official SDK stdio acceptance resumes after adapter restart. **23 focused ACP adapter tests**, Ruff, formatting and strict Pyright pass. Exact-head Windows source workflow [46283574992](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46283574992) passed on `65f2b1b6` with **1,939 passed, 50 skipped**, including the official A2A SDK and recovery checks; installer, WSL, migration and Docker jobs were skipped. The SDK report is retained in [`.acceptance/hosted-source-46283574992/a2a-sdk-interop/`](../../.acceptance/hosted-source-46283574992/a2a-sdk-interop/). Programmatic-interface parity remains **partial**.
 
 ## Expose ACP selectors through configOptions (2026-11-29)
 
