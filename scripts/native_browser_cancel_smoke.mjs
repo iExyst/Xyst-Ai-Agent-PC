@@ -276,6 +276,13 @@ async function waitForToolIntent(expectedTool) {
   throw new Error(`The ${expectedTool} tool did not start within the acceptance deadline.`);
 }
 
+async function ensurePermissionControlsVisible() {
+  const summary = page.locator('summary').filter({ hasText: 'Permissions, attachments and run limits' });
+  const detailsOpen = await summary.evaluate(element => element.closest('details')?.open === true);
+  if (!detailsOpen) await summary.click();
+  await expect(page.locator('#approved-web-hosts')).toBeVisible();
+}
+
 async function cleanLaunchCredentials() {
   const latest = launchCredentials.at(-1);
   if (!latest) return true;
@@ -495,7 +502,7 @@ try {
   }
 
   await page.getByRole('link', { name: /New objective/ }).click();
-  await page.locator('summary').filter({ hasText: 'Permissions, attachments and run limits' }).click();
+  await ensurePermissionControlsVisible();
   await page.locator('#approved-web-hosts').fill('httpbin.org');
   await page.getByLabel('Allow managed browser reads for this next run').check();
   await page.getByLabel('Workspace path').fill(workspace);
@@ -541,7 +548,7 @@ try {
   if (fakeState.browserProposals !== 1 || fakeState.browserResultFollowups !== 0) throw new Error('The fake provider observed an unexpected browser proposal or post-cancellation inference.');
 
   await page.getByRole('link', { name: /New objective/ }).click();
-  await page.locator('summary').filter({ hasText: 'Permissions, attachments and run limits' }).click();
+  await ensurePermissionControlsVisible();
   await page.locator('#approved-web-hosts').fill('httpbin.org');
   await page.getByLabel('Allow managed browser reads for this next run').check();
   await page.getByLabel('Allow one browser form submission per tool action for this next run').check();
