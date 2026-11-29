@@ -316,7 +316,10 @@ try {
     XAA_TEST_CONFIG_DIR: configDirectory,
     XAA_TEST_LOG_DIR: logs,
     WEBVIEW2_USER_DATA_FOLDER: path.join(profile, 'webview-profile'),
-    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${debugPort} --use-fake-device-for-media-stream --use-fake-ui-for-media-stream`,
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: [
+      `--remote-debugging-port=${debugPort}`,
+      ...(!skipMicrophone ? ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] : []),
+    ].join(' '),
   });
   const oldLog = await readFile(engineLog, 'utf8').catch(() => '');
   desktop = spawn(desktopExecutable, [], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: launchEnvironment });
@@ -418,9 +421,9 @@ try {
   const diagnosticBody = await diagnosticResult.json();
   if (diagnosticBody.tool_round_trip_verified !== true) throw new Error(`Native harmless diagnostic was not verified: ${JSON.stringify(diagnosticBody)}`);
   await expect(page.getByText(/Tool-use diagnostic passed/)).toBeVisible({ timeout: 15000 });
-  await page.getByRole('link', { name: /New objective/ }).click();
 
   if (!skipMicrophone) {
+    await page.getByRole('link', { name: /New objective/ }).click();
     await page.evaluate(() => {
       const getUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
       window.__xaaAcceptanceMicrophoneConstraints = [];

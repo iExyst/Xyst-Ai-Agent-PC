@@ -300,6 +300,19 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm ci --prefix tests/fixtures/mcp-typescript --ignore-scripts --no-audit --no-fund
+      - name: Validate installer microphone-deferral harness syntax
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          node --check scripts/native_browser_cancel_smoke.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Native installer smoke JavaScript syntax check failed.' }
+          $parseErrors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'scripts/installer_ci_smoke.ps1'), [ref]$null, [ref]$parseErrors) | Out-Null
+          if ($parseErrors.Count -gt 0) { throw "Installer smoke PowerShell syntax errors: $($parseErrors -join '; ')" }
+          $installerSource = Get-Content scripts/installer_ci_smoke.ps1 -Raw
+          $deferredCalls = [regex]::Matches($installerSource, 'native_browser_cancel_smoke\.mjs\s+\$xaaDesktop\s+--skip-microphone')
+          if ($deferredCalls.Count -ne 2) { throw 'Both routine desktop smoke launches must defer microphone acceptance.' }
+          if ($installerSource.Contains('--use-fake-device-for-media-stream') -or $installerSource.Contains('--use-fake-ui-for-media-stream')) { throw 'Routine installer acceptance must not enable fake microphone access.' }
       - run: npm run contracts:check
       - run: npm run typecheck
       - run: npm run test:client
