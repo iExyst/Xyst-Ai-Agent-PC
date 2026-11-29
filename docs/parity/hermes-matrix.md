@@ -20,7 +20,7 @@ The authenticated A2A listener accepts `SubscribeToTask` (with the `tasks/resubs
 
 ## Expose ACP selectors through configOptions (2026-11-29)
 
-X.A.A. now advertises its current model and launch-bounded execution modes in the ACP `configOptions` field, routes option changes through the same persisted session selectors, and returns updated values to the host. The official SDK stdio test exercises both options; **23 focused ACP adapter tests** pass with Ruff, formatting and strict Pyright. Hosted Windows verification is pending. This covers editor-host selector compatibility only; programmatic-interface parity remains **partial**.
+X.A.A. now advertises its current model and launch-bounded execution modes in the ACP `configOptions` field, routes option changes through the same persisted session selectors, and returns updated values to the host. The official SDK stdio test exercises both options; **23 focused ACP adapter tests** pass with Ruff, formatting and strict Pyright. Exact-head Windows source workflow [46279080581](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46279080581) passed on `29cf359e` with **1,939 passed, 50 skipped**, including the official A2A SDK, Edge security, desktop and process-recovery checks; installer, WSL, migration and Docker jobs were skipped. Its SDK report is retained in [`.acceptance/hosted-source-46279080581/a2a-sdk-interop/`](../../.acceptance/hosted-source-46279080581/a2a-sdk-interop/). This covers editor-host selector compatibility only; programmatic-interface parity remains **partial**.
 
 ## Verify grant-bounded ACP session modes on hosted Windows (2026-11-29)
 
