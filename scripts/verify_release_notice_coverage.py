@@ -311,6 +311,8 @@ def python_notice_source_errors(root: Path) -> list[str]:
         ("pyinstaller", "COPYING.txt"),
         ("pyinstaller-hooks-contrib", "LICENSE"),
         ("Pillow", "LICENSE"),
+        ("playwright", "LICENSE"),
+        ("agent-client-protocol", "LICENSE"),
     )
     for package_name, license_filename in targets:
         try:

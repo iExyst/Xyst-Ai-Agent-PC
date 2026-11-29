@@ -209,7 +209,13 @@ def test_python_notice_source_check_rejects_changed_pillow_license_text(
         "expected_python_inventory",
         lambda _root: {
             (name.casefold(), importlib.metadata.version(name))
-            for name in ("pyinstaller", "pyinstaller-hooks-contrib", "Pillow")
+            for name in (
+                "pyinstaller",
+                "pyinstaller-hooks-contrib",
+                "Pillow",
+                "playwright",
+                "agent-client-protocol",
+            )
         },
     )
 

@@ -1068,8 +1068,10 @@ Apache License
 
 **Packages:** `playwright@1.64.1`
 
+**Verified source file:** `playwright-1.64.1.dist-info/licenses/LICENSE` (SHA-256 `7fab1461b41970ff376f1c9303a637076bfaaeb71cd12dd3a1c44aaf59a1a2b9`).
+
 ```text
-Apache License
+                                 Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
 
@@ -1271,7 +1273,7 @@ Apache License
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
    See the License for the specific language governing permissions and
    limitations under the License.
-
+```
 
 Additional notice:
 Playwright
@@ -1279,7 +1281,6 @@ Copyright (c) Microsoft Corporation
 
 This software contains code derived from the Puppeteer project (https://github.com/puppeteer/puppeteer),
 available under the Apache 2.0 license (https://github.com/puppeteer/puppeteer/blob/master/LICENSE).
-```
 
 ### 7. Python (locked development environment) — Apache-2.0
 
@@ -5078,8 +5079,11 @@ This distributed package contains components under multiple licenses:
 
 **Packages:** `agent-client-protocol@0.9.0`
 
+**Verified source file:** `agent_client_protocol-0.9.0.dist-info/licenses/LICENSE` (SHA-256 `cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30`).
+
 ```text
-Apache License
+
+                                 Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
 
@@ -5280,9 +5284,6 @@ Apache License
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
    See the License for the specific language governing permissions and
    limitations under the License.
-
-
-
 ```
 
 ### 66. Rust/Cargo (Windows target) — (MIT OR Apache-2.0) AND Unicode-3.0
