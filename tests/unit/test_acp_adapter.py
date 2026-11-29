@@ -489,7 +489,7 @@ async def test_acp_inline_image_is_forwarded_to_durable_run_and_not_lost_silentl
 
 
 def test_acp_resource_links_are_untrusted_references_and_are_not_fetched() -> None:
-    text, image_url, media_type = _prompt_content(
+    text, image_url, media_type, document_url, document_filename = _prompt_content(
         [
             text_block("Summarize the linked page."),
             ResourceContentBlock(
@@ -507,10 +507,12 @@ def test_acp_resource_links_are_untrusted_references_and_are_not_fetched() -> No
     assert "https://example.invalid/reference" in text
     assert image_url is None
     assert media_type is None
+    assert document_url is None
+    assert document_filename is None
 
 
 def test_acp_embedded_text_resource_is_bounded_and_marked_untrusted() -> None:
-    text, image_url, media_type = _prompt_content(
+    text, image_url, media_type, document_url, document_filename = _prompt_content(
         [
             text_block("Summarize this resource."),
             {
@@ -529,6 +531,8 @@ def test_acp_embedded_text_resource_is_bounded_and_marked_untrusted() -> None:
     assert "file:///workspace/notes.txt" in text
     assert image_url is None
     assert media_type is None
+    assert document_url is None
+    assert document_filename is None
 
 
 def test_acp_embedded_image_resource_uses_the_bounded_run_image_path() -> None:
@@ -537,7 +541,7 @@ def test_acp_embedded_image_resource_uses_the_bounded_run_image_path() -> None:
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ipk0AAAAASUVORK5CYII="
         )
     ).decode("ascii")
-    text, image_url, media_type = _prompt_content(
+    text, image_url, media_type, document_url, document_filename = _prompt_content(
         [
             text_block("Inspect this embedded resource."),
             resource_block(
@@ -552,6 +556,95 @@ def test_acp_embedded_image_resource_uses_the_bounded_run_image_path() -> None:
     assert "https://example.invalid/image.png" not in text
     assert image_url == f"data:image/png;base64,{png}"
     assert media_type == "image/png"
+    assert document_url is None
+    assert document_filename is None
+
+
+def test_acp_embedded_document_resource_uses_the_bounded_run_document_path() -> None:
+    encoded = base64.b64encode(b"A small fixture document.").decode("ascii")
+    text, image_url, image_type, document_url, filename = _prompt_content(
+        [
+            text_block("Summarize this file."),
+            resource_block(
+                embedded_blob_resource(
+                    "file:///workspace/notes.txt", encoded, mime_type="text/plain"
+                )
+            ),
+        ]
+    )
+    assert "Summarize this file." in text
+    assert "document resource supplied as untrusted input" in text
+    assert image_url is None
+    assert image_type is None
+    assert document_url == f"data:text/plain;base64,{encoded}"
+    assert filename == "acp-attachment.txt"
+
+
+@pytest.mark.parametrize(
+    ("media_type", "data"),
+    [
+        ("text/html", "eA=="),
+        ("text/plain", "not-base64"),
+        ("application/pdf", base64.b64encode(b"").decode("ascii")),
+        (
+            "text/plain",
+            base64.b64encode(b"x" * (4 * 1024 * 1024 + 1)).decode("ascii"),
+        ),
+    ],
+)
+def test_acp_rejects_unsupported_or_invalid_embedded_documents(media_type: str, data: str) -> None:
+    with pytest.raises(RequestError):
+        _prompt_content(
+            [
+                resource_block(
+                    embedded_blob_resource("file:///workspace/document", data, mime_type=media_type)
+                )
+            ]
+        )
+
+
+@pytest.mark.asyncio
+async def test_acp_embedded_document_reaches_managed_run_and_saved_session(
+    tmp_path: Path,
+) -> None:
+    app, state = _api_fixture(tmp_path.resolve())
+    client = httpx.AsyncClient(
+        base_url="http://127.0.0.1:43210",
+        headers={"Authorization": f"Bearer {TOKEN}"},
+        transport=httpx.ASGITransport(app=app),
+    )
+    agent = XaaAcpAgent(
+        api_url="http://127.0.0.1:43210",
+        api_token=TOKEN,
+        model="fixture-model",
+        workspace=tmp_path.resolve(),
+        mode="observe",
+        client=client,
+    )
+    agent.on_connect(cast(Client, UpdateSink()))
+    encoded = base64.b64encode(b"The document fixture says launch at noon.").decode("ascii")
+    try:
+        session = await agent.new_session(cwd=str(tmp_path.resolve()), mcp_servers=[])
+        response = await agent.prompt(
+            session_id=session.session_id,
+            prompt=[
+                resource_block(
+                    embedded_blob_resource(
+                        "file:///workspace/brief.txt", encoded, mime_type="text/plain"
+                    )
+                )
+            ],
+        )
+        assert response.stop_reason == "end_turn"
+        request = state["requests"][0]
+        assert request["image"] is None
+        assert request["document"] == f"data:text/plain;base64,{encoded}"
+        assert request["document_filename"] == "acp-attachment.txt"
+        assert "Inspect the attached document." in request["objective"]
+        saved = state["sessions"][session.session_id]["messages"][0]["content"]
+        assert "Document attachment (acp-attachment.txt)" in saved
+    finally:
+        await client.aclose()
 
 
 @pytest.mark.parametrize(
@@ -594,6 +687,20 @@ def test_acp_bounds_combined_resource_link_context() -> None:
         [image_block("aGVsbG8=", "image/png", uri="https://example.invalid/image.png")],
         [image_block("aGVsbG8=", "image/svg+xml")],
         [image_block("aGVsbG8=", "image/png"), image_block("aGVsbG8=", "image/jpeg")],
+        [
+            resource_block(
+                embedded_blob_resource("file:///document.txt", "eA==", mime_type="text/plain")
+            ),
+            image_block("aGVsbG8=", "image/png"),
+        ],
+        [
+            resource_block(
+                embedded_blob_resource("file:///document.txt", "eA==", mime_type="text/plain")
+            ),
+            resource_block(
+                embedded_blob_resource("file:///second.txt", "eA==", mime_type="text/plain")
+            ),
+        ],
         [{"type": "audio", "data": "AA==", "mimeType": "audio/wav"}],
         [{"type": [], "text": "invalid discriminator"}],
     ],
@@ -905,7 +1012,7 @@ async def test_acp_stdio_delegates_image_and_two_turns_to_authenticated_run_api(
             '{"uri":"file:///workspace/notes.txt","mime_type":"text/plain",'
             '"text":"The pictured fixture is a test image."}\n\n'
             "[Image attachment (image/png) was supplied to this run; "
-            "it is not included in later ACP turn context. Resend it for visual follow-up.]"
+            "its contents are not included in later ACP turn context. Resend it for follow-up.]"
         )
         replayed_transcript = [
             image_turn_note,
