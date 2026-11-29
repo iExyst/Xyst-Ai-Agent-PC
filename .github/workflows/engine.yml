@@ -49,9 +49,10 @@ jobs:
   windows-migration-acceptance:
     if: github.event_name == 'workflow_dispatch' && inputs.acceptance == 'windows-migration'
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     env:
       UV_CACHE_DIR: .uv-cache
+      CARGO_TARGET_DIR: build/installer-target
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v6
@@ -62,17 +63,41 @@ jobs:
       - name: Install pinned uv from its verified PyPI wheel
         run: python -m pip install --disable-pip-version-check --no-deps --require-hashes -r .github/requirements-uv.txt
       - run: uv sync --locked
-      - name: Build the frozen Windows engine
-        run: uv run python scripts/build_engine.py
-      - name: Migrate a populated schema-35 profile with the frozen engine
-        run: uv run python scripts/frozen_engine_migration_acceptance.py
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      - name: Install pinned Rust toolchain
+        run: rustup toolchain install 1.99.1 --profile minimal
+      - run: rustup override set 1.99.1
+      - name: Prepare verified Tauri NSIS tools
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tauriCachePath = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'tauri'))
+          $nsisPath = [IO.Path]::GetFullPath((Join-Path $tauriCachePath 'NSIS'))
+          if ((Split-Path -Parent $nsisPath) -ne $tauriCachePath) { throw 'Refusing to replace an NSIS cache outside the Tauri cache directory.' }
+          $utilityPath = Join-Path $nsisPath 'Plugins\x86-unicode\additional\nsis_tauri_utils.dll'
+          $archive = '.github/vendor/nsis-3.13-tools.zip'
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne 'FCF5B13FD91D2D40BC425352277504DBE2E8BE43543474912C7BAD69DACE4B03') { throw 'Vendored Tauri NSIS cache SHA-256 mismatch.' }
+          if (Test-Path -LiteralPath $nsisPath) { Remove-Item -LiteralPath $nsisPath -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path (Split-Path -Parent $nsisPath) | Out-Null
+          Expand-Archive -LiteralPath $archive -DestinationPath $nsisPath
+          if ((Get-FileHash -LiteralPath (Join-Path $nsisPath 'NSIS.exe') -Algorithm SHA1).Hash -ne '6D45D4E8CCF18FE1FDAC9164058F356102A2ECF2') { throw 'Tauri NSIS executable SHA-1 mismatch.' }
+          if ((Get-FileHash -LiteralPath $utilityPath -Algorithm SHA1).Hash -ne '75197FEE3C6A814FE035788D1C34EAD39349B860') { throw 'Tauri NSIS utility DLL SHA-1 mismatch.' }
+      - name: Build the unsigned Windows package
+        run: uv run python scripts/build_installer.py
+      - name: Verify installed package migration from a populated schema-35 profile
+        shell: pwsh
+        run: ./scripts/installed_package_migration_acceptance.ps1 -AcceptanceId $env:GITHUB_RUN_ID
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: xaa-frozen-engine-migration-${{ github.run_id }}
+          name: xaa-installed-package-migration-${{ github.run_id }}
           path: |
-            .acceptance/frozen-migration-${{ github.run_id }}/report.json
-            .acceptance/frozen-migration-${{ github.run_id }}/engine.log
+            .acceptance/installed-package-migration-${{ github.run_id }}/
+            build/installer/manifest.json
           if-no-files-found: warn
           include-hidden-files: true
 

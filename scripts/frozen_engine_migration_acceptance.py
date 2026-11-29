@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+from installed_backup_fixture import downgrade_to_schema_35
 from xaa.storage.runs import DATABASE_SCHEMA_VERSION, RunStore
 from xaa.storage.schedules import ScheduleStore, parse_local_time
 from xaa.storage.tasks import TaskDefinition, TaskStore
@@ -75,33 +76,7 @@ def _make_schema_35_profile(data_root: Path) -> tuple[Path, dict[str, str]]:
             "VALUES ('legacy-preference', 'preference', 'local-user', 'Keep answers concise', 'user', 1.0, ?, ?, 1)",
             (datetime.now(UTC).isoformat(), datetime.now(UTC).isoformat()),
         )
-        for table in (
-            "task_identity_memories",
-            "docker_sessions",
-            "skill_python_dependency_locks",
-            "skill_python_dependency_environments",
-            "skill_npm_dependency_locks",
-            "skill_npm_dependency_environments",
-            "idempotent_schedule_requests",
-            "a2a_outbound_tasks",
-            "a2a_outbound_peers",
-            "a2a_push_outbox",
-            "a2a_push_configs",
-        ):
-            connection.execute(f"DROP TABLE {table}")
-        for table, column in (
-            ("specialist_profiles", "procedure_skill_id"),
-            ("specialist_profiles", "procedure_python_environment_digest"),
-            ("specialist_profiles", "procedure_npm_environment_digest"),
-            ("tasks", "procedure_snapshot"),
-            ("artifacts", "original_filename"),
-            ("memories", "source_uri"),
-            ("a2a_listener_settings", "tls_cert_path"),
-            ("a2a_listener_settings", "tls_key_path"),
-        ):
-            connection.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
-        connection.execute("DROP TABLE a2a_listener_settings")
-        connection.execute("PRAGMA user_version=35")
+        downgrade_to_schema_35(connection)
     return database, {
         "run_id": run["id"],
         "task_id": f"{run['id']}:legacy-task",

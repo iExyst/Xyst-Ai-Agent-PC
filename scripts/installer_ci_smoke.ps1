@@ -81,14 +81,14 @@ try {
         $xaaReport.prior_version = $xaaPriorManifest.version
         $xaaReport.prior_install_verified = (Test-Path -LiteralPath (Join-Path $xaaInstallDir 'xaa-engine.exe'))
         if (-not $xaaReport.prior_install_verified) { throw 'Prior installer did not install its engine.' }
-        # Seed a real schema-18 profile while the predecessor package is installed.
-        # The current package's backup/restore acceptance later proves its run, events,
-        # artifact metadata and bytes survived the in-place upgrade.
+        # Seed a populated schema-35 profile while the predecessor package is installed.
+        # The current package's backup/restore acceptance later proves its run, task,
+        # schedule, preference, events, artifact metadata and bytes survived the upgrade.
         uv run python scripts/installed_backup_fixture.py seed --directory $xaaDataDir --report $xaaBackupFixture
         if ($LASTEXITCODE -ne 0) { throw 'Could not seed user data before the version upgrade.' }
         $xaaSeededProfile = Get-Content -LiteralPath $xaaBackupFixture -Raw | ConvertFrom-Json
-        if ($xaaSeededProfile.seeded_schema_version -ne 18 -or $xaaSeededProfile.schema_downgrade_integrity -ne 'ok' -or $xaaSeededProfile.schema_downgrade_foreign_key_violations -ne 0) {
-            throw 'The pre-upgrade database fixture is not a valid schema-18 profile.'
+        if ($xaaSeededProfile.seeded_schema_version -ne 35 -or $xaaSeededProfile.schema_downgrade_integrity -ne 'ok' -or $xaaSeededProfile.schema_downgrade_foreign_key_violations -ne 0) {
+            throw 'The pre-upgrade database fixture is not a valid schema-35 profile.'
         }
         $xaaReport.upgrade_fixture_schema_version = $xaaSeededProfile.seeded_schema_version
         $xaaReport.upgrade_fixture_integrity = $xaaSeededProfile.schema_downgrade_integrity

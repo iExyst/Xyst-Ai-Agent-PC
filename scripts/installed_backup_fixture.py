@@ -6,10 +6,44 @@ import argparse
 import hashlib
 import json
 import sqlite3
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from xaa.storage.runs import DATABASE_SCHEMA_VERSION, RunStore
+from xaa.storage.schedules import ScheduleStore, parse_local_time
+from xaa.storage.tasks import TaskDefinition, TaskStore
+
+
+def downgrade_to_schema_35(db: sqlite3.Connection) -> None:
+    """Remove post-schema-35 structures from a freshly seeded current database."""
+    for table in (
+        "task_identity_memories",
+        "docker_sessions",
+        "skill_python_dependency_locks",
+        "skill_python_dependency_environments",
+        "skill_npm_dependency_locks",
+        "skill_npm_dependency_environments",
+        "idempotent_schedule_requests",
+        "a2a_outbound_tasks",
+        "a2a_outbound_peers",
+        "a2a_push_outbox",
+        "a2a_push_configs",
+    ):
+        db.execute(f"DROP TABLE {table}")
+    for table, column in (
+        ("specialist_profiles", "procedure_skill_id"),
+        ("specialist_profiles", "procedure_python_environment_digest"),
+        ("specialist_profiles", "procedure_npm_environment_digest"),
+        ("tasks", "procedure_snapshot"),
+        ("artifacts", "original_filename"),
+        ("memories", "source_uri"),
+        ("a2a_listener_settings", "tls_cert_path"),
+        ("a2a_listener_settings", "tls_key_path"),
+    ):
+        db.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+    db.execute("DROP TABLE a2a_listener_settings")
+    db.execute("PRAGMA user_version=35")
 
 
 def seed(directory: Path, report_path: Path) -> None:
@@ -41,36 +75,65 @@ def seed(directory: Path, report_path: Path) -> None:
         artifact_key,
         provenance="disposable installed-package acceptance fixture",
     )
+    task_id = f"{run_id}:installed-upgrade-task"
+    TaskStore(store).save_plan(
+        run_id,
+        lease,
+        [
+            TaskDefinition(
+                id="installed-upgrade-task",
+                objective="Preserve the legacy task through package upgrade",
+            )
+        ],
+    )
+    schedule = ScheduleStore(store).create(
+        objective="Preserve the legacy schedule through package upgrade",
+        acceptance_criteria=[],
+        workspace=None,
+        model="fixture/no-inference",
+        start_at=parse_local_time("2030-01-02T12:00"),
+        frequency="daily",
+        timezone="UTC",
+        missed_run_policy="skip",
+        max_iterations=4,
+        max_seconds=60,
+    )
     if not store.release_lease(run_id, lease):
         raise RuntimeError("Could not release the disposable run lease.")
     persisted_run = store.get_run(run_id)
     if persisted_run is None:
         raise RuntimeError("The disposable run was not persisted.")
+    expected_artifact = store.get_artifact(str(artifact["id"]))
+    if expected_artifact is None:
+        raise RuntimeError("The disposable artifact metadata was not persisted.")
+    # original_filename was introduced after schema 35; the legacy row has no value.
+    expected_artifact["original_filename"] = None
     report: dict[str, Any] = {
         "fixture": "installed-package-backup-restore",
         "directory": str(directory.resolve()),
         "run": persisted_run,
         "events": store.list_events(run_id),
-        "artifact": store.get_artifact(str(artifact["id"])),
+        "artifact": expected_artifact,
         "artifact_key": artifact_key,
         "artifact_hex": payload.hex(),
         "artifact_sha256": hashlib.sha256(payload).hexdigest(),
+        "task_id": task_id,
+        "schedule_id": schedule["id"],
+        "memory_id": "installed-legacy-preference",
     }
-    # Model the last released pre-identity-link database layout. The fixture is
-    # created with current code so its run and artifact are valid, then the
-    # schema-19..22 additions and later Docker-session journal are removed before
-    # the predecessor/current upgrade.
+    # Build a populated current database, then reverse schema 36..48 so the
+    # installed engine must apply those migrations to the preserved records.
     with sqlite3.connect(directory / "xaa.sqlite3") as db:
-        db.execute("PRAGMA foreign_keys=ON")
-        db.execute("DROP INDEX IF EXISTS docker_sessions_state_updated")
-        db.execute("DROP TABLE docker_sessions")
-        db.execute("DROP INDEX IF EXISTS channel_bindings_identity_link_idx")
-        db.execute("ALTER TABLE channel_bindings DROP COLUMN identity_link_id")
-        db.execute("DROP TABLE channel_identity_link_events")
-        db.execute("DROP TABLE channel_identity_links")
-        db.execute("DROP TABLE idempotent_run_requests")
-        db.execute("ALTER TABLE memories DROP COLUMN source_uri")
-        db.execute("PRAGMA user_version=18")
+        db.execute(
+            "INSERT INTO memories(id,kind,scope,content,provenance,confidence,created_at,updated_at,schema_version) "
+            "VALUES (?, 'preference', 'local-user', 'Keep answers concise', 'user', 1.0, ?, ?, 1)",
+            (
+                report["memory_id"],
+                datetime.now(UTC).isoformat(),
+                datetime.now(UTC).isoformat(),
+            ),
+        )
+        downgrade_to_schema_35(db)
         db.commit()
         seeded_version = int(db.execute("PRAGMA user_version").fetchone()[0])
         integrity = str(db.execute("PRAGMA integrity_check").fetchone()[0])
@@ -78,11 +141,11 @@ def seed(directory: Path, report_path: Path) -> None:
         docker_session_table = db.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='docker_sessions'"
         ).fetchone()
-    if seeded_version != 18 or integrity != "ok" or foreign_keys:
-        raise RuntimeError("Could not construct a valid schema-18 installed upgrade fixture.")
+    if seeded_version != 35 or integrity != "ok" or foreign_keys:
+        raise RuntimeError("Could not construct a valid schema-35 installed upgrade fixture.")
     if docker_session_table is not None:
         raise RuntimeError(
-            "The schema-18 fixture unexpectedly contains the schema-43 Docker journal."
+            "The schema-35 fixture unexpectedly contains the Docker session journal."
         )
     report["seeded_schema_version"] = seeded_version
     report["schema_downgrade_integrity"] = integrity
@@ -113,8 +176,20 @@ def verify(directory: Path, fixture_path: Path, report_path: Path) -> None:
             "SELECT 1 FROM sqlite_master WHERE type='index' "
             "AND name='docker_sessions_state_updated'"
         ).fetchone()
+    with sqlite3.connect(database_uri, uri=True) as db:
+        tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        task = db.execute(
+            "SELECT objective,procedure_snapshot FROM tasks WHERE id=?",
+            (fixture["task_id"],),
+        ).fetchone()
+        schedule = db.execute(
+            "SELECT objective FROM schedules WHERE id=?", (fixture["schedule_id"],)
+        ).fetchone()
+        memory = db.execute(
+            "SELECT content,source_uri FROM memories WHERE id=?", (fixture["memory_id"],)
+        ).fetchone()
     checks = {
-        "seeded_from_schema_18": fixture.get("seeded_schema_version") == 18,
+        "seeded_from_schema_35": fixture.get("seeded_schema_version") == 35,
         "docker_session_journal_absent_before_upgrade": fixture.get(
             "docker_session_journal_absent_before_upgrade"
         )
@@ -122,12 +197,19 @@ def verify(directory: Path, fixture_path: Path, report_path: Path) -> None:
         "current_schema_after_upgrade": schema_version == DATABASE_SCHEMA_VERSION,
         "docker_session_journal_created": docker_session_table is not None,
         "docker_session_lifecycle_index_created": docker_session_index is not None,
+        "push_notification_tables_created": {
+            "a2a_push_configs",
+            "a2a_push_outbox",
+        }.issubset(tables),
         "run_matches": run == fixture["run"],
         "events_match": events == fixture["events"],
         "artifact_metadata_matches": artifact == fixture["artifact"],
         "artifact_bytes_match": artifact_bytes == bytes.fromhex(str(fixture["artifact_hex"])),
         "artifact_digest_matches": hashlib.sha256(artifact_bytes).hexdigest()
         == fixture["artifact_sha256"],
+        "task_matches": task == ("Preserve the legacy task through package upgrade", None),
+        "schedule_matches": schedule == ("Preserve the legacy schedule through package upgrade",),
+        "preference_matches": memory == ("Keep answers concise", None),
         "database_integrity_ok": integrity == "ok",
         "foreign_key_check_empty": not foreign_keys,
     }
@@ -141,6 +223,8 @@ def verify(directory: Path, fixture_path: Path, report_path: Path) -> None:
         "artifact_id": fixture["artifact"]["id"],
         "artifact_size_bytes": len(artifact_bytes),
         "artifact_sha256": hashlib.sha256(artifact_bytes).hexdigest(),
+        "seeded_schema_version": fixture["seeded_schema_version"],
+        "current_schema_version": schema_version,
         "database_integrity": integrity,
         "foreign_key_violations": len(foreign_keys),
         "checks": checks,

@@ -1,0 +1,66 @@
+"""Regression checks for the populated pre-upgrade profile fixture."""
+
+import json
+import sqlite3
+import subprocess
+import sys
+from contextlib import closing
+from pathlib import Path
+
+
+def test_installed_backup_fixture_reconstructs_and_migrates_schema_35(workspace_tmp_path: Path):
+    profile = workspace_tmp_path / "profile"
+    fixture_path = workspace_tmp_path / "fixture.json"
+    result_path = workspace_tmp_path / "verification.json"
+    script = Path(__file__).resolve().parents[2] / "scripts/installed_backup_fixture.py"
+
+    subprocess.run(
+        [
+            sys.executable,
+            str(script),
+            "seed",
+            "--directory",
+            str(profile),
+            "--report",
+            str(fixture_path),
+        ],
+        cwd=script.parents[1],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
+    with closing(sqlite3.connect(profile / "xaa.sqlite3")) as connection:
+        tables = {
+            row[0]
+            for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 35
+        assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert "docker_sessions" not in tables
+        assert "a2a_push_configs" not in tables
+        assert "channel_identity_links" in tables
+
+    subprocess.run(
+        [
+            sys.executable,
+            str(script),
+            "verify",
+            "--directory",
+            str(profile),
+            "--fixture",
+            str(fixture_path),
+            "--report",
+            str(result_path),
+        ],
+        cwd=script.parents[1],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    result = json.loads(result_path.read_text(encoding="utf-8"))
+    assert fixture["seeded_schema_version"] == 35
+    assert result["seeded_schema_version"] == 35
+    assert result["current_schema_version"] > 35
+    assert all(result["checks"].values())
