@@ -315,6 +315,11 @@ def python_notice_source_errors(root: Path) -> list[str]:
         ("agent-client-protocol", "LICENSE"),
         ("PyYAML", "LICENSE"),
         ("uritemplate", "LICENSE"),
+        ("tzdata", "LICENSE"),
+        ("tzdata", "LICENSE_APACHE"),
+        ("packaging", "LICENSE"),
+        ("packaging", "LICENSE.APACHE"),
+        ("packaging", "LICENSE.BSD"),
     )
     for package_name, license_filename in targets:
         try:
