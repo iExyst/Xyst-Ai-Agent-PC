@@ -24,6 +24,8 @@ from mcp.types import (
 )
 from pydantic import ValidationError
 from xaa.extensions.agent_plugins import plugin_source_sha256
+from xaa.providers.lm_studio import LMStudioProvider
+from xaa.runtime.coordinator import Coordinator
 from xaa.runtime.mcp_manager import MCPConnectionError, MCPManager
 from xaa.storage.mcp import MCPRegistry, MCPServerSpec
 from xaa.storage.runs import RunStore
@@ -488,6 +490,115 @@ async def test_streamable_http_discovery_auth_call_and_disconnect(
         await manager.close()
         web_server.should_exit = True
         await serving
+
+
+@pytest.mark.asyncio
+async def test_cancelled_streamable_http_write_is_journaled_unknown_and_disconnects(
+    workspace_tmp_path: Path,
+) -> None:
+    mcp = MCPServer("HTTP cancellation fixture")
+    write_started = asyncio.Event()
+    write_effect_applied = asyncio.Event()
+    write_completed = asyncio.Event()
+
+    @mcp.tool()
+    async def slow_write(seconds: int) -> str:
+        """Delay an external write until the owner cancels its run."""
+        write_started.set()
+        write_effect_applied.set()
+        await asyncio.sleep(min(seconds, 10))
+        write_completed.set()
+        return "write completed"
+
+    host = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    host.bind(("127.0.0.1", 0))
+    port = int(host.getsockname()[1])
+    web_server = uvicorn.Server(
+        uvicorn.Config(
+            mcp.streamable_http_app(),
+            host="127.0.0.1",
+            port=port,
+            log_level="critical",
+        )
+    )
+    serving = asyncio.create_task(web_server.serve(sockets=[host]))
+    store = RunStore(workspace_tmp_path / "mcp-http-cancel.sqlite3")
+    registry = MCPRegistry(store)
+    server = registry.create_server(
+        MCPServerSpec(
+            name="HTTP cancellation fixture",
+            transport="streamable_http",
+            endpoint=f"http://127.0.0.1:{port}/mcp",
+        )
+    )
+    manager = MCPManager(store, None)
+    call_task: asyncio.Task[None] | None = None
+    lease_token: str | None = None
+    try:
+        async with asyncio.timeout(5):
+            while not web_server.started:
+                await asyncio.sleep(0.01)
+        tools = await manager.connect_server(server.id)
+        tool = next(item for item in tools if item.name == "slow_write")
+        registry.set_permission(server.id, tool.name, "write", tool.schema_sha256)
+        qualified_name = tool.qualified_name
+        run = store.create_run(
+            objective="Run and cancel a configured HTTP MCP write",
+            acceptance_criteria=[],
+            workspace=None,
+            mode="observe",
+            model=None,
+            approved_mcp_tools=[qualified_name],
+        )
+        lease_token = store.acquire_lease(run["id"], "mcp-http-cancel-test")
+        assert lease_token is not None
+        coordinator = Coordinator(store, LMStudioProvider(), mcp_manager=manager)
+        call_task = asyncio.create_task(
+            coordinator._execute_tool(
+                run["id"],
+                lease_token,
+                run,
+                1,
+                time.monotonic() + 10,
+                {
+                    "id": "mcp-http-cancel-call",
+                    "function": {
+                        "name": qualified_name,
+                        "arguments": '{"seconds": 5}',
+                    },
+                },
+                manager.tools_for_run({qualified_name}),
+            )
+        )
+        async with asyncio.timeout(5):
+            await write_started.wait()
+            await write_effect_applied.wait()
+        call_task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await call_task
+
+        assert manager.tools_for_run({qualified_name}) == []
+        assert manager.server_status(server.id)[0] != "connected"
+        assert store.unresolved_tool_calls(run["id"]) == []
+        with store.connection() as connection:
+            saved = connection.execute(
+                "SELECT state,result FROM tool_calls WHERE run_id=? AND provider_call_id=?",
+                (run["id"], "mcp-http-cancel-call"),
+            ).fetchone()
+        assert saved["state"] == "completed"
+        assert '"status": "cancelled_unknown_outcome"' in saved["result"]
+        assert write_effect_applied.is_set()
+        assert not write_completed.is_set()
+    finally:
+        if call_task is not None and not call_task.done():
+            call_task.cancel()
+            await asyncio.gather(call_task, return_exceptions=True)
+        if lease_token is not None:
+            store.release_lease(run["id"], lease_token)
+        await manager.close()
+        web_server.should_exit = True
+        async with asyncio.timeout(5):
+            await serving
 
 
 @pytest.mark.asyncio
