@@ -1,3 +1,7 @@
+## Verify a workspace task through Ubuntu WSL2 (2026-11-29)
+
+Hosted workflow [46300311680](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46300311680) passed the Phase 3 workspace diagnostic through `wsl-bubblewrap-v1` on Ubuntu 24.04 imported under Windows WSL2. A deterministic fixture edit and bounded validation succeeded; command cleanup, no network access, untrusted output labeling, private-snapshot isolation and final-tree validation were recorded in [the retained report](../../.acceptance/hosted-wsl-46300311680/workspace-vertical-slice-46300311680/report.json). This verifies one WSL slice only; WSL and cross-backend capability parity remain partial.
+
 ## Verify live local Docker execution backend (2026-11-29)
 
 Hosted Ubuntu 24.04 workflow [46300069373](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46300069373) passed **21 real Docker integration tests** with Docker Engine 28.0.4 and a digest-pinned Python image. Checks cover container isolation from a host sentinel, explicit bridge authorization, command/resource bounds, cancellation, cleanup and recovery without replaying ambiguous commands. JUnit, image/engine metadata and workflow log are retained under [`.acceptance/hosted-docker-46300069373/`](../../.acceptance/hosted-docker-46300069373/). This is concrete container-backend acceptance; local, SSH, WSL and hosted execution parity remain broader than this slice.
