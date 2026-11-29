@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import importlib.metadata
 import json
 import re
 import shutil
 import subprocess
 import sys
 import tomllib
+from collections import Counter
 from pathlib import Path
 from typing import Any, NotRequired, TypedDict, cast
 
@@ -195,6 +197,102 @@ def count_unknown_additional_notice_placeholders(path: Path) -> int:
     return len(re.findall(r"(?m)^Additional notice:\r?\nUNKNOWN\r?$", text))
 
 
+def notice_document_errors(path: Path) -> list[str]:
+    """Reject duplicate top-level notice sections and corrupted replacement characters."""
+    text = path.read_text(encoding="utf-8")
+    headings = re.findall(r"(?m)^## .+$", text)
+    duplicate_headings = sorted(
+        heading for heading, count in Counter(headings).items() if count > 1
+    )
+    errors = [
+        f"Third-party notices repeat top-level section {heading!r}."
+        for heading in duplicate_headings
+    ]
+    replacement_count = text.count("\ufffd")
+    if replacement_count:
+        errors.append(
+            "Third-party notices contain "
+            f"{replacement_count} Unicode replacement character(s); restore the source text."
+        )
+    return errors
+
+
+def pdfium_notice_source_errors(root: Path) -> list[str]:
+    """Compare each bundled PDFium license text with the locked installed wheel."""
+    try:
+        distribution = importlib.metadata.distribution("pypdfium2")
+    except importlib.metadata.PackageNotFoundError:
+        return ["The locked pypdfium2 distribution is unavailable for notice verification."]
+
+    expected_inventory = expected_python_inventory(root)
+    version = distribution.version
+    if (python_key("pypdfium2"), version) not in expected_inventory:
+        return [f"Installed pypdfium2@{version} does not match the Python lockfile."]
+
+    license_files: dict[str, Path] = {}
+    for package_path in distribution.files or []:
+        package_path_text = package_path.as_posix()
+        if ".dist-info/licenses/" in package_path_text:
+            relative = package_path_text.split(".dist-info/licenses/", maxsplit=1)[-1]
+            license_files[relative] = Path(str(distribution.locate_file(str(package_path))))
+    if not license_files:
+        return ["The locked pypdfium2 wheel contains no discoverable license files."]
+
+    notice_path = root / "docs/releases/THIRD_PARTY_NOTICES.md"
+    text = notice_path.read_text(encoding="utf-8")
+    heading = f"## PDFium binary license texts included by pypdfium2 {version}"
+    if text.count(heading) != 1:
+        return [f"Third-party notices must contain exactly one {heading!r} section."]
+    start = text.index(heading)
+    end = text.find("\n## ", start + len(heading))
+    section = text[start : end if end >= 0 else len(text)]
+
+    entry_pattern = re.compile(
+        r"(?m)^### `[^`]+` \(`pypdfium2-[^`]+\.dist-info/licenses/([^`]+)`\)\n"
+    )
+    entries = list(entry_pattern.finditer(section))
+    documented_paths = [match.group(1) for match in entries]
+    errors: list[str] = []
+    if len(documented_paths) != len(set(documented_paths)):
+        errors.append("The PDFium notice section repeats one or more source license paths.")
+    missing = sorted(set(license_files) - set(documented_paths))
+    stale = sorted(set(documented_paths) - set(license_files))
+    if missing:
+        errors.append("PDFium notice files missing from the wheel: " + ", ".join(missing))
+    if stale:
+        errors.append("PDFium notice files absent from the wheel: " + ", ".join(stale))
+
+    for index, match in enumerate(entries):
+        relative = match.group(1)
+        source_path = license_files.get(relative)
+        if source_path is None or not source_path.is_file():
+            continue
+        section_end = entries[index + 1].start() if index + 1 < len(entries) else len(section)
+        body = section[match.end() : section_end]
+        code_block = re.search(r"```text\n(.*?)\n```", body, re.DOTALL)
+        if code_block is None:
+            errors.append(f"PDFium notice {relative} has no fenced text block.")
+            continue
+        raw = source_path.read_bytes()
+        try:
+            source_text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            try:
+                source_text = raw.decode("cp1252")
+            except UnicodeDecodeError:
+                source_text = raw.decode("latin-1")
+        source_text = "\n".join(
+            line.rstrip(" \t")
+            for line in source_text.replace("\r\n", "\n").replace("\r", "\n").splitlines()
+        ).rstrip("\n")
+        notice_text = "\n".join(
+            line.rstrip(" \t") for line in code_block.group(1).replace("\r\n", "\n").splitlines()
+        ).rstrip("\n")
+        if notice_text != source_text:
+            errors.append(f"PDFium notice text does not match locked wheel file {relative}.")
+    return errors
+
+
 def run_json(command: list[str], *, cwd: Path) -> Any:
     executable = shutil.which(command[0])
     if executable is None:
@@ -351,6 +449,8 @@ def main() -> int:
     errors: list[str] = []
     errors.extend(inventory_metadata_errors(root / "docs/releases/dependency-inventory.md"))
     errors.extend(project_license_inventory_errors(root))
+    errors.extend(notice_document_errors(notice_path))
+    errors.extend(pdfium_notice_source_errors(root))
     for ecosystem, packages in expected_inventory.items():
         missing_rows, stale_rows = inventory_set_mismatches(ecosystem, packages, inventory)
         if missing_rows:
@@ -392,7 +492,7 @@ def main() -> int:
         + ", ".join(f"{ecosystem}={len(packages)}" for ecosystem, packages in expected.items())
     )
     print(
-        "This check validates package references and populated metadata fields; it does not verify license text or legal completeness."
+        "This check compares PDFium bundled license text with the locked wheel; it does not verify other license texts or legal completeness."
     )
     print(
         "Release inventory exactly matches its resolution sources: "

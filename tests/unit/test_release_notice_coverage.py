@@ -6,6 +6,8 @@ read_notice_references = run_path(str(_SCRIPT))["read_notice_references"]
 count_unknown_additional_notice_placeholders = run_path(str(_SCRIPT))[
     "count_unknown_additional_notice_placeholders"
 ]
+notice_document_errors = run_path(str(_SCRIPT))["notice_document_errors"]
+pdfium_notice_source_errors = run_path(str(_SCRIPT))["pdfium_notice_source_errors"]
 project_license_inventory_errors = run_path(str(_SCRIPT))["project_license_inventory_errors"]
 inventory_metadata_errors = run_path(str(_SCRIPT))["inventory_metadata_errors"]
 inventory_set_mismatches = run_path(str(_SCRIPT))["inventory_set_mismatches"]
@@ -140,3 +142,24 @@ Apache-2.0
     )
 
     assert count_unknown_additional_notice_placeholders(notice) == 1
+
+
+def test_notice_document_rejects_duplicate_sections_and_replacement_characters(
+    workspace_tmp_path: Path,
+):
+    notice = workspace_tmp_path / "notices.md"
+    notice.write_text(
+        "## Dependency licenses\n\nMIT text\n\n## Dependency licenses\n\n�\n",
+        encoding="utf-8",
+    )
+
+    assert notice_document_errors(notice) == [
+        "Third-party notices repeat top-level section '## Dependency licenses'.",
+        "Third-party notices contain 1 Unicode replacement character(s); restore the source text.",
+    ]
+
+
+def test_pdfium_notice_text_matches_locked_wheel_sources():
+    root = _SCRIPT.parents[1]
+
+    assert pdfium_notice_source_errors(root) == []
