@@ -20,7 +20,7 @@ The authenticated A2A listener accepts `SubscribeToTask` (with the `tasks/resubs
 
 ## Persist empty ACP sessions immediately (2026-11-29)
 
-`session/new` now writes session ID/model/workspace/mode to the authenticated shared session store before returning. An official SDK acceptance drops the adapter after creating an empty session, resumes it from a fresh process, and confirms that it remains listable with its grants and empty transcript intact; cancelled and `verifying` runs retain the empty session record. **24 focused ACP adapter tests**, Ruff, formatting and strict Pyright pass. Hosted Windows source verification is pending. Programmatic-interface parity remains **partial**.
+`session/new` now writes session ID/model/workspace/mode to the authenticated shared session store before returning. An official SDK acceptance drops the adapter after creating an empty session, resumes it from a fresh process, and confirms that it remains listable with its grants and empty transcript intact; cancelled and `verifying` runs retain the empty session record. **24 focused ACP adapter tests**, Ruff, formatting and strict Pyright pass. Exact-head Windows source workflow [46285301767](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46285301767) passed on `ff0a9a9b` with **1,940 passed, 50 skipped**, including official A2A SDK and process-recovery acceptance. Installer, WSL, migration and Docker jobs were skipped. The SDK report is retained in [`.acceptance/hosted-source-46285301767/a2a-sdk-interop/`](../../.acceptance/hosted-source-46285301767/a2a-sdk-interop/). Programmatic-interface parity remains **partial**.
 
 ## Resume saved ACP sessions through the pinned SDK (2026-11-29)
 
