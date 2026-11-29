@@ -407,7 +407,11 @@ class ScheduleStore:
                 connection,
                 run_id,
                 "run.queued",
-                {"state": RunState.QUEUED.value, "schedule_id": schedule["id"]},
+                {
+                    "state": RunState.QUEUED.value,
+                    "schedule_id": schedule["id"],
+                    "memory_scope": "local-user",
+                },
             )
             connection.execute(
                 "INSERT INTO run_limits VALUES (?,?,?)",

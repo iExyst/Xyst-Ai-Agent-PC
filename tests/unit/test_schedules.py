@@ -79,6 +79,16 @@ def test_dispatch_failure_does_not_drop_other_durable_schedule_occurrences(
     assert len(queued) == 2
     assert len(dispatch_attempts) == 2
     assert set(dispatch_attempts) == set(queued)
+    for run_id in queued:
+        assert store.memory_scope(run_id) == "local-user"
+        queued_event = next(
+            event for event in store.list_events(run_id) if event["event_type"] == "run.queued"
+        )
+        assert queued_event["payload"]["memory_scope"] == "local-user"
+        public_queued_event = next(
+            event for event in store.public_events(run_id) if event["event_type"] == "run.queued"
+        )
+        assert "memory_scope" not in public_queued_event["payload"]
     assert set(store.recover_abandoned_runs()) == set(queued)
     assert all(
         ScheduleStore(store).get(schedule["id"])["executions"][0]["state"] == "queued"
