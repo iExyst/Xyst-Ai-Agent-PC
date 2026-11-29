@@ -340,6 +340,34 @@ def test_specialist_route_is_persisted_and_snapshotted_into_saved_task(workspace
     )
 
 
+def test_external_channel_plan_does_not_snapshot_owner_specialist_memory(workspace_tmp_path):
+    store = RunStore(workspace_tmp_path / "external-specialist-memory.sqlite3")
+    MemoryStore(store).save_preference("specialist:researcher", "PRIVATE_RESEARCHER_MEMORY_MARKER")
+    MemoryStore(store).save_sourced_knowledge(
+        "specialist:researcher",
+        "PRIVATE_RESEARCHER_KNOWLEDGE_MARKER",
+        "https://example.test/private",
+    )
+    run_id = store.create_run(
+        objective="Research an external channel question",
+        acceptance_criteria=[],
+        workspace=None,
+        mode="observe",
+        model="fixture/model",
+        memory_scope=None,
+    )["id"]
+    owner = store.acquire_lease(run_id, "fixture")
+    tasks = TaskStore(store)
+
+    tasks.save_plan(
+        run_id,
+        owner,
+        [TaskDefinition(id="research", objective="Research", role="researcher")],
+    )
+
+    assert tasks.identity_memory(run_id, "research") == []
+
+
 def test_specialist_procedure_is_selected_and_version_snapshotted(workspace_tmp_path):
     store = RunStore(workspace_tmp_path / "specialist-procedure.sqlite3")
     _active_procedure(store)

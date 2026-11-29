@@ -1279,6 +1279,7 @@ class RunStore:
         allow_procedure_revision: bool = False,
         allow_procedure_resource_revision: bool = False,
         allow_procedure_resource_removal: bool = False,
+        memory_scope: str | None = "local-user",
         image_bytes: bytes | None = None,
         image_media_type: str | None = None,
         image_source_bytes: bytes | None = None,
@@ -1431,6 +1432,10 @@ class RunStore:
             raise ValueError("Output token limit must be an integer from 1 to 1000000.")
         if type(pre_inference_token_reservations) is not bool:
             raise ValueError("Pre-inference token reservation setting must be a boolean.")
+        if memory_scope is not None and (not memory_scope.strip() or len(memory_scope) > 256):
+            raise ValueError(
+                "Memory scope must be absent or a non-empty identifier up to 256 characters."
+            )
         if pre_inference_token_reservations and max_total_tokens is None:
             raise ValueError("Pre-inference token reservations require a total token threshold.")
         if approved_web_hosts:
@@ -1704,6 +1709,7 @@ class RunStore:
                     "max_total_tokens": max_total_tokens,
                     "max_output_tokens": max_output_tokens,
                     "pre_inference_token_reservations": pre_inference_token_reservations,
+                    "memory_scope": memory_scope,
                 },
             )
             for inference_id, usage in document_ocr_usage:
@@ -2618,6 +2624,47 @@ class RunStore:
             connection.execute("BEGIN IMMEDIATE")
             self.require_lease(connection, run_id, owner)
             self.record_event(connection, run_id, kind, payload)
+
+    @staticmethod
+    def memory_scope_from_connection(connection: sqlite3.Connection, run_id: str) -> str | None:
+        row = connection.execute(
+            "SELECT payload FROM run_events WHERE run_id=? "
+            "AND event_type IN ('run.queued','run.created') ORDER BY sequence LIMIT 1",
+            (run_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        try:
+            payload = cast(object, json.loads(row["payload"]))
+        except (TypeError, json.JSONDecodeError):
+            return None
+        if not isinstance(payload, dict):
+            return None
+        payload_object = cast(dict[str, Any], payload)
+        if "memory_scope" in payload_object:
+            scope = payload_object["memory_scope"]
+            return scope if isinstance(scope, str) and scope.strip() else None
+        # Older channel-originated runs predate the explicit scope marker. Do not let
+        # their missing field fall through to the desktop owner's saved memories.
+        if payload_object.get("channel") in {"telegram", "email", "a2a", "webhook"}:
+            return None
+        if connection.execute(
+            "SELECT 1 FROM run_events WHERE run_id=? AND event_type='a2a.task_bound' LIMIT 1",
+            (run_id,),
+        ).fetchone():
+            return None
+        if connection.execute(
+            "SELECT 1 FROM idempotent_run_requests "
+            "WHERE run_id=? AND substr(request_id,1,8)='webhook:' LIMIT 1",
+            (run_id,),
+        ).fetchone():
+            return None
+        return "local-user"
+
+    def memory_scope(self, run_id: str) -> str | None:
+        """Return a run's saved memory boundary; legacy external runs fail closed."""
+        with self._connection() as connection:
+            return self.memory_scope_from_connection(connection, run_id)
 
     def list_events(self, run_id: str, after_sequence: int = 0) -> list[dict[str, Any]]:
         with self._connection() as connection:

@@ -709,6 +709,7 @@ class TelegramStore:
                                     "state": RunState.QUEUED.value,
                                     "channel": "telegram",
                                     "telegram_update_id": update_id,
+                                    "memory_scope": f"channel-session:{session_id}",
                                 },
                             )
                             connection.execute(

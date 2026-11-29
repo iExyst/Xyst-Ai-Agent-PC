@@ -60,6 +60,55 @@ def make_text_pdf(text: str) -> bytes:
     return output.getvalue()
 
 
+async def test_external_specialist_context_excludes_owner_profile_memory(workspace_tmp_path):
+    store = RunStore(workspace_tmp_path / "external-specialist-context.sqlite3")
+    memories = MemoryStore(store)
+    memories.save_preference("specialist:researcher", "PRIVATE_SPECIALIST_PREF_MARKER")
+    memories.save_sourced_knowledge(
+        "specialist:researcher",
+        "PRIVATE_SPECIALIST_KNOWLEDGE_MARKER",
+        "https://example.test/private",
+    )
+    run_id = store.create_run(
+        objective="Answer a remote channel question",
+        acceptance_criteria=[],
+        workspace=None,
+        mode="observe",
+        model="fixture",
+        memory_scope=None,
+    )["id"]
+    parent = store.acquire_lease(run_id, "coordinator")
+    tasks = TaskStore(store)
+    tasks.save_plan(
+        run_id,
+        parent,
+        [TaskDefinition(id="research", objective="Research the question", role="researcher")],
+    )
+
+    class Reader(LMStudioProvider):
+        def __init__(self):
+            super().__init__()
+            self.seen: list[str] = []
+
+        async def chat(self, *, model, messages, tools=None):
+            encoded = json.dumps(messages)
+            self.seen.append(encoded)
+            return {"choices": [{"message": {"role": "assistant", "content": "Candidate"}}]}
+
+    provider = Reader()
+    try:
+        await SpecialistRunner(store, provider).run_ready(
+            run_id, parent, deadline=time.monotonic() + 30
+        )
+    finally:
+        await provider.close()
+
+    assert len(provider.seen) == 1
+    assert "PRIVATE_SPECIALIST_PREF_MARKER" not in provider.seen[0]
+    assert "PRIVATE_SPECIALIST_KNOWLEDGE_MARKER" not in provider.seen[0]
+    assert tasks.identity_memory(run_id, "research") == []
+
+
 async def test_dependency_review_manifest_pages_all_evidence_with_bounded_results(
     workspace_tmp_path, monkeypatch
 ):

@@ -538,7 +538,12 @@ class EmailStore:
                 connection,
                 run_id,
                 "run.created",
-                {"channel": "email", "email_uid": uid, "message_id": message_id},
+                {
+                    "channel": "email",
+                    "email_uid": uid,
+                    "message_id": message_id,
+                    "memory_scope": f"channel-session:{session_id}",
+                },
             )
             _RunStore.record_event(
                 connection,

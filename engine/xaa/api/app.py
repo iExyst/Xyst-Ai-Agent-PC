@@ -3671,6 +3671,7 @@ def create_app(
                 workspace=None,
                 mode="observe",
                 model=str(selected["selected_model"]),
+                memory_scope=None,
                 client_request_id=request_identity(event_id),
                 request_digest=body_digest,
             )
@@ -4612,6 +4613,7 @@ def create_app(
                 workspace=None,
                 mode="observe",
                 model=str(selected["selected_model"]) if selected is not None else None,
+                memory_scope=None,
                 image_bytes=image_bytes,
                 image_media_type=image_media_type,
                 image_source_bytes=image_source_bytes,

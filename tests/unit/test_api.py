@@ -454,6 +454,7 @@ def test_signed_webhook_creates_one_observe_run_and_rejects_replay_changes(works
     assert run["workspace"] is None
     assert run["mode"] == "observe"
     assert run["model"] == "fixture/model"
+    assert store.memory_scope(run["id"]) is None
     assert run["approved_web_hosts"] == []
     assert run["approved_mcp_tools"] == []
     with store.connection() as connection:
@@ -2355,6 +2356,7 @@ def test_a2a_inline_image_is_gated_and_saved_as_managed_input(workspace_tmp_path
         image = next(item for item in artifacts if item["provenance"] == "user.input_image")
         assert image["media_type"] == "image/png"
         assert image["sha256"] == hashlib.sha256(png).hexdigest()
+        assert store.memory_scope(run_id) is None
         assert store.image_data_url(run_id) == "data:image/png;base64," + encoded
         bound_event = next(
             event

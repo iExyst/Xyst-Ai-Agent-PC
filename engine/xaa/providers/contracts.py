@@ -79,9 +79,19 @@ def public_assistant_message(message: dict[str, Any]) -> dict[str, Any]:
 
 
 def public_run_event(event: dict[str, Any]) -> dict[str, Any]:
+    raw_payload = event["payload"]
+    if isinstance(raw_payload, dict):
+        payload = cast(dict[str, Any], raw_payload)
+    else:
+        payload = {}
+    if "memory_scope" in payload:
+        event = {
+            **event,
+            "payload": {key: value for key, value in payload.items() if key != "memory_scope"},
+        }
+        payload = cast(dict[str, Any], event["payload"])
     if event["event_type"] not in {"model.message", "task.model.message"}:
         return event
-    payload = event["payload"]
     message = payload.get("message")
     if not isinstance(message, dict):
         return event

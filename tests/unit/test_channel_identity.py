@@ -221,6 +221,14 @@ def test_same_external_sender_stays_isolated_between_channel_accounts(workspace_
     assert {row["external_identity"] for row in bindings if row["channel"] == "email"} == {
         "alex@example.test"
     }
+    binding_by_account = {(row["channel"], row["account_id"]): row for row in bindings}
+    for result, account_id in zip(telegram_runs, ("bot-one", "bot-two")):
+        assert store.memory_scope(result["run_id"]) == (
+            "channel-session:" + binding_by_account[("telegram", account_id)]["session_id"]
+        )
+    for run_id, mailbox_id in zip(email_runs, mailbox_ids):
+        email_binding = binding_by_account[("email", mailbox_id)]
+        assert store.memory_scope(run_id) == "channel-session:" + email_binding["session_id"]
 
 
 def test_link_can_add_more_channels_and_unlink_all_members(workspace_tmp_path):

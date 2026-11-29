@@ -293,8 +293,10 @@ class TaskStore:
 
     @staticmethod
     def _save_identity_memory_snapshot(
-        connection: Any, task_id: str, role: str, objective: str
+        connection: Any, run_id: str, task_id: str, role: str, objective: str
     ) -> None:
+        if RunStore.memory_scope_from_connection(connection, run_id) != "local-user":
+            return
         recalled = MemoryStore.recall_preferences_from_connection(
             connection, f"specialist:{role}", max_bytes=4096, query=objective
         )
@@ -1156,7 +1158,7 @@ class TaskStore:
                     )
                     saved.add(task.id)
                     self._save_identity_memory_snapshot(
-                        connection, f"{run_id}:{task.id}", task.role, task.objective
+                        connection, run_id, f"{run_id}:{task.id}", task.role, task.objective
                     )
                     remaining.remove(task)
             for task in graph.tasks.values():
@@ -1408,7 +1410,7 @@ class TaskStore:
                     )
                     inserted.add(item.id)
                     self._save_identity_memory_snapshot(
-                        connection, f"{run_id}:{item.id}", item.role, item.objective
+                        connection, run_id, f"{run_id}:{item.id}", item.role, item.objective
                     )
                     pending.remove(item)
             for item in normalized:

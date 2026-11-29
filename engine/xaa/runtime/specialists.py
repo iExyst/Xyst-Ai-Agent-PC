@@ -1220,7 +1220,12 @@ class SpecialistRunner:
                     if isinstance(message, dict):
                         recovered_messages.append(cast(dict[str, Any], message))
             messages.extend(recovered_messages)
-        identity_memory = self.tasks.identity_memory(run_id, str(task["local_id"]))
+        owner_memory_allowed = self.store.memory_scope(run_id) == "local-user"
+        identity_memory = (
+            self.tasks.identity_memory(run_id, str(task["local_id"]))
+            if owner_memory_allowed
+            else []
+        )
         if identity_memory:
             messages.insert(
                 1,
@@ -1230,10 +1235,14 @@ class SpecialistRunner:
                     + json.dumps(identity_memory, ensure_ascii=False),
                 },
             )
-        sourced = self.memory.recall_sourced_knowledge(
-            f"specialist:{task['assigned_role']}",
-            max_bytes=4096,
-            query=task["objective"],
+        sourced: dict[str, Any] = (
+            self.memory.recall_sourced_knowledge(
+                f"specialist:{task['assigned_role']}",
+                max_bytes=4096,
+                query=task["objective"],
+            )
+            if owner_memory_allowed
+            else {"items": [], "omitted": 0, "bytes": 0}
         )
         if sourced["items"]:
             messages.insert(

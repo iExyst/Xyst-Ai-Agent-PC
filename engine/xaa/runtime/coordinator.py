@@ -2574,7 +2574,12 @@ class Coordinator:
             {"role": "user", "content": user_content},
         ]
         self._load_procedure_trial(run_id, token, messages)
-        recalled = self.memory.recall_preferences("local-user", query=run["objective"])
+        memory_scope = self.store.memory_scope(run_id)
+        recalled: dict[str, Any] = (
+            self.memory.recall_preferences(memory_scope, query=run["objective"])
+            if memory_scope is not None
+            else {"items": [], "omitted": 0, "bytes": 0}
+        )
         if recalled["items"]:
             messages.insert(
                 1,
@@ -2584,7 +2589,11 @@ class Coordinator:
                     + json.dumps(recalled["items"], ensure_ascii=False),
                 },
             )
-        sourced = self.memory.recall_sourced_knowledge("local-user", query=run["objective"])
+        sourced: dict[str, Any] = (
+            self.memory.recall_sourced_knowledge(memory_scope, query=run["objective"])
+            if memory_scope is not None
+            else {"items": [], "omitted": 0, "bytes": 0}
+        )
         if sourced["items"]:
             messages.insert(
                 1,
