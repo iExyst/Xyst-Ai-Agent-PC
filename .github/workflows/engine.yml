@@ -20,12 +20,13 @@ on:
   workflow_dispatch:
     inputs:
       acceptance:
-        description: Run all acceptances, source verification, or one focused package, Docker, WSL, or credential check
+        description: Run all acceptances, source verification, or one focused Windows migration/package, Docker, WSL, or credential check
         type: choice
         options:
           - all
           - source
           - windows-installer
+          - windows-migration
           - docker-local
           - wsl-workspace-slice
           - wsl-node
@@ -45,6 +46,36 @@ permissions:
   actions: read
 
 jobs:
+  windows-migration-acceptance:
+    if: github.event_name == 'workflow_dispatch' && inputs.acceptance == 'windows-migration'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      UV_CACHE_DIR: .uv-cache
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: .github/requirements-uv.txt
+      - name: Install pinned uv from its verified PyPI wheel
+        run: python -m pip install --disable-pip-version-check --no-deps --require-hashes -r .github/requirements-uv.txt
+      - run: uv sync --locked
+      - name: Build the frozen Windows engine
+        run: uv run python scripts/build_engine.py
+      - name: Migrate a populated schema-35 profile with the frozen engine
+        run: uv run python scripts/frozen_engine_migration_acceptance.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: xaa-frozen-engine-migration-${{ github.run_id }}
+          path: |
+            .acceptance/frozen-migration-${{ github.run_id }}/report.json
+            .acceptance/frozen-migration-${{ github.run_id }}/engine.log
+          if-no-files-found: warn
+          include-hidden-files: true
+
   windows:
     if: github.event_name != 'workflow_dispatch' || inputs.acceptance == 'source'
     runs-on: windows-latest

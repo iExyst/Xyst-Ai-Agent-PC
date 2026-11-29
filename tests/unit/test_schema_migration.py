@@ -1035,6 +1035,8 @@ def test_schema_thirty_five_migrates_procedure_and_schedule_records_through_curr
         connection.execute("DROP TABLE idempotent_schedule_requests")
         connection.execute("DROP TABLE a2a_outbound_tasks")
         connection.execute("DROP TABLE a2a_outbound_peers")
+        connection.execute("DROP TABLE a2a_push_outbox")
+        connection.execute("DROP TABLE a2a_push_configs")
         connection.execute("ALTER TABLE specialist_profiles DROP COLUMN procedure_skill_id")
         connection.execute(
             "ALTER TABLE specialist_profiles DROP COLUMN procedure_python_environment_digest"
@@ -1091,6 +1093,8 @@ def test_schema_thirty_five_migrates_procedure_and_schedule_records_through_curr
             "a2a_listener_settings",
             "a2a_outbound_peers",
             "a2a_outbound_tasks",
+            "a2a_push_configs",
+            "a2a_push_outbox",
         }.issubset(tables)
         profile_columns = {
             row["name"] for row in connection.execute("PRAGMA table_info(specialist_profiles)")
