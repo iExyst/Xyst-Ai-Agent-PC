@@ -45,7 +45,9 @@ const synthesis = await new Promise((resolve, reject) => {
   });
   const chunks = [];
   child.stdout.on('data', chunk => chunks.push(chunk));
-  const timeout = setTimeout(() => { child.kill(); reject(new Error('Local synthetic speech generation timed out.')); }, 60_000);
+  // SpeechSynthesizer initialization can be slow on fresh hosted Windows
+  // runners. Keep a firm bound, but allow cold voice initialization to finish.
+  const timeout = setTimeout(() => { child.kill(); reject(new Error('Local synthetic speech generation timed out.')); }, 180_000);
   child.once('error', error => { clearTimeout(timeout); reject(error); });
   child.once('close', code => {
     clearTimeout(timeout);
