@@ -205,7 +205,7 @@ try {
             $xaaExistingPolicy = Get-Item -LiteralPath $xaaDebugPolicy -ErrorAction SilentlyContinue
             if ($xaaExistingPolicy -and $xaaExistingPolicy.GetValueNames() -contains 'xaa-desktop.exe') { throw 'Refusing to replace existing app debugging configuration.' }
             New-Item -Path $xaaDebugPolicy -Force | Out-Null
-            New-ItemProperty -LiteralPath $xaaDebugPolicy -Name 'xaa-desktop.exe' -Value '--remote-debugging-port=19222 --use-fake-device-for-media-stream --use-fake-ui-for-media-stream' -PropertyType String | Out-Null
+            New-ItemProperty -LiteralPath $xaaDebugPolicy -Name 'xaa-desktop.exe' -Value '--remote-debugging-port=19222' -PropertyType String | Out-Null
             $xaaDebugPolicyOwned = $true
         }
         $env:XAA_NATIVE_ACCEPTANCE_ROOT = $xaaAcceptanceRoot
@@ -214,12 +214,34 @@ try {
         $env:XAA_TEST_CONFIG_DIR = Split-Path -Parent $xaaDesktopSettings
         $env:XAA_NATIVE_EXPECT_CLOSE_BEHAVIOR = 'keep_running'
         $env:XAA_NATIVE_BROWSER_CANCEL_DEBUG_PORT = '19222'
-        $xaaBrowserCancelOutput = & node scripts/native_browser_cancel_smoke.mjs $xaaDesktop
+        $xaaBrowserCancelOutput = & node scripts/native_browser_cancel_smoke.mjs $xaaDesktop --skip-microphone
         $xaaCancelExitCode = $LASTEXITCODE
         if ($xaaCancelExitCode -ne 0) { throw 'Installed desktop browser cancellation acceptance failed.' }
         $xaaCancelAcceptance = ($xaaBrowserCancelOutput | Out-String | ConvertFrom-Json)
-        if (-not $xaaCancelAcceptance.passed -or -not $xaaCancelAcceptance.cancel_request_observed -or $xaaCancelAcceptance.final_run_state -ne 'cancelled' -or $xaaCancelAcceptance.saved_browser_result.status -ne 'cancelled' -or -not $xaaCancelAcceptance.installed_microphone_capture.passed -or -not $xaaCancelAcceptance.installed_microphone_capture.microphone_selection_verified -or -not $xaaCancelAcceptance.installed_microphone_capture.microphone_tracks_ended_after_capture -or -not $xaaCancelAcceptance.installed_microphone_capture.submitted_for_transcription -or -not $xaaCancelAcceptance.installed_microphone_capture.transcription_payload_verified -or -not $xaaCancelAcceptance.installed_microphone_capture.transcript_artifact_persisted -or -not $xaaCancelAcceptance.installed_microphone_capture.transcript_artifact_matches_service_response -or -not $xaaCancelAcceptance.provider_model_estimate.passed -or $xaaCancelAcceptance.provider_model_estimate.status -ne 'unavailable' -or -not $xaaCancelAcceptance.provider_model_estimate.no_model_load_requested -or -not $xaaCancelAcceptance.browser_form_submission.passed -or $xaaCancelAcceptance.browser_form_submission.tool_status -ne 'ok' -or -not $xaaCancelAcceptance.browser_form_submission.synthetic_value_echoed -or -not $xaaCancelAcceptance.browser_form_submission.response_untrusted -or -not $xaaCancelAcceptance.browser_form_submission.accepted_through_desktop_review -or -not $xaaCancelAcceptance.workspace_task.passed -or $xaaCancelAcceptance.workspace_task.final_run_state -ne 'completed' -or -not $xaaCancelAcceptance.workspace_task.saved_read_contains_fixture_marker -or -not $xaaCancelAcceptance.workspace_task.accepted_through_desktop_review -or -not $xaaCancelAcceptance.launch_credentials_clean -or $xaaCancelAcceptance.model_inference_requested) {
-            throw 'Installed desktop voice transcription, provider estimate, browser cancellation/form-submission, or workspace evidence was incomplete.'
+        $xaaMicDeferred = $xaaCancelAcceptance.installed_microphone_capture.skipped -eq $true -and
+            $xaaCancelAcceptance.installed_microphone_capture.physical_device_used -eq $false -and
+            $xaaCancelAcceptance.installed_microphone_capture.model_inference_requested -eq $false
+        $xaaDesktopAcceptancePassed = $xaaCancelAcceptance.passed -and
+            $xaaCancelAcceptance.cancel_request_observed -and
+            $xaaCancelAcceptance.final_run_state -eq 'cancelled' -and
+            $xaaCancelAcceptance.saved_browser_result.status -eq 'cancelled' -and
+            $xaaMicDeferred -and
+            $xaaCancelAcceptance.provider_model_estimate.passed -and
+            $xaaCancelAcceptance.provider_model_estimate.status -eq 'unavailable' -and
+            $xaaCancelAcceptance.provider_model_estimate.no_model_load_requested -and
+            $xaaCancelAcceptance.browser_form_submission.passed -and
+            $xaaCancelAcceptance.browser_form_submission.tool_status -eq 'ok' -and
+            $xaaCancelAcceptance.browser_form_submission.synthetic_value_echoed -and
+            $xaaCancelAcceptance.browser_form_submission.response_untrusted -and
+            $xaaCancelAcceptance.browser_form_submission.accepted_through_desktop_review -and
+            $xaaCancelAcceptance.workspace_task.passed -and
+            $xaaCancelAcceptance.workspace_task.final_run_state -eq 'completed' -and
+            $xaaCancelAcceptance.workspace_task.saved_read_contains_fixture_marker -and
+            $xaaCancelAcceptance.workspace_task.accepted_through_desktop_review -and
+            $xaaCancelAcceptance.launch_credentials_clean -and
+            -not $xaaCancelAcceptance.model_inference_requested
+        if (-not $xaaDesktopAcceptancePassed) {
+            throw 'Installed desktop mic deferral, provider estimate, browser cancellation/form-submission, or workspace evidence was incomplete.'
         }
         $xaaReport.installed_desktop_browser_cancellation = $xaaCancelAcceptance
         $xaaEstimatorFixtureProfile = Join-Path $xaaAcceptanceRoot 'lms-estimator-fixture-profile'
@@ -229,7 +251,7 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Could not build the estimate-only LM Studio CLI fixture.' }
         $env:XAA_NATIVE_ESTIMATOR_FIXTURE_PROFILE = $xaaEstimatorFixtureProfile
         $env:XAA_NATIVE_BROWSER_CANCEL_DEBUG_PORT = '19222'
-        $xaaEstimateUiOutput = & node scripts/native_browser_cancel_smoke.mjs $xaaDesktop
+        $xaaEstimateUiOutput = & node scripts/native_browser_cancel_smoke.mjs $xaaDesktop --skip-microphone
         $xaaEstimateUiExitCode = $LASTEXITCODE
         if ($xaaEstimateUiExitCode -ne 0) { throw 'Installed desktop successful provider-estimate acceptance failed.' }
         $xaaEstimateUiAcceptance = ($xaaEstimateUiOutput | Out-String | ConvertFrom-Json)

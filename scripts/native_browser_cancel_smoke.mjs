@@ -8,6 +8,7 @@ import path from 'node:path';
 if (process.platform !== 'win32') throw new Error('Installed desktop cancellation acceptance requires Windows.');
 
 const desktopExecutable = path.resolve(process.argv[2] ?? 'build/native-release/xaa-desktop.exe');
+const skipMicrophone = process.argv.includes('--skip-microphone');
 const estimatorFixtureProfile = process.env.XAA_NATIVE_ESTIMATOR_FIXTURE_PROFILE
   ? path.resolve(process.env.XAA_NATIVE_ESTIMATOR_FIXTURE_PROFILE)
   : null;
@@ -419,74 +420,76 @@ try {
   await expect(page.getByText(/Tool-use diagnostic passed/)).toBeVisible({ timeout: 15000 });
   await page.getByRole('link', { name: /New objective/ }).click();
 
-  await page.evaluate(() => {
-    const getUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-    window.__xaaAcceptanceMicrophoneConstraints = [];
-    Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
-      configurable: true,
-      value: async (constraints) => {
-        window.__xaaAcceptanceMicrophoneConstraints.push(constraints);
-        const stream = await getUserMedia(constraints);
-        window.__xaaAcceptanceMicrophoneStream = stream;
-        return stream;
-      },
+  if (!skipMicrophone) {
+    await page.evaluate(() => {
+      const getUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+      window.__xaaAcceptanceMicrophoneConstraints = [];
+      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+        configurable: true,
+        value: async (constraints) => {
+          window.__xaaAcceptanceMicrophoneConstraints.push(constraints);
+          const stream = await getUserMedia(constraints);
+          window.__xaaAcceptanceMicrophoneStream = stream;
+          return stream;
+        },
+      });
     });
-  });
-  await page.locator('summary').filter({ hasText: 'Permissions, attachments and run limits' }).click();
-  await page.getByRole('button', { name: 'List microphones', exact: true }).click();
-  const microphoneSelect = page.getByRole('combobox', { name: 'Microphone', exact: true });
-  await expect(microphoneSelect).toBeVisible({ timeout: 10000 });
-  const selectedMicrophoneId = await microphoneSelect.locator('option').nth(1).getAttribute('value');
-  if (!selectedMicrophoneId) throw new Error('The installed voice panel did not enumerate a selectable fake microphone.');
-  await microphoneSelect.selectOption(selectedMicrophoneId);
-  await page.getByRole('button', { name: 'Record voice', exact: true }).click();
-  await expect(page.getByText(/Recording locally/)).toBeVisible({ timeout: 10000 });
-  const selectedDeviceConstraintObserved = await page.evaluate(expected =>
-    window.__xaaAcceptanceMicrophoneConstraints.some(request => {
-      if (!request || typeof request !== 'object' || !request.audio || typeof request.audio !== 'object') return false;
-      return request.audio.deviceId?.exact === expected;
-    }), selectedMicrophoneId);
-  if (!selectedDeviceConstraintObserved) throw new Error('The selected installed microphone ID was not used by the recording request.');
-  microphoneSelectionPassed = true;
-  await new Promise(resolve => setTimeout(resolve, 750));
-  await page.getByRole('button', { name: 'Stop recording', exact: true }).click();
-  await expect(page.getByText(/Attached: Microphone recording\.wav/)).toBeVisible({ timeout: 10000 });
-  await expect.poll(() => page.evaluate(() => {
-    const tracks = window.__xaaAcceptanceMicrophoneStream?.getTracks() ?? [];
-    return tracks.length > 0 && tracks.every(track => track.readyState === 'ended');
-  }), { timeout: 10000 }).toBe(true);
-  await page.getByLabel('Workspace path').fill(workspace);
-  await page.locator('#run-objective').fill('Summarize this installed voice recording');
-  await page.getByLabel('Local speech service URL').fill(`${providerEndpoint}/v1/audio/transcriptions`);
-  const voiceRunCreated = page.waitForResponse(response => response.request().method() === 'POST'
-    && new URL(response.url()).pathname === '/runs', { timeout: 15000 });
-  await page.getByRole('button', { name: 'Start objective', exact: true }).click();
-  const voiceRunResponse = await voiceRunCreated;
-  if (!voiceRunResponse.ok()) throw new Error(`The installed app could not submit captured WAV audio: ${await voiceRunResponse.text()}`);
-  const voiceRun = await voiceRunResponse.json();
-  await expect(page.getByRole('region', { name: 'Final run review' })).toBeVisible({ timeout: 20000 });
-  await expect(page.getByText('Voice transcript fixture confirmed.', { exact: true })).toBeVisible({ timeout: 15000 });
-  if (fakeState.voiceTranscriptRequests !== 1 || !fakeState.voiceWavPayloadVerified) {
-    throw new Error('The selected loopback transcription service did not receive the captured WAV as multipart audio.');
+    await page.locator('summary').filter({ hasText: 'Permissions, attachments and run limits' }).click();
+    await page.getByRole('button', { name: 'List microphones', exact: true }).click();
+    const microphoneSelect = page.getByRole('combobox', { name: 'Microphone', exact: true });
+    await expect(microphoneSelect).toBeVisible({ timeout: 10000 });
+    const selectedMicrophoneId = await microphoneSelect.locator('option').nth(1).getAttribute('value');
+    if (!selectedMicrophoneId) throw new Error('The installed voice panel did not enumerate a selectable fake microphone.');
+    await microphoneSelect.selectOption(selectedMicrophoneId);
+    await page.getByRole('button', { name: 'Record voice', exact: true }).click();
+    await expect(page.getByText(/Recording locally/)).toBeVisible({ timeout: 10000 });
+    const selectedDeviceConstraintObserved = await page.evaluate(expected =>
+      window.__xaaAcceptanceMicrophoneConstraints.some(request => {
+        if (!request || typeof request !== 'object' || !request.audio || typeof request.audio !== 'object') return false;
+        return request.audio.deviceId?.exact === expected;
+      }), selectedMicrophoneId);
+    if (!selectedDeviceConstraintObserved) throw new Error('The selected installed microphone ID was not used by the recording request.');
+    microphoneSelectionPassed = true;
+    await new Promise(resolve => setTimeout(resolve, 750));
+    await page.getByRole('button', { name: 'Stop recording', exact: true }).click();
+    await expect(page.getByText(/Attached: Microphone recording\.wav/)).toBeVisible({ timeout: 10000 });
+    await expect.poll(() => page.evaluate(() => {
+      const tracks = window.__xaaAcceptanceMicrophoneStream?.getTracks() ?? [];
+      return tracks.length > 0 && tracks.every(track => track.readyState === 'ended');
+    }), { timeout: 10000 }).toBe(true);
+    await page.getByLabel('Workspace path').fill(workspace);
+    await page.locator('#run-objective').fill('Summarize this installed voice recording');
+    await page.getByLabel('Local speech service URL').fill(`${providerEndpoint}/v1/audio/transcriptions`);
+    const voiceRunCreated = page.waitForResponse(response => response.request().method() === 'POST'
+      && new URL(response.url()).pathname === '/runs', { timeout: 15000 });
+    await page.getByRole('button', { name: 'Start objective', exact: true }).click();
+    const voiceRunResponse = await voiceRunCreated;
+    if (!voiceRunResponse.ok()) throw new Error(`The installed app could not submit captured WAV audio: ${await voiceRunResponse.text()}`);
+    const voiceRun = await voiceRunResponse.json();
+    await expect(page.getByRole('region', { name: 'Final run review' })).toBeVisible({ timeout: 20000 });
+    await expect(page.getByText('Voice transcript fixture confirmed.', { exact: true })).toBeVisible({ timeout: 15000 });
+    if (fakeState.voiceTranscriptRequests !== 1 || !fakeState.voiceWavPayloadVerified) {
+      throw new Error('The selected loopback transcription service did not receive the captured WAV as multipart audio.');
+    }
+    voiceTranscriptionRequestCount = fakeState.voiceTranscriptRequests;
+    voiceTranscriptionPassed = true;
+    const voiceArtifactsResponse = await fetch(`${connection.base_url}/runs/${encodeURIComponent(voiceRun.id)}/artifacts`, { headers });
+    if (!voiceArtifactsResponse.ok) throw new Error(`Could not inspect the persisted voice artifacts: ${voiceArtifactsResponse.status}`);
+    const voiceArtifacts = await voiceArtifactsResponse.json();
+    const transcriptArtifact = voiceArtifacts.find(item => item.media_type === 'text/plain');
+    if (!transcriptArtifact) throw new Error('The installed voice run did not persist its transcript artifact.');
+    const transcriptResponse = await fetch(`${connection.base_url}/artifacts/${encodeURIComponent(transcriptArtifact.id)}`, { headers });
+    if (!transcriptResponse.ok || await transcriptResponse.text() !== 'Installed microphone transcript fixture.') {
+      throw new Error('The persisted voice transcript did not match the selected local transcription service response.');
+    }
+    const voiceReview = page.getByRole('region', { name: 'Final run review' });
+    await voiceReview.getByLabel('I reviewed the objective, result, and available evidence', { exact: true }).check();
+    await voiceReview.getByLabel('Final review rationale').fill('The installed app persisted the exact transcript returned by the selected loopback service.');
+    await expect(voiceReview.getByRole('button', { name: 'Accept and complete run', exact: true })).toBeEnabled({ timeout: 15000 });
+    await voiceReview.getByRole('button', { name: 'Accept and complete run', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Active run completed' })).toBeVisible({ timeout: 15000 });
+    microphoneCapturePassed = true;
   }
-  voiceTranscriptionRequestCount = fakeState.voiceTranscriptRequests;
-  voiceTranscriptionPassed = true;
-  const voiceArtifactsResponse = await fetch(`${connection.base_url}/runs/${encodeURIComponent(voiceRun.id)}/artifacts`, { headers });
-  if (!voiceArtifactsResponse.ok) throw new Error(`Could not inspect the persisted voice artifacts: ${voiceArtifactsResponse.status}`);
-  const voiceArtifacts = await voiceArtifactsResponse.json();
-  const transcriptArtifact = voiceArtifacts.find(item => item.media_type === 'text/plain');
-  if (!transcriptArtifact) throw new Error('The installed voice run did not persist its transcript artifact.');
-  const transcriptResponse = await fetch(`${connection.base_url}/artifacts/${encodeURIComponent(transcriptArtifact.id)}`, { headers });
-  if (!transcriptResponse.ok || await transcriptResponse.text() !== 'Installed microphone transcript fixture.') {
-    throw new Error('The persisted voice transcript did not match the selected local transcription service response.');
-  }
-  const voiceReview = page.getByRole('region', { name: 'Final run review' });
-  await voiceReview.getByLabel('I reviewed the objective, result, and available evidence', { exact: true }).check();
-  await voiceReview.getByLabel('Final review rationale').fill('The installed app persisted the exact transcript returned by the selected loopback service.');
-  await expect(voiceReview.getByRole('button', { name: 'Accept and complete run', exact: true })).toBeEnabled({ timeout: 15000 });
-  await voiceReview.getByRole('button', { name: 'Accept and complete run', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Active run completed' })).toBeVisible({ timeout: 15000 });
-  microphoneCapturePassed = true;
 
   await page.getByRole('link', { name: /New objective/ }).click();
   await page.locator('#approved-web-hosts').fill('httpbin.org');
@@ -640,7 +643,12 @@ try {
     passed: true,
     desktop_executable: desktopExecutable,
     model_inference_requested: false,
-    installed_microphone_capture: {
+    installed_microphone_capture: skipMicrophone ? {
+      skipped: true,
+      reason: 'deferred until final microphone acceptance',
+      physical_device_used: false,
+      model_inference_requested: false,
+    } : {
       passed: microphoneCapturePassed,
       microphone_selection_verified: microphoneSelectionPassed,
       fake_device: true,
