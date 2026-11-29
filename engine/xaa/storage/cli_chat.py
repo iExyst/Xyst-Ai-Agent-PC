@@ -177,47 +177,52 @@ class CLIChatStore:
             return result.rowcount == 1
 
     def list_acp(
-        self, *, workspace: str, mode: ChatMode, after: str = "", limit: int = 50
+        self, *, workspace: str, mode: ChatMode | None = None, after: str = "", limit: int = 50
     ) -> list[dict[str, str]]:
-        """List ACP sessions in this workspace and permission mode, across models."""
+        """List ACP sessions in this workspace and optional permission mode."""
         if after and re.fullmatch(r"[0-9a-f]{32}", after) is None:
             raise ValueError("Invalid ACP session cursor.")
         if not 1 <= limit <= 50:
             raise ValueError("ACP session page size must be 1–50.")
+        mode_filter = "AND c.mode=? " if mode is not None else ""
+        params: tuple[Any, ...] = (
+            (workspace, mode, after, limit) if mode is not None else (workspace, after, limit)
+        )
         with self.runs.connection() as connection:
             rows = connection.execute(
                 "SELECT s.id,s.title,s.updated_at FROM sessions AS s "
                 "JOIN cli_chat_config AS c ON c.session_id=s.id "
                 "WHERE s.channel='cli' AND s.account_id='local-user' "
-                "AND c.workspace=? AND c.mode=? AND s.id>? "
+                "AND c.workspace=? " + mode_filter + "AND s.id>? "
                 "AND length(s.id)=32 AND s.id NOT GLOB '*[^0-9a-f]*' "
                 "ORDER BY s.id LIMIT ?",
-                (workspace, mode, after, limit),
+                params,
             ).fetchall()
         return [dict(row) for row in rows]
 
-    def set_acp_model(
+    def set_acp_configuration(
         self,
         session_id: str,
         *,
         expected_model: str,
         model: str,
-        workspace: str,
+        expected_mode: ChatMode,
         mode: ChatMode,
+        workspace: str,
     ) -> bool:
-        """Change the model bound to an ACP transcript without changing its permission scope."""
+        """Change session model/mode only when its currently scoped settings still match."""
         if re.fullmatch(r"[0-9a-f]{32}", session_id) is None:
             raise ValueError("ACP session ID must be a lowercase UUID hex string.")
-        self._validate_settings(expected_model, workspace, mode)
+        self._validate_settings(expected_model, workspace, expected_mode)
         self._validate_settings(model, workspace, mode)
         with self.runs.connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             result = connection.execute(
-                "UPDATE cli_chat_config SET model=? WHERE session_id=? AND model=? "
+                "UPDATE cli_chat_config SET model=?,mode=? WHERE session_id=? AND model=? "
                 "AND workspace=? AND mode=? "
                 "AND EXISTS (SELECT 1 FROM sessions AS s WHERE s.id=cli_chat_config.session_id "
                 "AND s.channel='cli' AND s.account_id='local-user')",
-                (model, session_id, expected_model, workspace, mode),
+                (model, mode, session_id, expected_model, workspace, expected_mode),
             )
             return result.rowcount == 1
 

@@ -666,7 +666,7 @@ def test_acp_delete_api_is_scoped_and_idempotent(workspace_tmp_path):
         )
 
 
-def test_acp_model_change_is_authenticated_and_keeps_workspace_mode_scope(workspace_tmp_path):
+def test_acp_configuration_change_is_authenticated_and_compare_and_set_scoped(workspace_tmp_path):
     store = RunStore(workspace_tmp_path / "acp-model.sqlite3")
     chat = CLIChatStore(store)
     run_id = store.create_run(
@@ -686,12 +686,13 @@ def test_acp_model_change_is_authenticated_and_keeps_workspace_mode_scope(worksp
         user_message="Keep this history.",
         assistant_message="Saved.",
     )
-    path = f"/chat/acp-sessions/{session_id}/model"
+    path = f"/chat/acp-sessions/{session_id}/config"
     params = {
         "expected_model": "local/model",
         "model": "other/model",
+        "expected_mode": "observe",
         "workspace": str(workspace_tmp_path),
-        "mode": "observe",
+        "mode": "workspace",
     }
     with TestClient(create_app(QuietProvider(), SecretStr(TOKEN), store=store)) as client:
         assert client.put(path, params=params).status_code == 401
@@ -705,12 +706,18 @@ def test_acp_model_change_is_authenticated_and_keeps_workspace_mode_scope(worksp
             ).status_code
             == 404
         )
+        assert (
+            client.put(
+                path, headers=HEADERS, params={**params, "expected_mode": "workspace"}
+            ).status_code
+            == 404
+        )
         assert client.put(path, headers=HEADERS, params=params).status_code == 204
     record = chat.get(session_id)
     assert record is not None
     assert record["model"] == "other/model"
     assert record["workspace"] == str(workspace_tmp_path)
-    assert record["mode"] == "observe"
+    assert record["mode"] == "workspace"
     assert [item["content"] for item in record["messages"]] == ["Keep this history.", "Saved."]
 
 

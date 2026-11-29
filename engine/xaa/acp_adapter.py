@@ -44,7 +44,9 @@ from acp.schema import (
     SessionForkCapabilities,
     SessionInfo,
     SessionListCapabilities,
+    SessionMode,
     SessionModelState,
+    SessionModeState,
     SessionNotification,
     TextContentBlock,
     ToolCallProgress,
@@ -351,6 +353,8 @@ def _conversation_objective(transcript: list[tuple[str, str]], current: str) -> 
 class XaaAcpAgent:
     """Expose X.A.A. runs through ACP while keeping execution in the coordinator."""
 
+    mode: Literal["observe", "workspace"]
+
     def __init__(
         self,
         *,
@@ -373,10 +377,11 @@ class XaaAcpAgent:
             raise ValueError("ACP workspace must be an existing directory.")
         self.model = model
         self.workspace = resolved_workspace
-        self.mode = mode
+        self.mode = cast(Literal["observe", "workspace"], mode)
         self._connection: Client | None = None
         self._sessions: set[str] = set()
         self._session_models: dict[str, str] = {}
+        self._session_modes: dict[str, Literal["observe", "workspace"]] = {}
         self._active_runs: dict[str, str] = {}
         self._pending_sessions: set[str] = set()
         self._forking_sessions: set[str] = set()
@@ -442,9 +447,11 @@ class XaaAcpAgent:
             )
         session_id = uuid4().hex
         models = await self._available_model_state(self.model)
+        modes = self._available_mode_state(self.mode)
         self._sessions.add(session_id)
         self._session_models[session_id] = self.model
-        return NewSessionResponse(session_id=session_id, models=models)
+        self._session_modes[session_id] = self.mode
+        return NewSessionResponse(session_id=session_id, models=models, modes=modes)
 
     async def load_session(
         self,
@@ -471,8 +478,14 @@ class XaaAcpAgent:
                 raise RequestError(-32602, "Saved ACP session was not found.")
             response.raise_for_status()
             record = cast(dict[str, Any], response.json())
-            if record.get("workspace") != str(self.workspace) or record.get("mode") != self.mode:
-                raise RequestError(-32602, "Saved ACP session settings do not match this server.")
+            mode = record.get("mode")
+            if (
+                record.get("workspace") != str(self.workspace)
+                or mode not in self._permitted_modes()
+            ):
+                raise RequestError(
+                    -32602, "Saved ACP session settings exceed this server's grants."
+                )
             model = record.get("model")
             if not isinstance(model, str) or model not in await self._available_model_ids():
                 raise RequestError(-32602, "Saved ACP session model is not currently available.")
@@ -493,7 +506,11 @@ class XaaAcpAgent:
                 await self._connection.session_update(session_id=session_id, update=update)
             self._sessions.add(session_id)
             self._session_models[session_id] = model
-            return LoadSessionResponse(models=await self._available_model_state(model))
+            self._session_modes[session_id] = mode
+            return LoadSessionResponse(
+                models=await self._available_model_state(model),
+                modes=self._available_mode_state(mode),
+            )
         except httpx.HTTPError as exc:
             raise RequestError(-32000, "Cannot load session from the local X.A.A. API.") from exc
 
@@ -514,9 +531,9 @@ class XaaAcpAgent:
                 "/chat/acp-sessions",
                 params={
                     "workspace": str(self.workspace),
-                    "mode": self.mode,
                     "after": cursor or "",
                     "limit": 50,
+                    **({"mode": "observe"} if self.mode == "observe" else {}),
                 },
             )
             response.raise_for_status()
@@ -549,6 +566,7 @@ class XaaAcpAgent:
             raise RequestError(-32602, "This ACP session already has an active run.")
         current, image_data_url, image_media_type = _prompt_content(prompt)
         model = self._session_models.get(session_id, self.model)
+        mode = self._session_modes.get(session_id, self.mode)
         self._pending_sessions.add(session_id)
         try:
             session_response = await self._client.get(f"/chat/sessions/{session_id}")
@@ -560,7 +578,7 @@ class XaaAcpAgent:
                 if (
                     record.get("model") != model
                     or record.get("workspace") != str(self.workspace)
-                    or record.get("mode") != self.mode
+                    or record.get("mode") != mode
                 ):
                     raise RequestError(
                         -32602, "Saved ACP session settings do not match this server."
@@ -574,7 +592,7 @@ class XaaAcpAgent:
                     "image": image_data_url,
                     "model": model,
                     "workspace": str(self.workspace),
-                    "mode": self.mode,
+                    "mode": mode,
                     "acceptance_criteria": [],
                 },
             )
@@ -595,7 +613,7 @@ class XaaAcpAgent:
                             "run_id": run_id,
                             "model": model,
                             "workspace": str(self.workspace),
-                            "mode": self.mode,
+                            "mode": mode,
                             "user_message": _saved_prompt_text(current, image_media_type),
                             "assistant_message": answer[:16_000],
                         },
@@ -657,6 +675,7 @@ class XaaAcpAgent:
                 -32602, "Requested ACP model is not available from the configured provider."
             )
         current_model = self._session_models.get(session_id, self.model)
+        current_mode = self._session_modes.get(session_id, self.mode)
         try:
             response = await self._client.get(f"/chat/sessions/{session_id}")
             if response.status_code != 404:
@@ -665,18 +684,19 @@ class XaaAcpAgent:
                 if (
                     record.get("model") != current_model
                     or record.get("workspace") != str(self.workspace)
-                    or record.get("mode") != self.mode
+                    or record.get("mode") != current_mode
                 ):
                     raise RequestError(
                         -32602, "Saved ACP session settings changed outside this process."
                     )
                 update = await self._client.put(
-                    f"/chat/acp-sessions/{session_id}/model",
+                    f"/chat/acp-sessions/{session_id}/config",
                     params={
                         "expected_model": current_model,
                         "model": model_id,
+                        "expected_mode": current_mode,
                         "workspace": str(self.workspace),
-                        "mode": self.mode,
+                        "mode": current_mode,
                     },
                 )
                 if update.status_code == 404:
@@ -687,6 +707,71 @@ class XaaAcpAgent:
         except httpx.HTTPError as exc:
             raise RequestError(-32000, "Cannot communicate with the local X.A.A. API.") from exc
         self._session_models[session_id] = model_id
+
+    async def set_session_mode(self, mode_id: str, session_id: str, **kwargs: Any) -> None:
+        """Select a mode no more permissive than the process's original grant."""
+        if session_id not in self._sessions:
+            raise RequestError(-32602, "ACP session does not belong to this X.A.A. process.")
+        if session_id in self._active_runs or session_id in self._pending_sessions:
+            raise RequestError(-32602, "The mode cannot change while this ACP session is active.")
+        if session_id in self._forking_sessions:
+            raise RequestError(-32602, "The mode cannot change while this ACP session is forking.")
+        if mode_id not in self._permitted_modes():
+            raise RequestError(
+                -32602, "Requested ACP mode exceeds the permission granted at launch."
+            )
+        mode = mode_id
+        current_mode = self._session_modes.get(session_id, self.mode)
+        if mode == current_mode:
+            return
+        model = self._session_models.get(session_id, self.model)
+        try:
+            response = await self._client.get(f"/chat/sessions/{session_id}")
+            if response.status_code != 404:
+                response.raise_for_status()
+                record = cast(dict[str, Any], response.json())
+                if (
+                    record.get("model") != model
+                    or record.get("workspace") != str(self.workspace)
+                    or record.get("mode") != current_mode
+                ):
+                    raise RequestError(
+                        -32602, "Saved ACP session settings changed outside this process."
+                    )
+                update = await self._client.put(
+                    f"/chat/acp-sessions/{session_id}/config",
+                    params={
+                        "expected_model": model,
+                        "model": model,
+                        "expected_mode": current_mode,
+                        "mode": mode,
+                        "workspace": str(self.workspace),
+                    },
+                )
+                if update.status_code == 404:
+                    raise RequestError(-32602, "Saved ACP session settings changed concurrently.")
+                update.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            raise RequestError(-32000, "X.A.A. could not save the selected ACP mode.") from exc
+        except httpx.HTTPError as exc:
+            raise RequestError(-32000, "Cannot communicate with the local X.A.A. API.") from exc
+        self._session_modes[session_id] = mode
+
+    def _permitted_modes(self) -> tuple[Literal["observe", "workspace"], ...]:
+        if self.mode == "workspace":
+            return ("observe", "workspace")
+        return ("observe",)
+
+    def _available_mode_state(
+        self, current_mode: Literal["observe", "workspace"]
+    ) -> SessionModeState:
+        return SessionModeState(
+            current_mode_id=current_mode,
+            available_modes=[
+                SessionMode(id=mode, name="Observe" if mode == "observe" else "Workspace")
+                for mode in self._permitted_modes()
+            ],
+        )
 
     async def _available_model_ids(self) -> set[str]:
         try:
@@ -732,6 +817,7 @@ class XaaAcpAgent:
             self._cancel_requested.add(session_id)
         self._sessions.discard(session_id)
         self._session_models.pop(session_id, None)
+        self._session_modes.pop(session_id, None)
         return CloseSessionResponse()
 
     async def fork_session(
@@ -759,13 +845,14 @@ class XaaAcpAgent:
             raise RequestError(-32603, "ACP client connection is not available.")
         self._forking_sessions.add(session_id)
         model = self._session_models.get(session_id, self.model)
+        mode = self._session_modes.get(session_id, self.mode)
         try:
             response = await self._client.post(
                 f"/chat/acp-sessions/{session_id}/fork",
                 params={
                     "model": model,
                     "workspace": str(self.workspace),
-                    "mode": self.mode,
+                    "mode": mode,
                 },
             )
             if response.status_code == 404:
@@ -780,7 +867,7 @@ class XaaAcpAgent:
             if (
                 record.get("model") != model
                 or record.get("workspace") != str(self.workspace)
-                or record.get("mode") != self.mode
+                or record.get("mode") != mode
             ):
                 raise RequestError(-32603, "Forked ACP session settings do not match this server.")
             for role, content in _chat_transcript(record):
@@ -798,6 +885,7 @@ class XaaAcpAgent:
                 await self._connection.session_update(session_id=fork_id, update=update)
             self._sessions.add(fork_id)
             self._session_models[fork_id] = model
+            self._session_modes[fork_id] = mode
             return ForkSessionResponse(session_id=fork_id)
         except httpx.HTTPStatusError as exc:
             logger.warning("ACP fork request failed with HTTP %d", exc.response.status_code)
@@ -819,8 +907,10 @@ class XaaAcpAgent:
             raise RequestError(-32602, "Session ID is not an X.A.A. ACP session ID.")
         active = session_id in self._active_runs or session_id in self._pending_sessions
         model = self._session_models.get(session_id, self.model)
+        mode = self._session_modes.get(session_id, self.mode)
         self._sessions.discard(session_id)
         self._session_models.pop(session_id, None)
+        self._session_modes.pop(session_id, None)
         if active:
             self._deleted_sessions.add(session_id)
             await self.cancel(session_id)
@@ -830,7 +920,7 @@ class XaaAcpAgent:
                 params={
                     "model": model,
                     "workspace": str(self.workspace),
-                    "mode": self.mode,
+                    "mode": mode,
                 },
             )
             response.raise_for_status()

@@ -124,26 +124,29 @@ def _api_fixture(
 
     @app.get("/chat/acp-sessions")
     async def list_sessions(
-        workspace: str, mode: str, after: str = "", limit: int = 50
+        workspace: str, mode: str | None = None, after: str = "", limit: int = 50
     ) -> list[dict[str, str]]:
         return [
             {"id": key, "title": f"ACP {key}", "updated_at": "2026-11-06T00:00:00Z"}
             for key, value in sorted(state["sessions"].items())
-            if key > after and value["workspace"] == workspace and value["mode"] == mode
+            if key > after
+            and value["workspace"] == workspace
+            and (mode is None or value["mode"] == mode)
         ][:limit]
 
-    @app.put("/chat/acp-sessions/{session_id}/model", status_code=204)
-    async def set_model(session_id: str, request: Request) -> Response:
+    @app.put("/chat/acp-sessions/{session_id}/config", status_code=204)
+    async def set_config(session_id: str, request: Request) -> Response:
         params = request.query_params
         value = state["sessions"].get(session_id)
         if (
             value is None
             or value["model"] != params.get("expected_model")
+            or value["mode"] != params.get("expected_mode")
             or value["workspace"] != params.get("workspace")
-            or value["mode"] != params.get("mode")
         ):
             return Response(status_code=404)
         value["model"] = params["model"]
+        value["mode"] = params["mode"]
         return Response(status_code=204)
 
     @app.post("/runs")
@@ -275,7 +278,7 @@ async def test_acp_returns_candidate_while_run_awaits_independent_review(tmp_pat
 
 
 @pytest.mark.asyncio
-async def test_acp_session_model_selection_changes_run_model_without_changing_scope(
+async def test_acp_session_model_and_mode_selection_respects_launch_grants(
     tmp_path: Path,
 ) -> None:
     app, state = _api_fixture(tmp_path.resolve())
@@ -302,6 +305,10 @@ async def test_acp_session_model_selection_changes_run_model_without_changing_sc
             "fixture-model",
             "alternate-fixture-model",
         }
+        assert session.modes is not None
+        assert session.modes.current_mode_id == "observe"
+        with pytest.raises(RequestError, match="exceeds the permission granted at launch"):
+            await agent.set_session_mode("workspace", session.session_id)
         await agent.set_session_model("alternate-fixture-model", session.session_id)
         await agent.prompt(
             prompt=[text_block("Run using the selected model.")], session_id=session.session_id
@@ -603,6 +610,8 @@ async def test_acp_stdio_delegates_image_and_two_turns_to_authenticated_run_api(
             "fixture-model",
             "--workspace",
             str(tmp_path.resolve()),
+            "--mode",
+            "workspace",
             env=env,
             cwd=REPOSITORY,
         ) as (connection, _process):
@@ -616,6 +625,10 @@ async def test_acp_stdio_delegates_image_and_two_turns_to_authenticated_run_api(
             session = await connection.new_session(cwd=str(tmp_path.resolve()), mcp_servers=[])
             assert session.models is not None
             assert session.models.current_model_id == "fixture-model"
+            assert session.modes is not None
+            assert session.modes.current_mode_id == "workspace"
+            assert {item.id for item in session.modes.available_modes} == {"observe", "workspace"}
+            await connection.set_session_mode(session_id=session.session_id, mode_id="observe")
             await connection.set_session_model(
                 session_id=session.session_id, model_id="alternate-fixture-model"
             )
@@ -654,7 +667,9 @@ async def test_acp_stdio_delegates_image_and_two_turns_to_authenticated_run_api(
             await connection.set_session_model(
                 session_id=session.session_id, model_id="fixture-model"
             )
+            await connection.set_session_mode(session_id=session.session_id, mode_id="workspace")
             assert state["sessions"][session.session_id]["model"] == "fixture-model"
+            assert state["sessions"][session.session_id]["mode"] == "workspace"
             forked = await connection.fork_session(
                 cwd=str(tmp_path.resolve()),
                 session_id=session.session_id,
@@ -692,6 +707,8 @@ async def test_acp_stdio_delegates_image_and_two_turns_to_authenticated_run_api(
             "fixture-model",
             "--workspace",
             str(tmp_path.resolve()),
+            "--mode",
+            "workspace",
             env=env,
             cwd=REPOSITORY,
         ) as (connection, _process):
@@ -700,9 +717,11 @@ async def test_acp_stdio_delegates_image_and_two_turns_to_authenticated_run_api(
             assert initialized.agent_capabilities.load_session is True
             listed = await connection.list_sessions(cwd=str(tmp_path.resolve()))
             assert [item.session_id for item in listed.sessions] == [session.session_id]
-            await connection.load_session(
+            loaded = await connection.load_session(
                 cwd=str(tmp_path.resolve()), session_id=session.session_id, mcp_servers=[]
             )
+            assert loaded.modes is not None
+            assert loaded.modes.current_mode_id == "workspace"
             assert state["sessions"][session.session_id]["model"] == "fixture-model"
             third = await connection.prompt(
                 session_id=session.session_id, prompt=[text_block("Continue after restart.")]
@@ -769,7 +788,12 @@ async def test_acp_stdio_delegates_image_and_two_turns_to_authenticated_run_api(
             "fixture-model",
         ]
         assert all(item["workspace"] == str(tmp_path.resolve()) for item in state["requests"])
-        assert all(item["mode"] == "observe" for item in state["requests"])
+        assert [item["mode"] for item in state["requests"]] == [
+            "observe",
+            "observe",
+            "workspace",
+            "workspace",
+        ]
         assert "What is in this picture?" in state["requests"][1]["objective"]
         assert "not included in later ACP turn context" in state["requests"][1]["objective"]
         assert "Now summarize that again." in state["requests"][1]["objective"]

@@ -567,6 +567,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/chat/acp-sessions/{session_id}/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Acp Chat Session Config */
+        put: operations["set_acp_chat_session_config_chat_acp_sessions__session_id__config_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/chat/acp-sessions/{session_id}/fork": {
         parameters: {
             query?: never;
@@ -578,23 +595,6 @@ export interface paths {
         put?: never;
         /** Fork Acp Chat Session */
         post: operations["fork_acp_chat_session_chat_acp_sessions__session_id__fork_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/chat/acp-sessions/{session_id}/model": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Set Acp Chat Session Model */
-        put: operations["set_acp_chat_session_model_chat_acp_sessions__session_id__model_put"];
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -6763,7 +6763,7 @@ export interface operations {
         parameters: {
             query: {
                 workspace: string;
-                mode: "observe" | "workspace";
+                mode?: ("observe" | "workspace") | null;
                 after?: string;
                 limit?: number;
             };
@@ -6828,6 +6828,41 @@ export interface operations {
             };
         };
     };
+    set_acp_chat_session_config_chat_acp_sessions__session_id__config_put: {
+        parameters: {
+            query: {
+                expected_model: string;
+                model: string;
+                expected_mode: "observe" | "workspace";
+                workspace: string;
+                mode: "observe" | "workspace";
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     fork_acp_chat_session_chat_acp_sessions__session_id__fork_post: {
         parameters: {
             query: {
@@ -6853,40 +6888,6 @@ export interface operations {
                         [key: string]: string;
                     };
                 };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    set_acp_chat_session_model_chat_acp_sessions__session_id__model_put: {
-        parameters: {
-            query: {
-                expected_model: string;
-                model: string;
-                workspace: string;
-                mode?: "observe" | "workspace";
-            };
-            header?: never;
-            path: {
-                session_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
             };
             /** @description Validation Error */
             422: {

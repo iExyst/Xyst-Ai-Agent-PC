@@ -10384,14 +10384,21 @@
           {
             "in": "query",
             "name": "mode",
-            "required": true,
+            "required": false,
             "schema": {
-              "enum": [
-                "observe",
-                "workspace"
+              "anyOf": [
+                {
+                  "enum": [
+                    "observe",
+                    "workspace"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
               ],
-              "title": "Mode",
-              "type": "string"
+              "title": "Mode"
             }
           },
           {
@@ -10522,6 +10529,102 @@
         "summary": "Delete Acp Chat Session"
       }
     },
+    "/chat/acp-sessions/{session_id}/config": {
+      "put": {
+        "operationId": "set_acp_chat_session_config_chat_acp_sessions__session_id__config_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expected_model",
+            "required": true,
+            "schema": {
+              "maxLength": 256,
+              "minLength": 1,
+              "title": "Expected Model",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "model",
+            "required": true,
+            "schema": {
+              "maxLength": 256,
+              "minLength": 1,
+              "title": "Model",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expected_mode",
+            "required": true,
+            "schema": {
+              "enum": [
+                "observe",
+                "workspace"
+              ],
+              "title": "Expected Mode",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "workspace",
+            "required": true,
+            "schema": {
+              "maxLength": 4096,
+              "minLength": 1,
+              "title": "Workspace",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "mode",
+            "required": true,
+            "schema": {
+              "enum": [
+                "observe",
+                "workspace"
+              ],
+              "title": "Mode",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Set Acp Chat Session Config"
+      }
+    },
     "/chat/acp-sessions/{session_id}/fork": {
       "post": {
         "operationId": "fork_acp_chat_session_chat_acp_sessions__session_id__fork_post",
@@ -10599,90 +10702,6 @@
           }
         ],
         "summary": "Fork Acp Chat Session"
-      }
-    },
-    "/chat/acp-sessions/{session_id}/model": {
-      "put": {
-        "operationId": "set_acp_chat_session_model_chat_acp_sessions__session_id__model_put",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "session_id",
-            "required": true,
-            "schema": {
-              "title": "Session Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "expected_model",
-            "required": true,
-            "schema": {
-              "maxLength": 256,
-              "minLength": 1,
-              "title": "Expected Model",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "model",
-            "required": true,
-            "schema": {
-              "maxLength": 256,
-              "minLength": 1,
-              "title": "Model",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "workspace",
-            "required": true,
-            "schema": {
-              "maxLength": 4096,
-              "minLength": 1,
-              "title": "Workspace",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "mode",
-            "required": false,
-            "schema": {
-              "default": "observe",
-              "enum": [
-                "observe",
-                "workspace"
-              ],
-              "title": "Mode",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Set Acp Chat Session Model"
       }
     },
     "/chat/sessions": {

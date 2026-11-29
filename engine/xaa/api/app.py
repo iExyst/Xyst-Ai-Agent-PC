@@ -5785,7 +5785,7 @@ def create_app(
     @app.get("/chat/acp-sessions")
     def list_acp_chat_sessions(
         workspace: str,
-        mode: Literal["observe", "workspace"],
+        mode: Literal["observe", "workspace"] | None = None,
         after: str = "",
         limit: int = Query(default=50, ge=1, le=50),
         _: None = Depends(authenticate),
@@ -5795,24 +5795,26 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    @app.put("/chat/acp-sessions/{session_id}/model", status_code=204)
-    def set_acp_chat_session_model(
+    @app.put("/chat/acp-sessions/{session_id}/config", status_code=204)
+    def set_acp_chat_session_config(
         session_id: str,
         expected_model: str = Query(min_length=1, max_length=256),
         model: str = Query(min_length=1, max_length=256),
+        expected_mode: Literal["observe", "workspace"] = Query(...),
         workspace: str = Query(min_length=1, max_length=4096),
-        mode: Literal["observe", "workspace"] = "observe",
+        mode: Literal["observe", "workspace"] = Query(...),
         _: None = Depends(authenticate),
     ) -> Response:
         try:
-            if not cli_chat_store.set_acp_model(
+            if not cli_chat_store.set_acp_configuration(
                 session_id,
                 expected_model=expected_model,
                 model=model,
-                workspace=workspace,
+                expected_mode=expected_mode,
                 mode=mode,
+                workspace=workspace,
             ):
-                raise HTTPException(status_code=404, detail="ACP session was not found.")
+                raise HTTPException(status_code=404, detail="ACP session settings changed.")
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return Response(status_code=204)
