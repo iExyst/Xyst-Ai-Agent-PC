@@ -140,6 +140,89 @@ def test_linked_telegram_and_email_ingress_use_the_selected_shared_session(works
     assert {row["session_id"] for row in sessions} == {telegram_session}
 
 
+def test_same_external_sender_stays_isolated_between_channel_accounts(workspace_tmp_path):
+    """Account identity is part of the binding key; display names are not."""
+    store = RunStore(workspace_tmp_path / "channel-account-isolation.sqlite3")
+    telegram_store = TelegramStore(store)
+    telegram_runs = []
+    for index, account_id in enumerate(("bot-one", "bot-two")):
+        pairing_code = f"account-pairing-code-{index}-with-enough-entropy"
+        telegram_store.create_pairing(pairing_code)
+        identity = TelegramIdentity(account_id, "bot")
+        telegram_store.process_update(
+            identity,
+            {
+                "update_id": 1,
+                "message": {
+                    "from": {"id": 1001},
+                    "chat": {"id": 1001, "type": "private"},
+                    "text": f"/pair {pairing_code}",
+                },
+            },
+            model="fixture/model",
+        )
+        telegram_runs.append(
+            telegram_store.process_update(
+                identity,
+                {
+                    "update_id": 2,
+                    "message": {
+                        "from": {"id": 1001, "first_name": "Alex"},
+                        "chat": {"id": 1001, "type": "private"},
+                        "text": f"private to {account_id}",
+                    },
+                },
+                model="fixture/model",
+            )
+        )
+
+    email_store = EmailStore(store)
+    mailbox_ids = [
+        email_store.save_config(
+            EmailConfig.parse(
+                {
+                    "address": address,
+                    "password": "fixture-secret",
+                    "imap_host": "imap.example.test",
+                    "smtp_host": "smtp.example.test",
+                    "allowed_senders": "alex@example.test",
+                    "authserv_id": "mx.example.test",
+                }
+            )
+        )
+        for address in ("one@example.test", "two@example.test")
+    ]
+    email_runs = []
+    for mailbox_id, address in zip(mailbox_ids, ("one@example.test", "two@example.test")):
+        message = EmailMessage()
+        message["From"] = "Alex <alex@example.test>"
+        message["To"] = address
+        message["Subject"] = "Private account fixture"
+        message["Message-ID"] = "<same-sender@example.test>"
+        message["Authentication-Results"] = "mx.example.test; dmarc=pass header.from=example.test"
+        message.set_content(f"private to {address}")
+        email_runs.append(
+            email_store.accept_message(mailbox_id, "1", "1", message.as_bytes(), "fixture/model")
+        )
+
+    assert all(result["state"] == "queued" for result in telegram_runs)
+    assert all(run_id is not None for run_id in email_runs)
+    with store.connection() as connection:
+        bindings = connection.execute(
+            "SELECT channel,account_id,external_identity,session_id FROM channel_bindings ORDER BY channel,account_id"
+        ).fetchall()
+
+    assert len(bindings) == 4
+    assert len({row["session_id"] for row in bindings}) == 4
+    assert {row["channel"] for row in bindings} == {"telegram", "email"}
+    assert {row["external_identity"] for row in bindings if row["channel"] == "telegram"} == {
+        "1001"
+    }
+    assert {row["external_identity"] for row in bindings if row["channel"] == "email"} == {
+        "alex@example.test"
+    }
+
+
 def test_link_can_add_more_channels_and_unlink_all_members(workspace_tmp_path):
     store = RunStore(workspace_tmp_path / "identity-link-members.sqlite3")
     telegram, session_id = _binding(store, "telegram", "bot-1", "1001")

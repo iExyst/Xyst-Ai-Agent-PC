@@ -19,6 +19,8 @@ This is source-declaration and selected-path evidence. A declared method may del
 | CHANNEL-COMMON-7 | Credentials remain in the OS store and scoped transport, excluded from model context, logs, exports and other adapters. Cross-channel identity continuity requires explicit linking and revocation. | Credential sentinels, redaction checks, identity-link approval/revocation and cross-account denial tests. |
 | CHANNEL-COMMON-8 | Expose only actually implemented operations. Report unsupported media, expired reply tokens, unavailable services, auth failures and rate limits plainly. Ingress-only transports do not acquire an invented outbound capability. | Real dependency failures, platform rate/token-limit cases, correct send outcomes and separate evidence for every claimed media/interactive feature. |
 
+Deterministic account-isolation fixture: the paired Telegram and authenticated Email ingress paths accept the same external sender under two separate configured accounts each, while producing four distinct channel bindings and conversation sessions. This verifies account-scoped storage keys locally; it does not verify real transport/account authentication or all channel adapters. Regression: `tests/unit/test_channel_identity.py::test_same_external_sender_stays_isolated_between_channel_accounts`.
+
 ## Channel-specific acceptance
 
 All rows also require the eight shared gates. Configuration names and secret classifications are captured separately at manifest and registration level in the JSON inventory. They are declarations, not a complete account-setup recipe: mode-specific validators and multiple-app configuration still require deeper inspection. In particular, WeCom callback configuration is not the Smart Robot manifest's bot credential pair.
