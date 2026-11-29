@@ -13,6 +13,16 @@ from audit_execution_inventory import PIN, ROOT, check_reference, digest
 
 OUTPUT = Path("docs/parity/catalog-inventory.json")
 REVIEWED_SOURCE_CLASSIFICATIONS = {
+    "aave-mcp": (
+        "hosted Aave DeFi MCP; pinned source review at commit "
+        "7132f6e952f9100f16577c33774a1e63948f7fab; "
+        "see external-plugin-source-audit.md#aave-mcp-financial-data-and-transactions"
+    ),
+    "0bull": (
+        "hosted mobile-device automation and social publishing; pinned source review "
+        "at commit 240890a71715375bc877b238491e414517e9d902; "
+        "see external-plugin-source-audit.md#0bull-iphone-control-and-publishing"
+    ),
     "abstract-provider": (
         "model-provider; pinned source review at commit "
         "e322e42578586af1c376b7e836dfce437308682a; "
@@ -474,6 +484,10 @@ REVIEWED_SOURCE_CLASSIFICATIONS = {
         "read-only session-history and persistent-memory dashboard"
     ),
 }
+REVIEWED_SOURCE_REFERENCE_COMMITS = {
+    "aave-mcp": "7132f6e952f9100f16577c33774a1e63948f7fab",
+    "0bull": "240890a71715375bc877b238491e414517e9d902",
+}
 
 UNAVAILABLE_SOURCE_CLASSIFICATIONS = {
     "atmorouter": {
@@ -518,6 +532,9 @@ def inventory() -> dict[str, Any]:
         unavailable_source = UNAVAILABLE_SOURCE_CLASSIFICATIONS.get(path.stem)
         if unavailable_source and manifest.get("sha") != unavailable_source["reference_commit"]:
             raise ValueError(f"Unavailable-source exception no longer matches {relative}.")
+        reviewed_source_commit = REVIEWED_SOURCE_REFERENCE_COMMITS.get(path.stem)
+        if reviewed_source_commit and manifest.get("sha") != reviewed_source_commit:
+            raise ValueError(f"Reviewed-source pin no longer matches {relative}.")
         candidates.append(
             {
                 "id": path.stem,
@@ -547,7 +564,7 @@ def inventory() -> dict[str, Any]:
     categories = Counter(item["category"] for item in candidates)
     return {
         "reference_commit": PIN,
-        "audit_date": "2026-11-16",
+        "audit_date": "2026-11-29",
         "catalog_yaml_count": len(manifests),
         "manifest_count": len(candidates),
         "category_counts": dict(sorted(categories.items())),

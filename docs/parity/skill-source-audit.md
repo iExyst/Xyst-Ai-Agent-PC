@@ -19,3 +19,6 @@ Reviewed 2026-11-11 against Hermes commit `1e208b280deb18f01d015b0acdf3ef3552d08
 ## Review boundary
 
 Only the two listed core source files were hash-reviewed here. No skill package was installed or executed during this audit, no external repository was contacted, and no claim is made that all discovery roots, package assets, permission declarations, or platform-specific behaviors are covered. See `hermes-matrix.md` and `catalog-inventory.json` for the separate capability and catalog boundaries.
+## Separate catalog package review: 0bull (2026-11-29)
+
+The three `SKILL.md` files in the pinned [0bull Agent Plugin source](external-plugin-source-audit.md#0bull-iphone-control-and-publishing) were reviewed as part of a catalog source audit. They describe physical phone control and social-media posting through a hosted OAuth MCP service. Their safety requirements are instructional; no local plugin code enforces them. The source and hashes are in [the review report](../../.acceptance/catalog-source-review-0bull-240890a7/review.json). No package was installed or executed. This is one package-level source review only; the exhaustive catalog, cross-platform compatibility and representative runtime gaps recorded above remain open.
