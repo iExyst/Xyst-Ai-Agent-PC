@@ -104,3 +104,66 @@ def test_frozen_audio_resources_require_dynamic_soundfile_module(
 
     with pytest.raises(RuntimeError, match="dynamically imported _soundfile binding"):
         build_engine.verify_audio_decoder_resources(tmp_path / "engine.exe")
+
+
+def test_frozen_audio_resources_reject_numpy_runtime_modules(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    resources = {
+        "_soundfile_data/libsndfile_x64.dll": b"decoder",
+        "_soundfile_data/COPYING": b"decoder license",
+        "soundfile-0.14.0.dist-info/LICENSE": b"soundfile license",
+        "numpy-2.5.5.dist-info/licenses/LICENSE.txt": b"numpy license",
+    }
+    _use_archive(monkeypatch, _Archive(resources, {"_soundfile", "numpy.core.multiarray"}))
+
+    with pytest.raises(RuntimeError, match="unexpectedly bundles NumPy runtime modules"):
+        build_engine.verify_audio_decoder_resources(tmp_path / "engine.exe")
+
+
+def test_frozen_audio_resources_reject_openblas_binaries(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    resources = {
+        "_soundfile_data/libsndfile_x64.dll": b"decoder",
+        "_soundfile_data/COPYING": b"decoder license",
+        "soundfile-0.14.0.dist-info/LICENSE": b"soundfile license",
+        "numpy-2.5.5.dist-info/licenses/LICENSE.txt": b"numpy license",
+        "numpy.libs/libopenblas.dll": b"runtime",
+    }
+    _use_archive(monkeypatch, _Archive(resources, {"_soundfile"}))
+
+    with pytest.raises(RuntimeError, match="unexpectedly bundles OpenBLAS binaries"):
+        build_engine.verify_audio_decoder_resources(tmp_path / "engine.exe")
+
+
+def test_frozen_audio_resources_allow_decoder_and_numpy_license_only(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    binding = tmp_path / "_soundfile.pyd"
+    binding.write_bytes(b"soundfile binding")
+    monkeypatch.setattr(
+        build_engine.importlib.util,
+        "find_spec",
+        lambda _name: SimpleNamespace(origin=str(binding)),
+    )
+    resources = {
+        "_soundfile_data/libsndfile_x64.dll": b"decoder",
+        "_soundfile_data/COPYING": b"decoder license",
+        "soundfile-0.14.0.dist-info/LICENSE": b"soundfile license",
+        "numpy-2.5.5.dist-info/licenses/LICENSE.txt": b"numpy license",
+    }
+    _use_archive(monkeypatch, _Archive(resources, {"_soundfile"}))
+
+    fingerprints = build_engine.verify_audio_decoder_resources(tmp_path / "engine.exe")
+
+    assert set(fingerprints) == {
+        "_soundfile",
+        "_soundfile_data/libsndfile_x64.dll",
+        "_soundfile_data/copying",
+        "soundfile-0.14.0.dist-info/license",
+        "numpy-2.5.5.dist-info/licenses/license.txt",
+    }

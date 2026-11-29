@@ -48,6 +48,24 @@ def verify_audio_decoder_resources(executable: Path) -> dict[str, str]:
     )
     fingerprints: dict[str, str] = {}
     python_archive = archive.open_embedded_archive("PYZ.pyz")
+    numpy_modules = [
+        module for module in python_archive.toc if module == "numpy" or module.startswith("numpy.")
+    ]
+    if numpy_modules:
+        raise RuntimeError(
+            "Frozen engine unexpectedly bundles NumPy runtime modules: "
+            + ", ".join(sorted(numpy_modules)[:8])
+        )
+    openblas_binaries = [
+        name
+        for normalized, name in names.items()
+        if "openblas" in normalized and normalized.endswith((".dll", ".pyd", ".so"))
+    ]
+    if openblas_binaries:
+        raise RuntimeError(
+            "Frozen engine unexpectedly bundles OpenBLAS binaries: "
+            + ", ".join(sorted(openblas_binaries)[:8])
+        )
     if "_soundfile" not in python_archive.toc:
         raise RuntimeError("Frozen engine is missing the dynamically imported _soundfile binding.")
     soundfile_spec = importlib.util.find_spec("_soundfile")
