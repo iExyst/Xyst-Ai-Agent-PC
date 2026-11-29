@@ -376,6 +376,80 @@ def pyinstaller_notice_source_errors(root: Path) -> list[str]:
     return errors
 
 
+def npm_notice_source_errors(root: Path) -> list[str]:
+    """Compare shipped npm runtime notice blocks with locked installed package files."""
+    packages = expected_npm(root)
+    notice_path = root / "docs/releases/THIRD_PARTY_NOTICES.md"
+    notice = notice_path.read_text(encoding="utf-8")
+    references = (
+        ("@tauri-apps/api", "2.12.4", "@tauri-apps/api", "LICENSE.spdx"),
+        ("@tauri-apps/api", "2.12.4", "@tauri-apps/api", "LICENSE-APACHE-2.0"),
+        ("@tauri-apps/api", "2.12.4", "@tauri-apps/api", "LICENSE-MIT"),
+        ("@tauri-apps/plugin-dialog", "2.8.4", "@tauri-apps/plugin-dialog", "LICENSE.spdx"),
+        ("@tauri-apps/plugin-dialog", "2.8.4", "@tauri-apps/api", "LICENSE-APACHE-2.0"),
+        ("@tauri-apps/plugin-dialog", "2.8.4", "@tauri-apps/api", "LICENSE-MIT"),
+        ("react", "19.3.1", "react", "LICENSE"),
+        ("react-dom", "19.3.1", "react-dom", "LICENSE"),
+        ("scheduler", "0.28.0", "scheduler", "LICENSE"),
+    )
+    package_sections: dict[tuple[str, str], list[str]] = {}
+    package_pattern = re.compile(r"(?m)^\*\*Packages:\*\*\s*(.*)$")
+    for attribution in package_pattern.finditer(notice):
+        section_start = notice.rfind("\n### ", 0, attribution.start()) + 1
+        section_ends = [
+            end
+            for end in (
+                notice.find("\n### ", attribution.end()),
+                notice.find("\n## ", attribution.end()),
+            )
+            if end >= 0
+        ]
+        section_end = min(section_ends) if section_ends else len(notice)
+        section = notice[section_start:section_end]
+        for name, version in re.findall(
+            r"(?<![\w./-])([@\w./+-]+?)(?:@|==)([0-9][\w.+!-]*)", attribution.group(1)
+        ):
+            package_sections.setdefault((name, version), []).append(section)
+
+    errors: list[str] = []
+    for notice_package, version, source_package, filename in references:
+        source_version = version
+        if source_package != notice_package:
+            source_version = next(
+                (resolved for name, resolved in packages if name == npm_key(source_package)), ""
+            )
+        if (npm_key(notice_package), version) not in packages:
+            errors.append(f"Locked npm runtime package {notice_package}@{version} is unavailable.")
+            continue
+        if not source_version or (npm_key(source_package), source_version) not in packages:
+            errors.append(
+                f"Locked npm license source package {source_package}@{source_version or '<missing>'} is unavailable."
+            )
+            continue
+        source_path = root / "node_modules" / Path(*source_package.split("/")) / filename
+        if not source_path.is_file():
+            errors.append(
+                f"Locked npm license source is missing: {source_package}@{source_version}/{filename}."
+            )
+            continue
+        sections = package_sections.get((npm_key(notice_package), version), [])
+        if not sections:
+            errors.append(f"Third-party notices do not attribute {notice_package}@{version}.")
+            continue
+        expected_text = normalize_license_text(source_path.read_text(encoding="utf-8"))
+        matching_blocks = sum(
+            normalize_license_text(block) == expected_text
+            for section in sections
+            for block in re.findall(r"```text\n(.*?)\n```", section, re.DOTALL)
+        )
+        if matching_blocks != 1:
+            errors.append(
+                f"Third-party notices must reproduce {source_package}@{source_version}/{filename} "
+                f"exactly once for {notice_package}@{version}; found {matching_blocks} matching block(s)."
+            )
+    return errors
+
+
 def run_json(command: list[str], *, cwd: Path) -> Any:
     executable = shutil.which(command[0])
     if executable is None:
@@ -535,6 +609,7 @@ def main() -> int:
     errors.extend(notice_document_errors(notice_path))
     errors.extend(pdfium_notice_source_errors(root))
     errors.extend(pyinstaller_notice_source_errors(root))
+    errors.extend(npm_notice_source_errors(root))
     for ecosystem, packages in expected_inventory.items():
         missing_rows, stale_rows = inventory_set_mismatches(ecosystem, packages, inventory)
         if missing_rows:
@@ -576,7 +651,7 @@ def main() -> int:
         + ", ".join(f"{ecosystem}={len(packages)}" for ecosystem, packages in expected.items())
     )
     print(
-        "This check compares PDFium and PyInstaller license text with locked wheel sources; it does not verify other license texts or legal completeness."
+        "This check compares PDFium, PyInstaller and npm runtime license text with locked package sources; it does not verify other license texts or legal completeness."
     )
     print(
         "Release inventory exactly matches its resolution sources: "

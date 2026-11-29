@@ -9,6 +9,7 @@ count_unknown_additional_notice_placeholders = run_path(str(_SCRIPT))[
 notice_document_errors = run_path(str(_SCRIPT))["notice_document_errors"]
 pdfium_notice_source_errors = run_path(str(_SCRIPT))["pdfium_notice_source_errors"]
 pyinstaller_notice_source_errors = run_path(str(_SCRIPT))["pyinstaller_notice_source_errors"]
+npm_notice_source_errors = run_path(str(_SCRIPT))["npm_notice_source_errors"]
 project_license_inventory_errors = run_path(str(_SCRIPT))["project_license_inventory_errors"]
 inventory_metadata_errors = run_path(str(_SCRIPT))["inventory_metadata_errors"]
 inventory_set_mismatches = run_path(str(_SCRIPT))["inventory_set_mismatches"]
@@ -170,3 +171,73 @@ def test_pyinstaller_notice_text_matches_locked_wheel_sources():
     root = _SCRIPT.parents[1]
 
     assert pyinstaller_notice_source_errors(root) == []
+
+
+def test_npm_notice_text_matches_locked_runtime_package_sources():
+    root = _SCRIPT.parents[1]
+
+    assert npm_notice_source_errors(root) == []
+
+
+def test_npm_notice_source_check_rejects_changed_license_text(
+    workspace_tmp_path: Path, monkeypatch
+):
+    root = workspace_tmp_path / "npm-notice"
+    sources = {
+        "@tauri-apps/api": {
+            "LICENSE.spdx": "Tauri SPDX metadata\n",
+            "LICENSE-APACHE-2.0": "Tauri Apache text\n",
+            "LICENSE-MIT": "Tauri MIT text\n",
+        },
+        "@tauri-apps/plugin-dialog": {"LICENSE.spdx": "Dialog SPDX metadata\n"},
+        "react": {"LICENSE": "React MIT text\n"},
+        "react-dom": {"LICENSE": "React MIT text\n"},
+        "scheduler": {"LICENSE": "React MIT text\n"},
+    }
+    versions = {
+        "@tauri-apps/api": "2.12.4",
+        "@tauri-apps/plugin-dialog": "2.8.4",
+        "react": "19.3.1",
+        "react-dom": "19.3.1",
+        "scheduler": "0.28.0",
+    }
+    locked = {(name, version) for name, version in versions.items()}
+    monkeypatch.setitem(npm_notice_source_errors.__globals__, "expected_npm", lambda _root: locked)
+    for package, files in sources.items():
+        package_root = root / "node_modules" / Path(*package.split("/"))
+        package_root.mkdir(parents=True, exist_ok=True)
+        for filename, content in files.items():
+            (package_root / filename).write_text(content, encoding="utf-8")
+
+    def block(text: str) -> str:
+        return f"```text\n{text.rstrip()}\n```"
+
+    notice = root / "docs/releases/THIRD_PARTY_NOTICES.md"
+    notice.parent.mkdir(parents=True, exist_ok=True)
+    notice.write_text(
+        "\n\n".join(
+            (
+                "### Tauri API\n\n**Packages:** `@tauri-apps/api@2.12.4`\n\n"
+                + block(sources["@tauri-apps/api"]["LICENSE.spdx"]),
+                "### Tauri dialog\n\n**Packages:** `@tauri-apps/plugin-dialog@2.8.4`\n\n"
+                + block(sources["@tauri-apps/plugin-dialog"]["LICENSE.spdx"]),
+                "### Shared Tauri texts\n\n**Packages:** `@tauri-apps/api@2.12.4`, "
+                "`@tauri-apps/plugin-dialog@2.8.4`\n\n"
+                + block(sources["@tauri-apps/api"]["LICENSE-APACHE-2.0"])
+                + "\n\n"
+                + block(sources["@tauri-apps/api"]["LICENSE-MIT"]),
+                "### React\n\n**Packages:** `react@19.3.1`, `react-dom@19.3.1`, "
+                "`scheduler@0.28.0`\n\n" + block(sources["react"]["LICENSE"]),
+            )
+        ),
+        encoding="utf-8",
+    )
+
+    assert npm_notice_source_errors(root) == []
+
+    notice.write_text(
+        notice.read_text(encoding="utf-8").replace("React MIT text", "Edited"), encoding="utf-8"
+    )
+    errors = npm_notice_source_errors(root)
+    assert len(errors) == 3
+    assert all("LICENSE exactly once" in error and "found 0" in error for error in errors)
