@@ -1480,3 +1480,7 @@ The exact-head Windows installer run [46310779037](https://github.com/iExyst/Xys
 ## Verify Streamable HTTP MCP write cancellation (2026-11-29)
 
 The Streamable HTTP integration now exercises cancellation while a remote write is in progress and after the fixture has applied its effect but before the result returns. Through the coordinator, the journal records `cancelled_unknown_outcome`, no unresolved local intent remains, and the manager drops the connection so the tool cannot be retried through that session. The full HTTP integration module passes (**5 tests**), alongside the stdio cancellation and disconnected-run regressions (**3 selected tests total**). This verifies one HTTP cancellation boundary, not all disconnect, timeout, recovery, or third-party-server combinations. No model or external service was used; MCP parity remains partial.
+
+## Verify hosted Windows MCP cancellation regression (2026-11-29)
+
+Exact-source workflow [46313549267](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46313549267) passed on `236f2c8f9e0ab96db661493da177577ad06cd943` with **1,955 passed, 50 skipped**; the new Streamable HTTP cancellation coverage is included in the full suite. Desktop/browser, synthetic Telegram audio, official A2A SDK and process-recovery steps passed. The skipped microphone acceptance remains deferred; installer, WSL, migration and Docker were path-skipped for this test/docs-only change. No live model or external MCP server was used. MCP parity remains partial.
