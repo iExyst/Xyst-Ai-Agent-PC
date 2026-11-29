@@ -179,3 +179,26 @@ Reference: [`aave/skills/plugins/mcp`](https://github.com/aave/skills/tree/7132f
 - The skills prescribe a discover → inspect → simulate → build sequence, warn on health-factor/liquidation risks, and require handing the resulting transaction to the user's wallet for signing. README/catalog documentation says only `submit_signed_order` and `cancel_order` are non-read-only, relaying user-signed payloads; it claims the server never receives private keys. These remote-server behaviors were not verified.
 - The README documents tool-usage analytics and says wallet addresses are retained only as a keyed hash. The package's open-source text does not establish that telemetry behavior, tool annotations, transaction construction or authorization on the live endpoint are correct. Treat remote output and unsigned transaction data as untrusted and require owner review before any wallet signature.
 - No package was installed/imported, no wallet or address was used, no Aave service was contacted, and no transaction was prepared, signed or relayed. This is source-level financial-risk classification only; it does not establish live compatibility or X.A.A. support.
+
+## Accent Picker desktop theme authoring (2026-11-29)
+
+Reference: [`NousResearch/hermes-official-plugins/accent-picker`](https://github.com/NousResearch/hermes-official-plugins/tree/abec9e822a23089943dd1d476a104bf746f19f86/accent-picker), commit `abec9e822a23089943dd1d476a104bf746f19f86`, catalog version 1.0.0. Reviewed its README, manifest, package metadata and desktop/source plugin files. Per-file SHA-256 values are in [the review report](../../.acceptance/catalog-source-review-nous-official-abec9e82/reviews/accent-picker.json); the exact-pinned checkout is retained beside it.
+
+- The desktop plugin registers an OKLCH accent picker, reset and copy commands, and updates the live theme through Hermes plugin SDK state. The documentation says the value is scratch state cleared when disabled; the manifest declares no agent tools, hooks, middleware or environment variables.
+- The plugin SDK and Hermes loader were not audited, so runtime behavior, clipboard permissions and visual impact are unverified. No plugin was installed or loaded. This source review is not X.A.A. appearance support or Hermes runtime parity.
+
+## Snyk cloud security scanning (2026-11-29)
+
+Reference: [`NousResearch/hermes-official-plugins/snyk`](https://github.com/NousResearch/hermes-official-plugins/tree/abec9e822a23089943dd1d476a104bf746f19f86/snyk), same exact commit and catalog version 1.0.0. Reviewed the README, MCP/plugin declarations, bundled scan skill, tool reference and license. Hashes are in [the review report](../../.acceptance/catalog-source-review-nous-official-abec9e82/reviews/snyk.json).
+
+- `mcp.json` launches the pinned Snyk CLI MCP server through `npx` at `snyk@1.1306.0` and sets CLI usage analytics disabled. The first launch downloads/runs the CLI; Node.js/npm are required. The package documentation describes browser-based account authentication and local CLI token storage.
+- The docs explicitly say SAST uploads source code and SCA uploads dependency graphs to Snyk cloud. The bundled skill says private-repository scans and feedback submission are opt-in and limits trust to the requested folder; these are natural-language instructions, not package-level enforcement.
+- No package was installed or run, no account or credential was used, and no service was contacted. The Snyk server implementation and live tool schemas were not reviewed, so server behavior remains unverified. This is not X.A.A. extension support or Hermes parity evidence.
+
+## TouchDesigner local creative-app control (2026-11-29)
+
+Reference: [`NousResearch/hermes-official-plugins/touchdesigner`](https://github.com/NousResearch/hermes-official-plugins/tree/abec9e822a23089943dd1d476a104bf746f19f86/touchdesigner), same exact commit and catalog version 1.0.0. Reviewed the README, MCP/plugin declarations, main skill, tool reference, selected data/API references, setup helper and license. Hashes are in [the review report](../../.acceptance/catalog-source-review-nous-official-abec9e82/reviews/touchdesigner.json).
+
+- `mcp.json` points to an unauthenticated Streamable HTTP endpoint at `127.0.0.1:40404`; it depends on a separately installed twozero component in a running TouchDesigner session. The tool reference says `td_execute_python` runs supplied Python with access to TouchDesigner APIs.
+- The skill recognizes execution is unsandboxed, prefers narrower tools where possible, and labels screen input, project quit and transcript export as opt-in. These are instructions, not runtime-enforced restrictions. Its optional setup helper can download `twozero.tox` from 404zero.com into Downloads.
+- No local endpoint was contacted and no setup script, download, screenshot, input automation, or project modification was performed. The twozero server implementation, endpoint authentication and actual authorization are unverified. This is not X.A.A. integration or Hermes runtime parity.

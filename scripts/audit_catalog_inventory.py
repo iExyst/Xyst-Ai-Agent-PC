@@ -13,10 +13,25 @@ from audit_execution_inventory import PIN, ROOT, check_reference, digest
 
 OUTPUT = Path("docs/parity/catalog-inventory.json")
 REVIEWED_SOURCE_CLASSIFICATIONS = {
+    "accent-picker": (
+        "Hermes Desktop-only OKLCH appearance picker with scratch-only accent state; "
+        "pinned source review at commit abec9e822a23089943dd1d476a104bf746f19f86; "
+        "see external-plugin-source-audit.md#accent-picker-desktop-theme-authoring"
+    ),
     "aave-mcp": (
         "hosted Aave DeFi MCP; pinned source review at commit "
         "7132f6e952f9100f16577c33774a1e63948f7fab; "
         "see external-plugin-source-audit.md#aave-mcp-financial-data-and-transactions"
+    ),
+    "snyk": (
+        "pinned Snyk CLI MCP security scanner with cloud-uploading scans and browser auth; "
+        "pinned source review at commit abec9e822a23089943dd1d476a104bf746f19f86; "
+        "see external-plugin-source-audit.md#snyk-cloud-security-scanning"
+    ),
+    "touchdesigner": (
+        "localhost TouchDesigner control MCP with arbitrary in-process Python execution; "
+        "pinned source review at commit abec9e822a23089943dd1d476a104bf746f19f86; "
+        "see external-plugin-source-audit.md#touchdesigner-local-creative-app-control"
     ),
     "0bull": (
         "hosted mobile-device automation and social publishing; pinned source review "
@@ -485,8 +500,11 @@ REVIEWED_SOURCE_CLASSIFICATIONS = {
     ),
 }
 REVIEWED_SOURCE_REFERENCE_COMMITS = {
+    "accent-picker": "abec9e822a23089943dd1d476a104bf746f19f86",
     "aave-mcp": "7132f6e952f9100f16577c33774a1e63948f7fab",
     "0bull": "240890a71715375bc877b238491e414517e9d902",
+    "snyk": "abec9e822a23089943dd1d476a104bf746f19f86",
+    "touchdesigner": "abec9e822a23089943dd1d476a104bf746f19f86",
 }
 
 UNAVAILABLE_SOURCE_CLASSIFICATIONS = {
