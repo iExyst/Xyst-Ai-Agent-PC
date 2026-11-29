@@ -12,7 +12,9 @@ import socket
 import subprocess
 import sys
 import tempfile
+import wave
 from importlib.metadata import version
+from io import BytesIO
 from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
@@ -20,6 +22,7 @@ from uuid import uuid4
 import uvicorn
 from acp import (
     PROTOCOL_VERSION,
+    audio_block,
     embedded_blob_resource,
     resource_block,
     spawn_agent_process,
@@ -30,6 +33,16 @@ from fastapi.responses import JSONResponse
 
 _FIXTURE_TOKEN = "frozen-acp-fixture-token-long-enough-for-xaa"
 _FIXTURE_DOCUMENT = b"Packaged ACP document acceptance fixture."
+
+
+def _fixture_wav() -> bytes:
+    output = BytesIO()
+    with wave.open(output, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(16_000)
+        wav.writeframes(b"\0\0" * 160)
+    return output.getvalue()
 
 
 class _AcpUpdateSink:
@@ -235,6 +248,89 @@ async def _accept_frozen_acp_document(
             await asyncio.gather(server_task, return_exceptions=True)
 
 
+async def _accept_frozen_acp_audio(engine: Path, workspace: Path) -> dict[str, Any]:
+    app, state = _fixture_api()
+    audio = _fixture_wav()
+    encoded_audio = base64.b64encode(audio).decode("ascii")
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as reservation:
+        reservation.bind(("127.0.0.1", 0))
+        port = int(reservation.getsockname()[1])
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="critical"))
+    server_task = asyncio.create_task(server.serve())
+    try:
+        deadline = asyncio.get_running_loop().time() + 10
+        while not server.started:
+            if server_task.done():
+                await server_task
+                raise RuntimeError("Frozen ACP audio fixture API stopped before starting.")
+            if asyncio.get_running_loop().time() >= deadline:
+                raise TimeoutError("Frozen ACP audio fixture API did not start.")
+            await asyncio.sleep(0.02)
+
+        async with spawn_agent_process(
+            cast(Client, _AcpUpdateSink()),
+            str(engine),
+            "--cli",
+            "--api-url",
+            f"http://127.0.0.1:{port}",
+            "acp",
+            "--model",
+            "frozen-fixture-model",
+            "--workspace",
+            str(workspace),
+            "--mode",
+            "observe",
+            env={**os.environ, "XAA_API_TOKEN": _FIXTURE_TOKEN},
+            cwd=workspace,
+        ) as (connection, _process):
+            initialized = await connection.initialize(protocol_version=PROTOCOL_VERSION)
+            capabilities = initialized.agent_capabilities
+            if (
+                capabilities is None
+                or capabilities.prompt_capabilities is None
+                or capabilities.prompt_capabilities.audio is not True
+            ):
+                raise RuntimeError("Frozen ACP did not advertise Windows WAV input.")
+            session = await connection.new_session(cwd=str(workspace), mcp_servers=[])
+            response = await connection.prompt(
+                session_id=session.session_id,
+                prompt=[audio_block(encoded_audio, "audio/wav")],
+            )
+            if response.stop_reason != "end_turn":
+                raise RuntimeError("Frozen ACP audio prompt did not finish its fixture turn.")
+        if len(state["requests"]) != 1:
+            raise RuntimeError("Frozen ACP audio did not submit exactly one fixture run.")
+        request = next(iter(state["requests"].values()))
+        if request.get("audio") != f"data:audio/wav;base64,{encoded_audio}":
+            raise RuntimeError("Frozen ACP did not forward the WAV attachment bytes.")
+        if request.get("audio_filename") != "acp-attachment.wav":
+            raise RuntimeError("Frozen ACP did not send the canonical WAV filename.")
+        if request.get("transcription_provider") != "windows_offline":
+            raise RuntimeError("Frozen ACP did not select local Windows offline transcription.")
+        saved_turns = next(iter(state["sessions"].values()))["messages"]
+        if len(saved_turns) != 2 or encoded_audio in saved_turns[0]["content"]:
+            raise RuntimeError("Frozen ACP did not persist only an audio reference in history.")
+        if "Audio attachment (acp-attachment.wav)" not in saved_turns[0]["content"]:
+            raise RuntimeError("Frozen ACP omitted its saved audio reference.")
+        return {
+            "passed": True,
+            "audio_filename": "acp-attachment.wav",
+            "audio_bytes": len(audio),
+            "audio_sha256": hashlib.sha256(audio).hexdigest(),
+            "audio_forwarded": True,
+            "windows_offline_transcription_selected": True,
+            "saved_audio_reference_only": True,
+            "model_inference_requested": False,
+        }
+    finally:
+        server.should_exit = True
+        try:
+            await asyncio.wait_for(server_task, timeout=5)
+        except TimeoutError:
+            server_task.cancel()
+            await asyncio.gather(server_task, return_exceptions=True)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--engine", type=Path, required=True)
@@ -255,8 +351,12 @@ def main() -> None:
             f"stderr={result.stderr[-1000:]!r}"
         )
     with tempfile.TemporaryDirectory(prefix="xaa-frozen-acp-") as temporary_directory:
+        workspace = Path(temporary_directory).resolve()
         acp_document_acceptance = asyncio.run(
-            _accept_frozen_acp_document(args.engine.resolve(), Path(temporary_directory).resolve())
+            _accept_frozen_acp_document(args.engine.resolve(), workspace)
+        )
+        acp_audio_acceptance = asyncio.run(
+            _accept_frozen_acp_audio(args.engine.resolve(), workspace)
         )
     compression = subprocess.run(
         [str(args.engine.resolve()), "--cli", "compress-trajectories", "--help"],
@@ -283,6 +383,7 @@ def main() -> None:
         "version": expected_version,
         "acp_cli_version_verified": True,
         "acp_embedded_document_stdio_verified": acp_document_acceptance,
+        "acp_audio_stdio_verified": acp_audio_acceptance,
         "trajectory_compression_cli_help_verified": True,
         "model_inference_requested": False,
     }
