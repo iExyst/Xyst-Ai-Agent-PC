@@ -293,6 +293,89 @@ def pdfium_notice_source_errors(root: Path) -> list[str]:
     return errors
 
 
+def normalize_license_text(value: str) -> str:
+    """Normalize license text for the whitespace used by Markdown fences."""
+    return "\n".join(
+        line.rstrip(" \t") for line in value.replace("\r\n", "\n").replace("\r", "\n").splitlines()
+    ).rstrip("\n")
+
+
+def pyinstaller_notice_source_errors(root: Path) -> list[str]:
+    """Compare pinned build-tool license blocks with their locked distributions."""
+    notice_path = root / "docs/releases/THIRD_PARTY_NOTICES.md"
+    notice = notice_path.read_text(encoding="utf-8")
+    locked = expected_python_inventory(root)
+    errors: list[str] = []
+    targets = (
+        ("pyinstaller", "COPYING.txt"),
+        ("pyinstaller-hooks-contrib", "LICENSE"),
+    )
+    for package_name, license_filename in targets:
+        try:
+            distribution = importlib.metadata.distribution(package_name)
+        except importlib.metadata.PackageNotFoundError:
+            errors.append(
+                f"The locked {package_name} distribution is unavailable for notice verification."
+            )
+            continue
+        version = distribution.version
+        if (python_key(package_name), version) not in locked:
+            errors.append(f"Installed {package_name}@{version} does not match the Python lockfile.")
+            continue
+        package_reference = f"{package_name}@{version}"
+        attribution = re.search(
+            rf"(?m)^\*\*Packages:\*\*[^\n]*`{re.escape(package_reference)}`[^\n]*$",
+            notice,
+        )
+        if attribution is None:
+            errors.append(f"Third-party notices do not attribute {package_reference}.")
+            continue
+        section_start = notice.rfind("\n### ", 0, attribution.start()) + 1
+        section_ends = [
+            end
+            for end in (
+                notice.find("\n### ", attribution.end()),
+                notice.find("\n## ", attribution.end()),
+            )
+            if end >= 0
+        ]
+        section = notice[section_start : min(section_ends) if section_ends else len(notice)]
+        source_files = [
+            path
+            for path in distribution.files or []
+            if path.name == license_filename and ".dist-info/licenses/" in path.as_posix()
+        ]
+        if len(source_files) != 1:
+            errors.append(
+                f"Expected one locked {package_name} license source {license_filename}; "
+                f"found {len(source_files)}."
+            )
+            continue
+        source = Path(str(distribution.locate_file(str(source_files[0]))))
+        if not source.is_file():
+            errors.append(f"Locked {package_name} license source {license_filename} is missing.")
+            continue
+        raw = source.read_bytes()
+        try:
+            source_text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            try:
+                source_text = raw.decode("cp1252")
+            except UnicodeDecodeError:
+                source_text = raw.decode("latin-1")
+        expected_text = normalize_license_text(source_text)
+        code_blocks = re.findall(r"```text\n(.*?)\n```", section, re.DOTALL)
+        matching_blocks = sum(
+            normalize_license_text(block) == expected_text for block in code_blocks
+        )
+        if matching_blocks != 1:
+            errors.append(
+                f"Third-party notice must reproduce {package_name} {license_filename} exactly once; "
+                f"found {matching_blocks} matching text block(s)."
+            )
+    return errors
+
+
 def run_json(command: list[str], *, cwd: Path) -> Any:
     executable = shutil.which(command[0])
     if executable is None:
@@ -451,6 +534,7 @@ def main() -> int:
     errors.extend(project_license_inventory_errors(root))
     errors.extend(notice_document_errors(notice_path))
     errors.extend(pdfium_notice_source_errors(root))
+    errors.extend(pyinstaller_notice_source_errors(root))
     for ecosystem, packages in expected_inventory.items():
         missing_rows, stale_rows = inventory_set_mismatches(ecosystem, packages, inventory)
         if missing_rows:
@@ -492,7 +576,7 @@ def main() -> int:
         + ", ".join(f"{ecosystem}={len(packages)}" for ecosystem, packages in expected.items())
     )
     print(
-        "This check compares PDFium bundled license text with the locked wheel; it does not verify other license texts or legal completeness."
+        "This check compares PDFium and PyInstaller license text with locked wheel sources; it does not verify other license texts or legal completeness."
     )
     print(
         "Release inventory exactly matches its resolution sources: "

@@ -8,6 +8,7 @@ count_unknown_additional_notice_placeholders = run_path(str(_SCRIPT))[
 ]
 notice_document_errors = run_path(str(_SCRIPT))["notice_document_errors"]
 pdfium_notice_source_errors = run_path(str(_SCRIPT))["pdfium_notice_source_errors"]
+pyinstaller_notice_source_errors = run_path(str(_SCRIPT))["pyinstaller_notice_source_errors"]
 project_license_inventory_errors = run_path(str(_SCRIPT))["project_license_inventory_errors"]
 inventory_metadata_errors = run_path(str(_SCRIPT))["inventory_metadata_errors"]
 inventory_set_mismatches = run_path(str(_SCRIPT))["inventory_set_mismatches"]
@@ -163,3 +164,9 @@ def test_pdfium_notice_text_matches_locked_wheel_sources():
     root = _SCRIPT.parents[1]
 
     assert pdfium_notice_source_errors(root) == []
+
+
+def test_pyinstaller_notice_text_matches_locked_wheel_sources():
+    root = _SCRIPT.parents[1]
+
+    assert pyinstaller_notice_source_errors(root) == []
