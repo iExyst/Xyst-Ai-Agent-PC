@@ -160,6 +160,10 @@ async def _run() -> dict[str, object]:
     create_client = sdk_client.create_client
     GetTaskRequest = sdk_types.GetTaskRequest
     ListTasksRequest = sdk_types.ListTasksRequest
+    TaskPushNotificationConfig = sdk_types.TaskPushNotificationConfig
+    GetTaskPushNotificationConfigRequest = sdk_types.GetTaskPushNotificationConfigRequest
+    ListTaskPushNotificationConfigsRequest = sdk_types.ListTaskPushNotificationConfigsRequest
+    DeleteTaskPushNotificationConfigRequest = sdk_types.DeleteTaskPushNotificationConfigRequest
     Message = sdk_types.Message
     Part = sdk_types.Part
     Role = sdk_types.Role
@@ -474,6 +478,39 @@ async def _run() -> dict[str, object]:
                 listed_tasks = await client.list_tasks(ListTasksRequest(page_size=50))
                 if str(resumable["id"]) not in {item.id for item in listed_tasks.tasks}:
                     raise AssertionError("Official A2A SDK could not list its submitted task.")
+                if not card.capabilities.push_notifications:
+                    raise AssertionError("The Agent Card omitted configured push notifications.")
+                push_config = await client.create_task_push_notification_config(
+                    TaskPushNotificationConfig(
+                        task_id=str(resumable["id"]),
+                        url="https://1.1.1.1/a2a-hook",
+                        token="fixture-notification-token",
+                    )
+                )
+                if push_config.task_id != str(resumable["id"]):
+                    raise AssertionError("Official A2A SDK push config create returned wrong task.")
+                fetched_push_config = await client.get_task_push_notification_config(
+                    GetTaskPushNotificationConfigRequest(
+                        task_id=str(resumable["id"]), id=push_config.id
+                    )
+                )
+                if fetched_push_config.url != "https://1.1.1.1/a2a-hook":
+                    raise AssertionError("Official A2A SDK push config get returned wrong URL.")
+                listed_push_configs = await client.list_task_push_notification_configs(
+                    ListTaskPushNotificationConfigsRequest(task_id=str(resumable["id"]))
+                )
+                if [item.id for item in listed_push_configs.configs] != [push_config.id]:
+                    raise AssertionError("Official A2A SDK push config list returned wrong items.")
+                await client.delete_task_push_notification_config(
+                    DeleteTaskPushNotificationConfigRequest(
+                        task_id=str(resumable["id"]), id=push_config.id
+                    )
+                )
+                listed_after_delete = await client.list_task_push_notification_configs(
+                    ListTaskPushNotificationConfigsRequest(task_id=str(resumable["id"]))
+                )
+                if listed_after_delete.configs:
+                    raise AssertionError("Official A2A SDK push config delete did not remove it.")
                 image_bytes = png_fixture_bytes()
                 image_request = SendMessageRequest(
                     message=Message(
@@ -847,6 +884,7 @@ async def _run() -> dict[str, object]:
                     "artifact_id": streamed_artifact_id,
                     "history_count": len(task.history),
                     "resubscribed_task_id": resubscribed_task_id,
+                    "push_config_sdk_crud": True,
                     "owner_api_exposed_on_peer_listener": False,
                     "outbound_peer_task_id": outbound.json()["remote_task_id"],
                     "outbound_task_poll_state": remote_status,
