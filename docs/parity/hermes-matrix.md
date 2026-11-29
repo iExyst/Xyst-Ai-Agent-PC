@@ -1394,3 +1394,7 @@ The exact-head unsigned installer [46242950174](https://github.com/iExyst/Xyst-A
 ## Verify frozen audio dependency contents (2026-11-29)
 
 The frozen engine verifier now requires the SoundFile decoder, libsndfile resources and NumPy license file, and rejects NumPy Python modules and OpenBLAS binaries in the actual archive. The focused builder suite passes (8 tests), with Ruff, formatting and strict Pyright. Hosted source and exact-head package verification are pending. This concerns packaging accuracy; Hermes capability statuses are unchanged.
+
+## Defer microphone capture tests to final acceptance (2026-11-29)
+
+The hosted source workflow [46244954308](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46244954308) failed in the synthetic microphone capture browser test (`Attached: Microphone recording.wav` did not appear). It used a fake device, not physical hardware. Per the requested deferral, the capture and late-permission tests now live in `voice-capture-final.spec.ts`, which default Playwright runs ignore; `test:browser:voice-capture-final` selects them explicitly for the final stage. The two non-capture audio upload/configuration UI tests pass locally. No mic capture was attempted; hosted rerun is pending and voice parity remains partial.

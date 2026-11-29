@@ -7,6 +7,7 @@
   "scripts": {
     "build:native:dev": "npm run build:desktop && uv run python scripts/build_engine.py && cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml --features custom-protocol && uv run python scripts/stage_native.py",
     "test:browser": "playwright test",
+    "test:browser:voice-capture-final": "playwright test --config=playwright.final-voice.config.ts",
     "test:native:commands": "node scripts/native_command_smoke.mjs",
     "test:native:mcp": "node scripts/native_mcp_smoke.mjs",
     "test:native:memory": "node scripts/native_memory_smoke.mjs",
