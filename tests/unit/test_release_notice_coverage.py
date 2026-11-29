@@ -287,3 +287,29 @@ def test_audio_dependency_notice_source_check_rejects_changed_license_text(
     assert len(errors) == 1
     assert "numpy@2.5.5" in errors[0]
     assert "found 0 matching text block(s)" in errors[0]
+
+
+def test_audio_dependency_notice_source_check_rejects_changed_component_attributions(
+    workspace_tmp_path: Path, monkeypatch
+):
+    root = workspace_tmp_path / "audio-component-notice"
+    notice = root / "docs/releases/THIRD_PARTY_NOTICES.md"
+    notice.parent.mkdir(parents=True, exist_ok=True)
+    source_notice = _SCRIPT.parents[1] / "docs/releases/THIRD_PARTY_NOTICES.md"
+    content = source_notice.read_text(encoding="utf-8")
+    marker = "Copyright: 1994-2013, Free Software Foundation, Inc"
+    assert content.count(marker) == 1
+    notice.write_text(content.replace(marker, "Edited decoder attribution"), encoding="utf-8")
+    locked = {("soundfile", "0.14.0"), ("numpy", "2.5.5")}
+    monkeypatch.setitem(
+        audio_dependency_notice_source_errors.__globals__,
+        "expected_python_inventory",
+        lambda _root: locked,
+    )
+
+    errors = audio_dependency_notice_source_errors(root)
+
+    assert len(errors) == 1
+    assert "soundfile@0.14.0" in errors[0]
+    assert "licensing/license_notes.md exactly once" in errors[0]
+    assert "found 0 matching text block(s)" in errors[0]

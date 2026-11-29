@@ -452,7 +452,7 @@ def npm_notice_source_errors(root: Path) -> list[str]:
 
 
 def audio_dependency_notice_source_errors(root: Path) -> list[str]:
-    """Compare bundled SoundFile and all NumPy license blocks with locked wheel files."""
+    """Compare bundled audio license and component-attribution text with locked wheel files."""
     locked = expected_python_inventory(root)
     notice_path = root / "docs/releases/THIRD_PARTY_NOTICES.md"
     notice = notice_path.read_text(encoding="utf-8")
@@ -471,6 +471,7 @@ def audio_dependency_notice_source_errors(root: Path) -> list[str]:
     targets: list[tuple[str, str, str]] = [
         ("soundfile", "0.14.0", "soundfile-0.14.0.dist-info/LICENSE"),
         ("soundfile", "0.14.0", "_soundfile_data/COPYING"),
+        ("soundfile", "0.14.0", "licensing/license_notes.md"),
     ]
     try:
         numpy = importlib.metadata.distribution("numpy")
@@ -755,7 +756,7 @@ def main() -> int:
         + ", ".join(f"{ecosystem}={len(packages)}" for ecosystem, packages in expected.items())
     )
     print(
-        "This check compares PDFium, PyInstaller, npm runtime and audio license text with locked package sources; it does not verify other license texts or legal completeness."
+        "This check compares PDFium, PyInstaller, npm runtime and audio license and component-attribution text with locked package sources; it does not verify other license texts or legal completeness."
     )
     print(
         "Release inventory exactly matches its resolution sources: "

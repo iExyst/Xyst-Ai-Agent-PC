@@ -24776,7 +24776,115 @@ PERFORMANCE OF THIS SOFTWARE.
 
 The locked SoundFile Windows wheel and its Ogg/Opus decoder are included for local voice-note decoding. SoundFile's `licensing/license_notes.md` records the runtime `libsndfile_x64.dll` and bundled libFLAC (BSD-3-Clause), LAME (LGPL-2+), mpg123 (LGPL-2.1), libogg (BSD-3-Clause), libopus (BSD-3-Clause), and libvorbis (BSD-3-Clause) components. The libsndfile library is LGPL-2.1 and is loaded as a separate DLL. NumPy remains a locked build dependency of pypdfium2, but X.A.A. does not use pypdfium2's optional lazy NumPy API: the frozen engine excludes NumPy and its OpenBLAS runtime. The frozen engine includes all 17 files from NumPy's `.dist-info/licenses` tree, and the installer notice reproduces them below. NumPy's wheel metadata declares `BSD-3-Clause AND 0BSD AND MIT AND CC0-1.0` and its license directory contains the per-component texts. PyInstaller collects the SoundFile wheel license files into the frozen engine. This provisional notice does not replace review of LGPL distribution and relinking obligations.
 
-The bundled notice texts below are reproduced from the exact locked Windows wheel files `soundfile-0.14.0.dist-info/LICENSE`, `_soundfile_data/COPYING`, and `numpy-2.5.5.dist-info/licenses/LICENSE.txt`. The locked Windows wheel SHA-256 values are NumPy `e0608d1585557b68dcb6a70a41654f7536567960afad79d91752d2863b242b68` and SoundFile `299491d3499460fb1b74bb4bd78b57ffc2d243a5fafa7b6ec1b264875c78453e`. The native component inventory and source references are from the wheel’s `licensing/license_notes.md`, [NumPy’s license documentation](https://github.com/numpy/numpy/blob/main/doc/source/license.rst), [python-soundfile](https://github.com/bastibe/python-soundfile), [libsndfile](https://github.com/libsndfile/libsndfile), [libogg](https://github.com/xiph/ogg), and [libopus](https://github.com/xiph/opus). No codec source was modified.
+The bundled license texts below are reproduced from the exact locked Windows wheel files `soundfile-0.14.0.dist-info/LICENSE`, `_soundfile_data/COPYING`, and `numpy-2.5.5.dist-info/licenses/LICENSE.txt`. SoundFile’s complete `licensing/license_notes.md` is reproduced too; it records the bundled codec components’ license identifiers, copyright attributions, and upstream source links. The locked Windows wheel SHA-256 values are NumPy `e0608d1585557b68dcb6a70a41654f7536567960afad79d91752d2863b242b68` and SoundFile `299491d3499460fb1b74bb4bd78b57ffc2d243a5fafa7b6ec1b264875c78453e`. Additional references are [NumPy’s license documentation](https://github.com/numpy/numpy/blob/main/doc/source/license.rst), [python-soundfile](https://github.com/bastibe/python-soundfile), [libsndfile](https://github.com/libsndfile/libsndfile), [libogg](https://github.com/xiph/ogg), and [libopus](https://github.com/xiph/opus). No codec source was modified.
+
+#### Bundled native decoder component inventory
+
+**Verified source files:**
+- `soundfile@0.14.0:licensing/license_notes.md`
+
+The locked Windows wheel's component license names, copyright attributions, and upstream source links are reproduced from its license notes.
+
+```text
+# license notes
+
+The canonical python-soundfile repository is located [here](https://github.com/bastibe/python-soundfile).
+
+While python-soundfile itself is licensed under the
+[BSD-3-Clause](https://opensource.org/license/bsd-3-clause) license, it links
+against media libraries that are licensed under a mixture of LGPL and BSD
+licenses within [libsndfile](https://github.com/libsndfile/libsndfile). To help
+ensure compliance for each of these libraries, copyrights and links to the
+corresponding source code are included below.
+
+## libflac
+
+Copyright: 1994-2013, Free Software Foundation, Inc
+  2000-2009, Josh Coalson
+  2011-2025, Xiph.Org Foundation http://www.xiph.org/
+
+License: BSD-3-Clause
+
+Source: [here](https://github.com/xiph/flac)
+
+Note: FLAC is GFDL-1.3, GPL-2.0, LGPL-2.1, and BSD-3-Clause licensed for
+different components. We are only using the libFLAC component, which is
+BSD-3-Clause.
+
+## libmp3lame
+
+Copyright: 1998, Michael Cheng
+           1999-2001, Mark Taylor
+           1999-2002, Albert L. Faber
+           1999-2005, Takehiro Tominaga
+           1999-2007, The LAME Project
+           2000-2005, Alexander Leidinger
+           2000-2005, Elecard Ltd.
+           2000-2005, Gabriel Bouvigne
+           2000-2005, Marie Orlova
+           2000-2005, Peter Gubanov
+           2000-2005, Vitaly Ivanov
+           2000-2008, Gabriel Bouvigne
+           2000-2008, Robert Hegemann
+           2000, Don Melton
+           2000, Frank Klemm
+           2001-2002, Naoki Shibata
+           2001, John Dahlstrom
+           2001, Jonathan Dee
+           2001, Ralf Kempkens
+           2002, Per Bolmstedt
+           2003, Olcios
+
+License: LGPL-2+
+
+Source: [here](https://sourceforge.net/p/lame/svn/HEAD/tree/)
+
+## libmpg123
+
+Copyright:
+  1995-2025 by the mpg123 project
+  2008 Christian Weisgerber <naddy@openbsd.org>
+  2006-2007 by Zuxy Meng
+  2000-2002 David Olofson
+  1998 Fabrice Bellard
+  1997 Mikko Tommila
+
+License: LGPL-2.1
+
+Source: [here](https://www.mpg123.de/trunk/)
+
+## libogg
+
+Copyright: 1994-2025, the Xiph.Org Foundation http://www.xiph.org/
+
+License: BSD-3-Clause
+
+Source: [here](https://github.com/xiph/ogg)
+
+## libopus
+
+Copyright: 1994-2025, the Xiph.Org Foundation http://www.xiph.org/
+ 2001-2018, Skype Limited
+ 2001-2018, Octasic
+ 2001-2018, Jean-Marc Valin
+ 2001-2018, Timothy B. Terriberry
+ 2001-2018, CSIRO
+ 2001-2018, Gregory Maxwell
+ 2001-2018, Mark Borgerding
+ 2001-2018, Erik de Castro Lopo
+
+License: BSD-3-Clause
+
+Source: [here](https://github.com/xiph/opus)
+
+## libvorbis
+
+Copyright (C) 2002-2025 Xiph.Org Foundation
+
+License: BSD-3-Clause
+
+Source: [here](https://github.com/xiph/vorbis)
+```
 
 #### SoundFile BSD-3-Clause license
 
