@@ -454,6 +454,22 @@ class XaaAcpAgent:
         session_id = uuid4().hex
         models = await self._available_model_state(self.model)
         modes = self._available_mode_state(self.mode)
+        try:
+            response = await self._client.post(
+                f"/chat/sessions/{session_id}",
+                json={
+                    "model": self.model,
+                    "workspace": str(self.workspace),
+                    "mode": self.mode,
+                },
+            )
+            response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            raise RequestError(-32000, "X.A.A. could not persist the new ACP session.") from exc
+        except httpx.HTTPError as exc:
+            raise RequestError(
+                -32000, "Cannot create an ACP session in the local X.A.A. API."
+            ) from exc
         self._sessions.add(session_id)
         self._session_models[session_id] = self.model
         self._session_modes[session_id] = self.mode

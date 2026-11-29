@@ -125,6 +125,26 @@ def _api_fixture(
     async def models() -> list[dict[str, str]]:
         return [{"id": "fixture-model"}, {"id": "alternate-fixture-model"}]
 
+    @app.post("/chat/sessions/{session_id}")
+    async def create_session(session_id: str, request: Request) -> Any:
+        settings = await request.json()
+        existing = state["sessions"].get(session_id)
+        if existing is not None:
+            if any(
+                existing.get(key) != settings.get(key) for key in ("model", "workspace", "mode")
+            ):
+                return JSONResponse(status_code=409, content={"detail": "settings conflict"})
+            return existing
+        record = {
+            "session_id": session_id,
+            "model": settings["model"],
+            "workspace": settings["workspace"],
+            "mode": settings["mode"],
+            "messages": [],
+        }
+        state["sessions"][session_id] = record
+        return record
+
     @app.get("/chat/acp-sessions")
     async def list_sessions(
         workspace: str, mode: str | None = None, after: str = "", limit: int = 50
@@ -277,7 +297,15 @@ async def test_acp_returns_candidate_while_run_awaits_independent_review(tmp_pat
             candidate_response,
         )
     ]
-    assert state["sessions"] == {}
+    assert state["sessions"] == {
+        session.session_id: {
+            "session_id": session.session_id,
+            "model": "fixture-model",
+            "workspace": str(tmp_path.resolve()),
+            "mode": "observe",
+            "messages": [],
+        }
+    }
 
 
 @pytest.mark.asyncio
@@ -302,6 +330,13 @@ async def test_acp_session_model_and_mode_selection_respects_launch_grants(
     agent.on_connect(cast(Client, UpdateSink()))
     try:
         session = await agent.new_session(cwd=str(tmp_path.resolve()), mcp_servers=[])
+        assert state["sessions"][session.session_id] == {
+            "session_id": session.session_id,
+            "model": "fixture-model",
+            "workspace": str(tmp_path.resolve()),
+            "mode": "observe",
+            "messages": [],
+        }
         assert session.models is not None
         assert session.models.current_model_id == "fixture-model"
         assert {item.model_id for item in session.models.available_models} == {
@@ -327,6 +362,63 @@ async def test_acp_session_model_and_mode_selection_respects_launch_grants(
     finally:
         await agent.aclose()
         await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_empty_acp_session_is_durable_and_resumable_after_adapter_restart(
+    tmp_path: Path,
+) -> None:
+    app, state = _api_fixture(tmp_path.resolve())
+    api_url = "http://127.0.0.1:43210"
+    first_client = httpx.AsyncClient(
+        base_url=api_url,
+        headers={"Authorization": f"Bearer {TOKEN}"},
+        transport=httpx.ASGITransport(app=app),
+    )
+    first_agent = XaaAcpAgent(
+        api_url=api_url,
+        api_token=TOKEN,
+        model="fixture-model",
+        workspace=tmp_path.resolve(),
+        mode="workspace",
+        client=first_client,
+    )
+    second_client = httpx.AsyncClient(
+        base_url=api_url,
+        headers={"Authorization": f"Bearer {TOKEN}"},
+        transport=httpx.ASGITransport(app=app),
+    )
+    second_agent = XaaAcpAgent(
+        api_url=api_url,
+        api_token=TOKEN,
+        model="fixture-model",
+        workspace=tmp_path.resolve(),
+        mode="workspace",
+        client=second_client,
+    )
+    second_agent.on_connect(cast(Client, UpdateSink()))
+    try:
+        created = await first_agent.new_session(cwd=str(tmp_path.resolve()), mcp_servers=[])
+        assert state["sessions"][created.session_id]["messages"] == []
+        assert [item.session_id for item in (await first_agent.list_sessions()).sessions] == [
+            created.session_id
+        ]
+
+        # Closing the adapter client simulates process loss; the session record is API-owned.
+        await first_agent.aclose()
+        resumed = await second_agent.resume_session(
+            cwd=str(tmp_path.resolve()), session_id=created.session_id, mcp_servers=[]
+        )
+        assert resumed.models is not None
+        assert resumed.models.current_model_id == "fixture-model"
+        assert resumed.modes is not None
+        assert resumed.modes.current_mode_id == "workspace"
+        assert state["sessions"][created.session_id]["messages"] == []
+    finally:
+        await first_agent.aclose()
+        await first_client.aclose()
+        await second_agent.aclose()
+        await second_client.aclose()
 
 
 @pytest.mark.asyncio
@@ -940,7 +1032,15 @@ async def test_acp_cancel_propagates_to_durable_run(tmp_path: Path) -> None:
 
         assert response.stop_reason == "cancelled"
         assert state["cancellations"] == ["run-1"]
-        assert state["sessions"] == {}
+        assert state["sessions"] == {
+            session.session_id: {
+                "session_id": session.session_id,
+                "model": "fixture-model",
+                "workspace": str(tmp_path.resolve()),
+                "mode": "observe",
+                "messages": [],
+            }
+        }
         assert sink.updates == []
     finally:
         server.should_exit = True
