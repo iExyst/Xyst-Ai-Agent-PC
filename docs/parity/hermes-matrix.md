@@ -1,3 +1,7 @@
+## Verify live local Docker execution backend (2026-11-29)
+
+Hosted Ubuntu 24.04 workflow [46300069373](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46300069373) passed **21 real Docker integration tests** with Docker Engine 28.0.4 and a digest-pinned Python image. Checks cover container isolation from a host sentinel, explicit bridge authorization, command/resource bounds, cancellation, cleanup and recovery without replaying ambiguous commands. JUnit, image/engine metadata and workflow log are retained under [`.acceptance/hosted-docker-46300069373/`](../../.acceptance/hosted-docker-46300069373/). This is concrete container-backend acceptance; local, SSH, WSL and hosted execution parity remain broader than this slice.
+
 ## Verify installed-package database migration (2026-11-29)
 
 Hosted Windows migration acceptance [46299179284](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46299179284) passed for the installed 0.1.1 package. A populated schema-35 profile migrated to schema 48 with run/event/artifact bytes and digest, task, schedule, and preference state intact; integrity and foreign-key checks passed. The report is retained under [`.acceptance/hosted-migration-46299179284/`](../../.acceptance/hosted-migration-46299179284/). This is Windows packaging and data-preservation evidence; it does not change any Hermes capability status or close broader backend parity.
