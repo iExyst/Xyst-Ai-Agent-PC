@@ -34,6 +34,7 @@ from acp.schema import (
     AgentCapabilities,
     AgentMessageChunk,
     CloseSessionResponse,
+    ConfigOptionUpdate,
     ContentToolCallContent,
     ForkSessionResponse,
     Implementation,
@@ -41,6 +42,9 @@ from acp.schema import (
     PromptCapabilities,
     SessionCapabilities,
     SessionCloseCapabilities,
+    SessionConfigOptionBoolean,
+    SessionConfigOptionSelect,
+    SessionConfigSelectOption,
     SessionForkCapabilities,
     SessionInfo,
     SessionListCapabilities,
@@ -48,6 +52,7 @@ from acp.schema import (
     SessionModelState,
     SessionModeState,
     SessionNotification,
+    SetSessionConfigOptionResponse,
     TextContentBlock,
     ToolCallProgress,
     ToolCallStart,
@@ -451,7 +456,12 @@ class XaaAcpAgent:
         self._sessions.add(session_id)
         self._session_models[session_id] = self.model
         self._session_modes[session_id] = self.mode
-        return NewSessionResponse(session_id=session_id, models=models, modes=modes)
+        return NewSessionResponse(
+            session_id=session_id,
+            models=models,
+            modes=modes,
+            config_options=self._config_options(models, modes),
+        )
 
     async def load_session(
         self,
@@ -504,12 +514,15 @@ class XaaAcpAgent:
                     )
                 )
                 await self._connection.session_update(session_id=session_id, update=update)
+            models = await self._available_model_state(model)
+            modes = self._available_mode_state(mode)
             self._sessions.add(session_id)
             self._session_models[session_id] = model
             self._session_modes[session_id] = mode
             return LoadSessionResponse(
-                models=await self._available_model_state(model),
-                modes=self._available_mode_state(mode),
+                models=models,
+                modes=modes,
+                config_options=self._config_options(models, modes),
             )
         except httpx.HTTPError as exc:
             raise RequestError(-32000, "Cannot load session from the local X.A.A. API.") from exc
@@ -707,6 +720,7 @@ class XaaAcpAgent:
         except httpx.HTTPError as exc:
             raise RequestError(-32000, "Cannot communicate with the local X.A.A. API.") from exc
         self._session_models[session_id] = model_id
+        await self._notify_config_options(session_id)
 
     async def set_session_mode(self, mode_id: str, session_id: str, **kwargs: Any) -> None:
         """Select a mode no more permissive than the process's original grant."""
@@ -756,6 +770,75 @@ class XaaAcpAgent:
         except httpx.HTTPError as exc:
             raise RequestError(-32000, "Cannot communicate with the local X.A.A. API.") from exc
         self._session_modes[session_id] = mode
+        await self._notify_config_options(session_id)
+
+    async def set_config_option(
+        self, config_id: str, session_id: str, value: str | bool, **kwargs: Any
+    ) -> SetSessionConfigOptionResponse:
+        """Expose model and grant-bounded mode pickers to ACP clients using configOptions."""
+        if not isinstance(value, str):
+            raise RequestError(-32602, "X.A.A. ACP configuration options require text values.")
+        if config_id == "model":
+            await self.set_session_model(value, session_id)
+        elif config_id == "mode":
+            await self.set_session_mode(value, session_id)
+        else:
+            raise RequestError(-32602, "Unsupported X.A.A. ACP configuration option.")
+        return SetSessionConfigOptionResponse(
+            config_options=await self._session_config_options(session_id)
+        )
+
+    def _config_options(
+        self, models: SessionModelState, modes: SessionModeState
+    ) -> list[SessionConfigOptionSelect | SessionConfigOptionBoolean]:
+        return [
+            SessionConfigOptionSelect(
+                id="model",
+                name="Model",
+                category="model",
+                description="Model used for this session's runs.",
+                type="select",
+                current_value=models.current_model_id,
+                options=[
+                    SessionConfigSelectOption(value=item.model_id, name=item.name)
+                    for item in models.available_models
+                ],
+            ),
+            SessionConfigOptionSelect(
+                id="mode",
+                name="Execution mode",
+                category="mode",
+                description="Execution authority is limited by the mode granted at launch.",
+                type="select",
+                current_value=modes.current_mode_id,
+                options=[
+                    SessionConfigSelectOption(
+                        value=item.id, name=item.name, description=item.description
+                    )
+                    for item in modes.available_modes
+                ],
+            ),
+        ]
+
+    async def _session_config_options(
+        self, session_id: str
+    ) -> list[SessionConfigOptionSelect | SessionConfigOptionBoolean]:
+        if session_id not in self._sessions:
+            raise RequestError(-32602, "ACP session does not belong to this X.A.A. process.")
+        return self._config_options(
+            await self._available_model_state(self._session_models.get(session_id, self.model)),
+            self._available_mode_state(self._session_modes.get(session_id, self.mode)),
+        )
+
+    async def _notify_config_options(self, session_id: str) -> None:
+        if self._connection is not None:
+            await self._connection.session_update(
+                session_id=session_id,
+                update=ConfigOptionUpdate(
+                    session_update="config_option_update",
+                    config_options=await self._session_config_options(session_id),
+                ),
+            )
 
     def _permitted_modes(self) -> tuple[Literal["observe", "workspace"], ...]:
         if self.mode == "workspace":

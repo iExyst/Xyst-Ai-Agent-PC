@@ -79,8 +79,11 @@ class UpdateSink:
     def __init__(self) -> None:
         self.updates: list[tuple[str, str]] = []
         self.tool_updates: list[Any] = []
+        self.config_updates: list[tuple[str, Any]] = []
 
     async def session_update(self, session_id: str, update: Any, **kwargs: Any) -> None:
+        if getattr(update, "session_update", None) == "config_option_update":
+            self.config_updates.append((session_id, update))
         if getattr(update, "tool_call_id", None) is not None:
             self.tool_updates.append(update)
         content = getattr(update, "content", None)
@@ -307,8 +310,13 @@ async def test_acp_session_model_and_mode_selection_respects_launch_grants(
         }
         assert session.modes is not None
         assert session.modes.current_mode_id == "observe"
+        assert {option.id for option in session.config_options or []} == {"model", "mode"}
+        mode_option = next(option for option in session.config_options or [] if option.id == "mode")
+        assert [choice.value for choice in mode_option.options] == ["observe"]
         with pytest.raises(RequestError, match="exceeds the permission granted at launch"):
             await agent.set_session_mode("workspace", session.session_id)
+        with pytest.raises(RequestError, match="exceeds the permission granted at launch"):
+            await agent.set_config_option("mode", session.session_id, "workspace")
         await agent.set_session_model("alternate-fixture-model", session.session_id)
         await agent.prompt(
             prompt=[text_block("Run using the selected model.")], session_id=session.session_id
@@ -628,7 +636,27 @@ async def test_acp_stdio_delegates_image_and_two_turns_to_authenticated_run_api(
             assert session.modes is not None
             assert session.modes.current_mode_id == "workspace"
             assert {item.id for item in session.modes.available_modes} == {"observe", "workspace"}
-            await connection.set_session_mode(session_id=session.session_id, mode_id="observe")
+            config_options = {item.id: item for item in session.config_options or []}
+            assert config_options["model"].current_value == "fixture-model"
+            assert config_options["mode"].current_value == "workspace"
+            model_config = await connection._conn.send_request(
+                "session/set_config_option",
+                {
+                    "sessionId": session.session_id,
+                    "configId": "model",
+                    "value": "alternate-fixture-model",
+                },
+            )
+            assert {item["id"]: item["currentValue"] for item in model_config["configOptions"]}[
+                "model"
+            ] == "alternate-fixture-model"
+            mode_config = await connection._conn.send_request(
+                "session/set_config_option",
+                {"sessionId": session.session_id, "configId": "mode", "value": "observe"},
+            )
+            assert {item["id"]: item["currentValue"] for item in mode_config["configOptions"]}[
+                "mode"
+            ] == "observe"
             await connection.set_session_model(
                 session_id=session.session_id, model_id="alternate-fixture-model"
             )
@@ -670,6 +698,7 @@ async def test_acp_stdio_delegates_image_and_two_turns_to_authenticated_run_api(
             await connection.set_session_mode(session_id=session.session_id, mode_id="workspace")
             assert state["sessions"][session.session_id]["model"] == "fixture-model"
             assert state["sessions"][session.session_id]["mode"] == "workspace"
+            assert any(sid == session.session_id for sid, _ in sink.config_updates)
             forked = await connection.fork_session(
                 cwd=str(tmp_path.resolve()),
                 session_id=session.session_id,
@@ -722,6 +751,9 @@ async def test_acp_stdio_delegates_image_and_two_turns_to_authenticated_run_api(
             )
             assert loaded.modes is not None
             assert loaded.modes.current_mode_id == "workspace"
+            assert {item.id: item.current_value for item in loaded.config_options or []}[
+                "model"
+            ] == "fixture-model"
             assert state["sessions"][session.session_id]["model"] == "fixture-model"
             third = await connection.prompt(
                 session_id=session.session_id, prompt=[text_block("Continue after restart.")]
