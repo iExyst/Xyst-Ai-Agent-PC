@@ -313,6 +313,8 @@ def python_notice_source_errors(root: Path) -> list[str]:
         ("Pillow", "LICENSE"),
         ("playwright", "LICENSE"),
         ("agent-client-protocol", "LICENSE"),
+        ("PyYAML", "LICENSE"),
+        ("uritemplate", "LICENSE"),
     )
     for package_name, license_filename in targets:
         try:

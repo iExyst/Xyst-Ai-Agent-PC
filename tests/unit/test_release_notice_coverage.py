@@ -215,6 +215,8 @@ def test_python_notice_source_check_rejects_changed_pillow_license_text(
                 "Pillow",
                 "playwright",
                 "agent-client-protocol",
+                "PyYAML",
+                "uritemplate",
             )
         },
     )

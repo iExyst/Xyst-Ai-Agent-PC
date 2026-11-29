@@ -328,6 +328,15 @@ SOFTWARE.
 ### 4. Python (locked development environment) — Apache Software License; GNU General Public License v2 (GPLv2)
 
 **Packages:** `pyinstaller-hooks-contrib@2026.9`, `uritemplate@4.2.0` (Apache-2.0 alternative; BSD-3-Clause text follows)
+**Verified source file:** `uritemplate-4.2.0.dist-info/licenses/LICENSE` (SHA-256 `3cfc9f01cdeec92900f228cf5677ffa57e7ed304c4263532bcad9cbd9969e46c`).
+
+
+```text
+This software is made available under the terms of *either* of the licenses
+found in LICENSE.APACHE or LICENSE.BSD. Contributions to uritemplate are
+made under the terms of *both* these licenses.
+```
+
 
 ```text
 ============================================
@@ -4145,6 +4154,8 @@ SOFTWARE.
 ### 59. Python (locked development environment) — MIT License
 
 **Packages:** `PyYAML@6.0.3`
+**Verified source file:** `pyyaml-6.0.3.dist-info/licenses/LICENSE` (SHA-256 `8d3928f9dc4490fd635707cb88eb26bd764102a7282954307d3e5167a577e8a4`).
+
 
 ```text
 Copyright (c) 2017-2021 Ingy döt Net
