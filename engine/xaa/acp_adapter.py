@@ -40,6 +40,7 @@ from acp.schema import (
     Implementation,
     ListSessionsResponse,
     PromptCapabilities,
+    ResumeSessionResponse,
     SessionCapabilities,
     SessionCloseCapabilities,
     SessionConfigOptionBoolean,
@@ -526,6 +527,23 @@ class XaaAcpAgent:
             )
         except httpx.HTTPError as exc:
             raise RequestError(-32000, "Cannot load session from the local X.A.A. API.") from exc
+
+    async def resume_session(
+        self,
+        cwd: str,
+        session_id: str,
+        mcp_servers: list[Any] | None = None,
+        **kwargs: Any,
+    ) -> ResumeSessionResponse:
+        """Reattach to a saved session using the same workspace and grant checks as load."""
+        loaded = await self.load_session(
+            cwd=cwd, session_id=session_id, mcp_servers=mcp_servers, **kwargs
+        )
+        return ResumeSessionResponse(
+            models=loaded.models,
+            modes=loaded.modes,
+            config_options=loaded.config_options,
+        )
 
     async def list_sessions(
         self, cursor: str | None = None, cwd: str | None = None, **kwargs: Any

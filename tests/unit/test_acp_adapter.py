@@ -746,6 +746,23 @@ async def test_acp_stdio_delegates_image_and_two_turns_to_authenticated_run_api(
             assert initialized.agent_capabilities.load_session is True
             listed = await connection.list_sessions(cwd=str(tmp_path.resolve()))
             assert [item.session_id for item in listed.sessions] == [session.session_id]
+            resumed = await connection._conn.send_request(
+                "session/resume",
+                {
+                    "cwd": str(tmp_path.resolve()),
+                    "sessionId": session.session_id,
+                    "mcpServers": [],
+                },
+            )
+            assert resumed["models"]["currentModelId"] == "fixture-model"
+            assert resumed["modes"]["currentModeId"] == "workspace"
+            assert {item["id"]: item["currentValue"] for item in resumed["configOptions"]} == {
+                "model": "fixture-model",
+                "mode": "workspace",
+            }
+            assert [text for sid, text in replay_sink.updates if sid == session.session_id] == [
+                item["content"] for item in state["sessions"][session.session_id]["messages"]
+            ]
             loaded = await connection.load_session(
                 cwd=str(tmp_path.resolve()), session_id=session.session_id, mcp_servers=[]
             )
@@ -798,13 +815,15 @@ async def test_acp_stdio_delegates_image_and_two_turns_to_authenticated_run_api(
             "[Image attachment (image/png) was supplied to this run; "
             "it is not included in later ACP turn context. Resend it for visual follow-up.]"
         )
-        assert [text for _, text in replay_sink.updates] == [
+        replayed_transcript = [
             image_turn_note,
             "Fixture answer for run-1",
             "Now summarize that again.",
             "Fixture answer for run-2",
-            "Fixture answer for run-3",
         ]
+        assert [text for _, text in replay_sink.updates] == (
+            replayed_transcript + replayed_transcript + ["Fixture answer for run-3"]
+        )
 
         assert first.stop_reason == "end_turn"
         assert second.stop_reason == "end_turn"
