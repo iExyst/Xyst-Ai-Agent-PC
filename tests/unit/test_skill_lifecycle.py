@@ -1,3 +1,5 @@
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
@@ -5,6 +7,7 @@ from test_skill_evaluations import draft, review, trial
 from xaa.api.app import create_app
 from xaa.providers.lm_studio import LMStudioProvider
 from xaa.runtime.coordinator import Coordinator
+from xaa.storage.memory import MemoryStore
 from xaa.storage.restore import restore_database
 from xaa.storage.runs import DATABASE_SCHEMA_VERSION, RunStore
 from xaa.storage.skills import (
@@ -133,6 +136,92 @@ async def test_activate_upgrade_rollback_deprecate_and_snapshot_persistence(work
     finally:
         await provider.close()
     assert store.get_run(queued["id"])["state"] == "verifying"
+
+
+async def test_active_verified_procedure_reuses_saved_preference_in_coordinator(
+    workspace_tmp_path,
+):
+    store = RunStore(workspace_tmp_path / "active-procedure-memory.sqlite3")
+    skills = SkillStore(store)
+    procedure = skills.create(
+        draft("When asked to apply the saved response style, answer with exactly: CALM")
+    )
+    await evaluated(store, skills, procedure, 1)
+    activated = skills.decide_lifecycle(
+        procedure["id"], decision(skills.get(procedure["id"]), "activate", 1)
+    )
+    assert activated["active_version"] == 1
+    preference = MemoryStore(store).save_preference(
+        "local-user", "For writing style requests, keep the response calm and concise."
+    )
+    run = store.create_run(
+        objective="Apply my saved writing style preference.",
+        acceptance_criteria=["Use the saved response style."],
+        workspace=None,
+        mode="observe",
+        model="fixture",
+        procedure_trial={"skill_id": procedure["id"], "version": 1, "purpose": "active_use"},
+    )
+
+    class ReuseProvider(LMStudioProvider):
+        async def diagnose_tools(self, model, *, request=None):
+            return True
+
+        async def chat(self, *, model, messages, tools=None):
+            if messages[-1]["role"] == "user":
+                assert any(preference["content"] in str(item.get("content")) for item in messages)
+                view = next(
+                    item["function"]
+                    for item in tools
+                    if item["function"]["name"] == "procedure_view"
+                )
+                assert view["parameters"]["properties"] == {}
+                assert view["parameters"]["additionalProperties"] is False
+                return {
+                    "choices": [
+                        {
+                            "message": {
+                                "role": "assistant",
+                                "tool_calls": [
+                                    {
+                                        "id": "active-procedure-view",
+                                        "type": "function",
+                                        "function": {"name": "procedure_view", "arguments": "{}"},
+                                    }
+                                ],
+                            }
+                        }
+                    ]
+                }
+            assert messages[-1]["role"] == "tool"
+            assert (
+                json.loads(messages[-1]["content"])["content"]
+                == skills.version(procedure["id"], 1)["content"]
+            )
+            return {"choices": [{"message": {"role": "assistant", "content": "CALM"}}]}
+
+    provider = ReuseProvider()
+    try:
+        await Coordinator(store, provider).execute(run["id"])
+    finally:
+        await provider.close()
+
+    saved = store.get_run(run["id"])
+    assert saved is not None and saved["state"] == "verifying"
+    assert saved["procedure_trial"]["purpose"] == "active_use"
+    assert saved["procedure_trial"]["snapshot_sha256"]
+    assert store.conversation_messages(run["id"])[-1]["content"] == "CALM"
+    recalled = [
+        event for event in store.list_events(run["id"]) if event["event_type"] == "memory.recalled"
+    ]
+    assert len(recalled) == 1 and recalled[0]["payload"]["ids"] == [preference["id"]]
+    loaded = [
+        event
+        for event in store.list_events(run["id"])
+        if event["event_type"] == "procedure.context_loaded"
+    ]
+    assert len(loaded) == 1 and loaded[0]["payload"]["version"] == 1
+    assert not store.unresolved_tool_calls(run["id"])
 
 
 async def test_lifecycle_api_is_authenticated_and_active_delete_is_conflict(workspace_tmp_path):
