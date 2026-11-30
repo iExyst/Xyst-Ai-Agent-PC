@@ -1191,3 +1191,52 @@ def test_schema_forty_seven_adds_durable_a2a_push_tables(workspace_tmp_path):
         )
         assert connection.execute("PRAGMA user_version").fetchone()[0] == 48
         assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+
+
+def test_schema_forty_seven_adds_a2a_cancellation_state_without_losing_outbound_tasks(
+    workspace_tmp_path,
+):
+    database = workspace_tmp_path / "schema-forty-seven-a2a-cancellation.sqlite3"
+    store = RunStore(database)
+    created_at = utc_now()
+    with store.connection() as connection:
+        connection.execute(
+            "INSERT INTO a2a_outbound_peers(id,name,agent_card_url,created_at) "
+            "VALUES('peer-1','Legacy peer','https://peer.example/agent.json',?)",
+            (created_at,),
+        )
+        connection.execute(
+            "INSERT INTO a2a_outbound_tasks(id,peer_id,idempotency_key,payload_digest,message_id,"
+            "state,remote_task_id,remote_context_id,remote_task_json,last_error,created_at,updated_at) "
+            "VALUES('task-1','peer-1','request-1',?,'message-1','sent','remote-1','context-1',?,"
+            "NULL,?,?)",
+            (
+                "a" * 64,
+                json.dumps({"id": "remote-1", "status": {"state": "TASK_STATE_WORKING"}}),
+                created_at,
+                created_at,
+            ),
+        )
+        connection.execute("ALTER TABLE a2a_outbound_tasks DROP COLUMN cancel_error")
+        connection.execute("ALTER TABLE a2a_outbound_tasks DROP COLUMN cancel_state")
+        connection.execute("PRAGMA user_version=47")
+
+    migrated = RunStore(database)
+    with migrated.connection() as connection:
+        task = connection.execute("SELECT * FROM a2a_outbound_tasks WHERE id='task-1'").fetchone()
+        assert task is not None
+        assert task["peer_id"] == "peer-1"
+        assert task["idempotency_key"] == "request-1"
+        assert task["payload_digest"] == "a" * 64
+        assert task["state"] == "sent"
+        assert task["remote_task_id"] == "remote-1"
+        assert task["remote_context_id"] == "context-1"
+        assert json.loads(task["remote_task_json"]) == {
+            "id": "remote-1",
+            "status": {"state": "TASK_STATE_WORKING"},
+        }
+        assert task["cancel_state"] == "not_requested"
+        assert task["cancel_error"] is None
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == DATABASE_SCHEMA_VERSION
+        assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
