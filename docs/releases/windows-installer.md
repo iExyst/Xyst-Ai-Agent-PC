@@ -1,4 +1,4 @@
-# Exact-head unsigned installer acceptance (2026-11-29)
+# Exact-head unsigned installer acceptance (2026-11-30)
 
 ## Current-code clean-runner acceptance (2026-11-30)
 
