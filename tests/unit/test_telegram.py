@@ -1,5 +1,7 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from threading import Barrier
 
 import httpx
 from fastapi.testclient import TestClient
@@ -407,6 +409,49 @@ def test_delivery_outbox_claims_once_and_persists_reply_to_session(
         ).fetchone()
     assert tuple(recorded_delivery) == ("sent", 88)
     assert tuple(reply) == ("assistant", "A grounded final answer.")
+
+
+def test_concurrent_delivery_workers_claim_a_reply_once(workspace_tmp_path: Path) -> None:
+    runs = RunStore(workspace_tmp_path / "telegram-concurrent-delivery.sqlite3")
+    channel = TelegramStore(runs)
+    pair_user(channel)
+    queued = channel.process_update(
+        IDENTITY, private_update(2, 123, "Tell me a fact"), model="fixture/model"
+    )
+    run_id = str(queued["run_id"])
+    with runs.connection() as connection:
+        connection.execute(
+            "UPDATE runs SET state='completed',updated_at=? WHERE id=?", (utc_now(), run_id)
+        )
+        RunStore.record_event(
+            connection,
+            run_id,
+            "model.message",
+            {"message": {"role": "assistant", "content": "A grounded final answer."}},
+        )
+
+    workers = [TelegramStore(RunStore(runs.path)) for _ in range(2)]
+    barrier = Barrier(3)
+
+    def claim(worker: TelegramStore):
+        barrier.wait(timeout=5)
+        return worker.claim_delivery(IDENTITY.account_id)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(claim, worker) for worker in workers]
+        barrier.wait(timeout=5)
+        claims = [future.result(timeout=10) for future in futures]
+
+    deliveries = [delivery for delivery in claims if delivery is not None]
+    assert len(deliveries) == 1
+    assert deliveries[0]["update_id"] == 2
+    assert deliveries[0]["text"] == "A grounded final answer."
+    with runs.connection() as connection:
+        state = connection.execute(
+            "SELECT delivery_state FROM telegram_updates WHERE account_id=? AND update_id=2",
+            (IDENTITY.account_id,),
+        ).fetchone()[0]
+    assert state == "sending"
 
 
 def test_unknown_delivery_is_never_automatically_retried(workspace_tmp_path: Path) -> None:

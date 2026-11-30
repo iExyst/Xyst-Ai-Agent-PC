@@ -1,3 +1,7 @@
+## Prevent concurrent duplicate Telegram reply claims (2026-11-30)
+
+Added a two-worker regression using independent Telegram stores racing to claim one completed reply. The transactional outbox grants one worker the `sending` claim and leaves the other with no delivery; no Telegram API call or external message is made. The full `tests/unit/test_telegram.py` module passes (**40 tests**); Ruff, formatting, and `git diff --check` pass. Five additional isolated race repetitions passed. This strengthens local duplicate-send admission only; remote acknowledgements remain at-least-once/unknown-outcome cases and live Telegram interoperability remains open.
+
 ## Reject concurrent schedule idempotency key reuse (2026-11-30)
 
 Added concurrent schedule idempotency coverage at both storage and authenticated API boundaries. Different payloads reusing one key persist one schedule and reject the conflict; identical requests from two app instances both return the same schedule ID and persist one schedule. The full `tests/unit/test_schedules.py` module passes (**22 tests**); Ruff, formatting, and `git diff --check` pass. The storage race passed ten isolated repetitions and the API race passed five. External notification delivery remains a separate gap, so Phase 8 stays partial.

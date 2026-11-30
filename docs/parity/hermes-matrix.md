@@ -1,3 +1,7 @@
+## Prevent concurrent duplicate Telegram reply claims (2026-11-30)
+
+Two independent Telegram workers racing on a completed reply produce one durable `sending` claim (`tests/unit/test_telegram.py`, **40 tests passed**; race repeated five times). No external API was contacted. This adds local duplicate-claim evidence, but does not establish Telegram service interoperability or remote deduplication; channel parity remains partial.
+
 ## Reject concurrent schedule idempotency key reuse (2026-11-30)
 
 Concurrent schedule requests reusing one idempotency key with different payloads persist one schedule and reject the conflict; identical authenticated requests from two app instances return the same schedule ID and persist one schedule (`tests/unit/test_schedules.py`, **22 tests passed**; storage race passed ten repetitions and API race five). This is local API/storage evidence; external notification delivery remains open, so scheduled-work parity remains partial.
