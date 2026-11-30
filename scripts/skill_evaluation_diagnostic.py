@@ -70,7 +70,25 @@ async def main() -> None:
             await Coordinator(store, provider).execute(run["id"])
             saved = store.get_run(run["id"])
             assert saved is not None
-            final = store.conversation_messages(run["id"])[-1].get("content") or ""
+            messages = store.conversation_messages(run["id"])
+            if saved["state"] != "verifying" or not messages:
+                events = store.list_events(run["id"])
+                admission_failures = [
+                    event["payload"]
+                    for event in events
+                    if event["event_type"] == "context.admission_failed"
+                ]
+                report["blocked_run"] = {
+                    "run_id": run["id"],
+                    "case": case,
+                    "state": saved["state"],
+                    "context_admission_failures": admission_failures,
+                    "assistant_message_persisted": bool(messages),
+                }
+                raise RuntimeError(
+                    f"Real-model trial stopped in {saved['state']} before producing an assistant message"
+                )
+            final = messages[-1].get("content") or ""
             assert saved["state"] == "verifying" and code in final and label in final
             assert fixture.read_bytes() == raw and fixture.stat().st_mtime_ns == stamp
             await review_run(

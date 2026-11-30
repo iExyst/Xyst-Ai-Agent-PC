@@ -1,3 +1,7 @@
+## Record the deferred real-model procedure evaluation gate (2026-11-30)
+
+Two local runs of the real-model procedure evaluation fixture using the installed Qwen 3.5 9B model stopped before tool execution because LM Studio reported one more prompt token than its SDK pre-count (2,380/2,381 and 2,385/2,386). The provider discarded both responses and blocked the runs. No evaluation, activation, or successful model-mediated procedure reuse is claimed. Reports: [first attempt](../../.acceptance/e41ac740-949f-4d7b-8d65-540b505dfa82/report.json), [controlled retry](../../.acceptance/8828f04c-6c0c-4611-a596-4a5f2fd08382/report.json). The prompt-count safeguard remains fail-closed pending investigation; memory/skills parity stays partial.
+
 ## Prevent concurrent duplicate Telegram reply claims (2026-11-30)
 
 Two independent Telegram workers racing on a completed reply produce one durable `sending` claim (`tests/unit/test_telegram.py`, **40 tests passed**; race repeated five times). No external API was contacted. This adds local duplicate-claim evidence, but does not establish Telegram service interoperability or remote deduplication; channel parity remains partial.
