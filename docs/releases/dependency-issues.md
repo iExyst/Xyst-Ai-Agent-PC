@@ -1,5 +1,9 @@
 # Dependency issues
 
+## Re-audit current locked dependencies (2026-11-30)
+
+`uv audit --locked --output-format json` reports zero vulnerabilities and adverse statuses across 81 audited Python packages. `npm audit --json` reports zero findings across 95 dependencies. Cargo Audit reports zero vulnerabilities across the 411-package desktop lock, both unfiltered and filtered to `x86_64-pc-windows-msvc`. The advisory database used by this run was updated `2026-11-29T23:07:58+01:00`. It retains informational unmaintained advisories for `chrono` and `proc-macro-error` and an unsoundness advisory for `glib`; `cargo tree --locked --target x86_64-pc-windows-msvc -i` confirms no Windows-target dependents for these crates. Raw JSON and stderr are preserved under `.acceptance/dependency-security-20261130/`. These scans cover locked-package advisory data, not complete source review, license compatibility or legal approval.
+
 ## OpenAPI generator development dependency
 
 A 2026-11-03 audit reported GHSA-g3hv-75wg-m249 through `openapi-typescript@7.13.0` → `@redocly/openapi-core@1.34.23` → `minimatch@5.1.9`. An override to `@redocly/openapi-core@2.73.0` made that audit clean but broke schema generation with `ERR_PACKAGE_PATH_NOT_EXPORTED` for `./lib/ref-utils.js`, so it was reverted.
