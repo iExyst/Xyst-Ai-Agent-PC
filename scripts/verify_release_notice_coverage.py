@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.metadata
 import json
 import re
@@ -296,9 +297,118 @@ def pdfium_notice_source_errors(root: Path) -> list[str]:
 
 def normalize_license_text(value: str) -> str:
     """Normalize license text for the whitespace used by Markdown fences."""
-    return "\n".join(
+    lines = [
         line.rstrip(" \t") for line in value.replace("\r\n", "\n").replace("\r", "\n").splitlines()
-    ).rstrip("\n")
+    ]
+    while lines and not lines[0]:
+        lines.pop(0)
+    if lines:
+        lines[0] = lines[0].lstrip(" \t")
+    while lines and not lines[-1]:
+        lines.pop()
+    return "\n".join(lines)
+
+
+def cargo_notice_source_errors(root: Path) -> list[str]:
+    """Verify captured upstream license texts for Windows crates missing archive copies."""
+    evidence_root = root / "docs/releases/evidence/cargo-license-sources"
+    manifest_path = evidence_root / "manifest.json"
+    notice_path = root / "docs/releases/THIRD_PARTY_NOTICES.md"
+    lock_path = root / "apps/desktop/src-tauri/Cargo.lock"
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        lock = tomllib.loads(lock_path.read_text(encoding="utf-8"))
+        notice = notice_path.read_text(encoding="utf-8")
+    except (OSError, json.JSONDecodeError, tomllib.TOMLDecodeError) as exc:
+        return [f"Cargo license evidence could not be read: {exc}."]
+
+    packages = manifest.get("packages")
+    if not isinstance(packages, list):
+        return ["Cargo license evidence manifest has no package list."]
+    expected = {
+        "alloc-stdlib",
+        "selectors",
+        "tauri-plugin",
+        "webview2-com",
+        "webview2-com-macros",
+        "webview2-com-sys",
+    }
+    by_name = {
+        (str(item.get("name")), str(item.get("version"))): item
+        for item in packages
+        if isinstance(item, dict)
+    }
+    errors: list[str] = []
+    if len(by_name) != len(packages):
+        errors.append("Cargo license evidence manifest contains duplicate package/version entries.")
+    found = {name for name, _version in by_name}
+    if found != expected:
+        errors.append(
+            "Cargo license evidence must cover exactly the six documented archive omissions."
+        )
+    lock_packages = {
+        (str(item.get("name")), str(item.get("version"))): item for item in lock.get("package", [])
+    }
+    section_pattern = re.compile(r"(?ms)^### ([^\n]+)\n(.*?)(?=^### |\Z)")
+    sections = list(section_pattern.finditer(notice))
+    for (name, version), item in sorted(by_name.items()):
+        package_id = f"{name}@{version}"
+        locked = lock_packages.get((name, version))
+        if locked is None or locked.get("checksum") != item.get("cargo_lock_sha256"):
+            errors.append(
+                f"Cargo license evidence checksum does not match Cargo.lock for {package_id}."
+            )
+        if item.get("archive_license_files") != []:
+            errors.append(
+                f"Cargo license evidence no longer records an archive omission for {package_id}."
+            )
+        refs = [
+            section
+            for section in sections
+            if f"`{package_id}`" in section.group(2).split("```", 1)[0]
+        ]
+        source_files = item.get("license_texts", [])
+        if not refs:
+            errors.append(f"Third-party notices do not attribute {package_id}.")
+            continue
+        if not isinstance(source_files, list) or not source_files:
+            errors.append(f"Cargo license evidence has no source texts for {package_id}.")
+            continue
+        for source in source_files:
+            relative = source.get("path") if isinstance(source, dict) else None
+            if not isinstance(relative, str):
+                errors.append(
+                    f"Cargo license evidence has an invalid source path for {package_id}."
+                )
+                continue
+            source_path = evidence_root / relative
+            if not source_path.resolve().is_relative_to(evidence_root.resolve()):
+                errors.append(f"Cargo license evidence path escapes its directory: {relative}.")
+                continue
+            try:
+                raw = source_path.read_bytes()
+                text_value = raw.decode("utf-8")
+            except (OSError, UnicodeDecodeError) as exc:
+                errors.append(f"Cargo license source {relative} is unavailable: {exc}.")
+                continue
+            if hashlib.sha256(raw).hexdigest() != source.get("sha256"):
+                errors.append(f"Cargo license source hash does not match its manifest: {relative}.")
+                continue
+            normalized_source = normalize_license_text(text_value)
+            matched = False
+            for section in refs:
+                body = section.group(2)
+                for block in re.findall(r"```text\n(.*?)\n```", body, re.DOTALL):
+                    if normalize_license_text(block) == normalized_source:
+                        matched = True
+                        break
+                if matched:
+                    break
+            if not matched:
+                errors.append(
+                    f"Third-party notices do not reproduce {relative} under {package_id}'s attribution."
+                )
+    return errors
 
 
 def python_notice_source_errors(root: Path) -> list[str]:
@@ -725,6 +835,7 @@ def main() -> int:
     errors.extend(python_notice_source_errors(root))
     errors.extend(npm_notice_source_errors(root))
     errors.extend(audio_dependency_notice_source_errors(root))
+    errors.extend(cargo_notice_source_errors(root))
     for ecosystem, packages in expected_inventory.items():
         missing_rows, stale_rows = inventory_set_mismatches(ecosystem, packages, inventory)
         if missing_rows:
@@ -766,7 +877,7 @@ def main() -> int:
         + ", ".join(f"{ecosystem}={len(packages)}" for ecosystem, packages in expected.items())
     )
     print(
-        "This check compares PDFium, selected Python runtime/build, npm runtime, and audio license and component-attribution text with locked package sources; it does not verify other license texts or legal completeness."
+        "This check compares captured Cargo, PDFium, selected Python runtime/build, npm runtime, and audio license and component-attribution text with locked package sources; it does not verify other license texts or legal completeness."
     )
     print(
         "Release inventory exactly matches its resolution sources: "

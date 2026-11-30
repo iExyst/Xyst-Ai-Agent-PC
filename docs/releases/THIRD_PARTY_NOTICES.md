@@ -8,6 +8,8 @@ On 2026-11-29, the PDFium wheel bundle was consolidated to one package-attribute
 
 **This is a provisional third-party notice file, not release approval.** X.A.A. source is licensed under MIT in the root LICENSE; this third-party notice draft remains provisional. Six Windows-target Cargo crate archives omit license files; their declared license texts are represented from exact upstream revisions or Mozilla’s official MPL text in the source-archive notes below. The unsigned installer stages this file with the dependency inventory and release notes; install acceptance checks each document against its manifest hash. Review package-specific exceptions and copyright notices before distribution.
 
+The six Cargo archive omissions are also captured in `evidence/cargo-license-sources/manifest.json` with upstream source revisions and SHA-256 hashes. The release coverage checker compares those hashes with the source snapshots, each package checksum with `Cargo.lock`, and normalized source text with notices attributed to each package. This reproducibility check does not establish legal completeness or suitability.
+
 Python development tools are included because they are present in the locked development environment; this may overinclude tools absent from the installed product. The npm list is runtime-only. Rust entries are filtered for `x86_64-pc-windows-msvc`. The comprehensive lockfile inventory is in [`dependency-inventory.md`](dependency-inventory.md).
 
 ## Additional Windows installer build asset

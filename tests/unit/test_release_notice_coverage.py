@@ -1,4 +1,5 @@
 import importlib.metadata
+import shutil
 from pathlib import Path
 from runpy import run_path
 
@@ -14,6 +15,7 @@ npm_notice_source_errors = run_path(str(_SCRIPT))["npm_notice_source_errors"]
 audio_dependency_notice_source_errors = run_path(str(_SCRIPT))[
     "audio_dependency_notice_source_errors"
 ]
+cargo_notice_source_errors = run_path(str(_SCRIPT))["cargo_notice_source_errors"]
 project_license_inventory_errors = run_path(str(_SCRIPT))["project_license_inventory_errors"]
 inventory_metadata_errors = run_path(str(_SCRIPT))["inventory_metadata_errors"]
 inventory_set_mismatches = run_path(str(_SCRIPT))["inventory_set_mismatches"]
@@ -240,6 +242,45 @@ def test_audio_dependency_notice_text_matches_locked_wheel_sources():
     root = _SCRIPT.parents[1]
 
     assert audio_dependency_notice_source_errors(root) == []
+
+
+def test_cargo_notice_text_matches_captured_source_snapshots():
+    root = _SCRIPT.parents[1]
+
+    assert cargo_notice_source_errors(root) == []
+
+
+def test_cargo_notice_source_check_rejects_changed_notice_text(workspace_tmp_path: Path):
+    source_root = _SCRIPT.parents[1]
+    root = workspace_tmp_path / "cargo-notice"
+    shutil.copytree(
+        source_root / "docs/releases/evidence/cargo-license-sources",
+        root / "docs/releases/evidence/cargo-license-sources",
+    )
+    (root / "docs/releases").mkdir(parents=True, exist_ok=True)
+    shutil.copy2(
+        source_root / "docs/releases/THIRD_PARTY_NOTICES.md",
+        root / "docs/releases/THIRD_PARTY_NOTICES.md",
+    )
+    (root / "apps/desktop/src-tauri").mkdir(parents=True)
+    shutil.copy2(
+        source_root / "apps/desktop/src-tauri/Cargo.lock",
+        root / "apps/desktop/src-tauri/Cargo.lock",
+    )
+    notice = root / "docs/releases/THIRD_PARTY_NOTICES.md"
+    text = notice.read_text(encoding="utf-8")
+    start = text.index("### 232.")
+    end = text.index("### 233.", start)
+    section = text[start:end]
+    original = '1.1. "Contributor"'
+    assert section.count(original) == 1
+    edited = section.replace(original, '1.1. "Changed contributor"', 1)
+    notice.write_text(text[:start] + edited + text[end:], encoding="utf-8")
+
+    errors = cargo_notice_source_errors(root)
+
+    assert len(errors) == 1
+    assert "selectors-0.38.0-MPL-2.0.txt" in errors[0]
 
 
 def test_npm_notice_source_check_rejects_changed_license_text(
