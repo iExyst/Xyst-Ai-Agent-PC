@@ -364,14 +364,9 @@ class RunStore:
                 )
             connection.execute("PRAGMA journal_mode=WAL")
             connection.execute("PRAGMA foreign_keys=ON")
-            current_run_columns = {
-                row["name"] for row in connection.execute("PRAGMA table_info(runs)").fetchall()
-            }
-            if current_run_columns and "lease_owner" not in current_run_columns:
-                connection.execute("ALTER TABLE runs ADD COLUMN lease_owner TEXT")
-                connection.execute("ALTER TABLE runs ADD COLUMN lease_expires_at TEXT")
             connection.executescript(
                 """
+                BEGIN IMMEDIATE;
                 CREATE TABLE IF NOT EXISTS runs (
                     id TEXT PRIMARY KEY,
                     objective TEXT NOT NULL,
@@ -908,7 +903,12 @@ class RunStore:
                 );
                 """
             )
-            connection.execute("BEGIN IMMEDIATE")
+            current_run_columns = {
+                row["name"] for row in connection.execute("PRAGMA table_info(runs)").fetchall()
+            }
+            if current_run_columns and "lease_owner" not in current_run_columns:
+                connection.execute("ALTER TABLE runs ADD COLUMN lease_owner TEXT")
+                connection.execute("ALTER TABLE runs ADD COLUMN lease_expires_at TEXT")
             channel_binding_columns = {
                 row["name"] for row in connection.execute("PRAGMA table_info(channel_bindings)")
             }

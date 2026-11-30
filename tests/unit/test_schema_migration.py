@@ -1,4 +1,5 @@
 import json
+import sqlite3
 
 import pytest
 from xaa.runtime.task_graph import TaskDefinition
@@ -1240,3 +1241,44 @@ def test_schema_forty_seven_adds_a2a_cancellation_state_without_losing_outbound_
         assert connection.execute("PRAGMA user_version").fetchone()[0] == DATABASE_SCHEMA_VERSION
         assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_failed_migration_rolls_back_schema_changes_and_keeps_legacy_version(
+    workspace_tmp_path,
+):
+    database = workspace_tmp_path / "failed-migration-rolls-back.sqlite3"
+    store = RunStore(database)
+    with store.connection() as connection:
+        connection.execute("DROP TABLE docker_sessions")
+        connection.execute("DROP TABLE channel_identity_link_events")
+        connection.execute(
+            "CREATE TABLE channel_identity_link_events("
+            "id TEXT,link_id TEXT,action TEXT,details TEXT,created_at TEXT)"
+        )
+        connection.executemany(
+            "INSERT INTO channel_identity_link_events VALUES(?,?,?,?,?)",
+            [
+                ("duplicate", "link-1", "created", "first", utc_now()),
+                ("duplicate", "link-1", "created", "second", utc_now()),
+            ],
+        )
+        connection.execute("PRAGMA user_version=21")
+
+    with pytest.raises(Exception, match="UNIQUE constraint failed"):
+        RunStore(database)
+
+    connection = sqlite3.connect(database)
+    try:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 21
+        tables = {
+            row[0]
+            for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        assert "docker_sessions" not in tables
+        legacy_rows = connection.execute(
+            "SELECT id,details FROM channel_identity_link_events ORDER BY details"
+        ).fetchall()
+        assert legacy_rows == [("duplicate", "first"), ("duplicate", "second")]
+        assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    finally:
+        connection.close()
