@@ -1,6 +1,6 @@
 ## Reject concurrent schedule idempotency key reuse (2026-11-30)
 
-Added a two-worker storage regression for simultaneous schedule creation requests that reuse one idempotency key with different payloads. Exactly one schedule and request record persist; the losing payload receives the existing key-conflict error. The full `tests/unit/test_schedules.py` module passes (**21 tests**); Ruff, formatting, and `git diff --check` pass. Ten additional isolated repetitions passed. This protects duplicate schedule creation at the storage boundary; API-level concurrent load and external notification delivery remain separate coverage, so Phase 8 stays partial.
+Added concurrent schedule idempotency coverage at both storage and authenticated API boundaries. Different payloads reusing one key persist one schedule and reject the conflict; identical requests from two app instances both return the same schedule ID and persist one schedule. The full `tests/unit/test_schedules.py` module passes (**22 tests**); Ruff, formatting, and `git diff --check` pass. The storage race passed ten isolated repetitions and the API race passed five. External notification delivery remains a separate gap, so Phase 8 stays partial.
 
 ## Verify concurrent schedule occurrence claims (2026-11-30)
 

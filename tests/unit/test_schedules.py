@@ -598,6 +598,61 @@ def test_concurrent_schedule_requests_cannot_reuse_key_for_different_payloads(
     assert request["schedule_id"] == created_ids[0]
 
 
+def test_concurrent_authenticated_schedule_retries_return_one_schedule(
+    workspace_tmp_path: Path,
+) -> None:
+    database = workspace_tmp_path / "concurrent-schedule-api-idempotency.sqlite3"
+    store = RunStore(database)
+    apps = [
+        create_app(ScheduleProvider(), SecretStr(TOKEN), store=RunStore(database)) for _ in range(2)
+    ]
+    with store.connection() as connection:
+        connection.execute(
+            "UPDATE provider_profiles SET selected_model='fixture/model' WHERE id='lm-studio'"
+        )
+    payload = {
+        "objective": "Inspect this workspace",
+        "acceptance_criteria": ["Report evidence"],
+        "workspace": None,
+        "model": "fixture/model",
+        "start_at": "2030-01-02T12:00",
+        "frequency": "once",
+        "timezone": "UTC",
+        "missed_run_policy": "skip",
+        "max_iterations": 4,
+        "max_seconds": 60,
+    }
+    headers = {
+        **HEADERS,
+        "Idempotency-Key": "concurrent-api-schedule-request",
+    }
+    barrier = Barrier(3)
+
+    def post(app) -> tuple[int, dict[str, Any]]:
+        with TestClient(app) as client:
+            barrier.wait(timeout=10)
+            response = client.post("/schedules", headers=headers, json=payload)
+        return response.status_code, response.json()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(post, app) for app in apps]
+        barrier.wait(timeout=10)
+        responses = [future.result(timeout=15) for future in futures]
+
+    assert [status for status, _body in responses] == [201, 201], responses
+    schedule_ids = {body["id"] for _status, body in responses}
+    assert len(schedule_ids) == 1
+    with store.connection() as connection:
+        assert connection.execute("SELECT COUNT(*) FROM schedules").fetchone()[0] == 1
+        assert (
+            connection.execute(
+                "SELECT COUNT(*) FROM idempotent_schedule_requests "
+                "WHERE request_id='concurrent-api-schedule-request'"
+            ).fetchone()[0]
+            == 1
+        )
+
+
 def test_schedule_api_auth_model_selection_workspace_and_pause(
     workspace_tmp_path: Path, monkeypatch
 ) -> None:

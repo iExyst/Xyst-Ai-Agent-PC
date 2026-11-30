@@ -1,6 +1,6 @@
 ## Reject concurrent schedule idempotency key reuse (2026-11-30)
 
-Concurrent schedule requests reusing one idempotency key with different payloads persist one schedule and reject the conflicting payload (`tests/unit/test_schedules.py`, **21 tests passed**; the race passed ten isolated repetitions). This is local storage-boundary evidence; API-level concurrent load and external delivery remain open, so scheduled-work parity remains partial.
+Concurrent schedule requests reusing one idempotency key with different payloads persist one schedule and reject the conflict; identical authenticated requests from two app instances return the same schedule ID and persist one schedule (`tests/unit/test_schedules.py`, **22 tests passed**; storage race passed ten repetitions and API race five). This is local API/storage evidence; external notification delivery remains open, so scheduled-work parity remains partial.
 
 ## Verify concurrent schedule occurrence claims (2026-11-30)
 
