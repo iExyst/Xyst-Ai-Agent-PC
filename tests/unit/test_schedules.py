@@ -550,6 +550,54 @@ def test_concurrent_scheduler_instances_claim_one_due_occurrence(
     assert len(runs) == 1
 
 
+def test_concurrent_schedule_requests_cannot_reuse_key_for_different_payloads(
+    workspace_tmp_path: Path,
+) -> None:
+    database = workspace_tmp_path / "concurrent-schedule-idempotency.sqlite3"
+    store = RunStore(database)
+    barrier = Barrier(3)
+
+    def create(objective: str) -> str:
+        barrier.wait(timeout=5)
+        try:
+            schedule = ScheduleStore(RunStore(database)).create(
+                objective=objective,
+                acceptance_criteria=[],
+                workspace=None,
+                model="fixture/model",
+                start_at=parse_local_time("2030-01-02T12:00"),
+                frequency="once",
+                timezone="UTC",
+                missed_run_policy="skip",
+                max_iterations=4,
+                max_seconds=60,
+                idempotency_key="same-concurrent-key",
+            )
+        except ValueError as exc:
+            assert "already used for a different schedule payload" in str(exc)
+            return "conflict"
+        return str(schedule["id"])
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [
+            pool.submit(create, objective) for objective in ("First payload", "Second payload")
+        ]
+        barrier.wait(timeout=5)
+        results = [future.result(timeout=10) for future in futures]
+
+    assert results.count("conflict") == 1
+    created_ids = [result for result in results if result != "conflict"]
+    assert len(created_ids) == 1
+    with store.connection() as connection:
+        assert connection.execute("SELECT COUNT(*) FROM schedules").fetchone()[0] == 1
+        request = connection.execute(
+            "SELECT payload_digest,schedule_id FROM idempotent_schedule_requests "
+            "WHERE request_id='same-concurrent-key'"
+        ).fetchone()
+    assert request is not None
+    assert request["schedule_id"] == created_ids[0]
+
+
 def test_schedule_api_auth_model_selection_workspace_and_pause(
     workspace_tmp_path: Path, monkeypatch
 ) -> None:
