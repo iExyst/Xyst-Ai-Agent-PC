@@ -1,3 +1,7 @@
+## Recover an SQLite migration after abrupt engine exit (2026-11-30)
+
+A Windows subprocess terminates after the 47→48 migration statements execute but before commit. Reopening the profile recovers the legacy schema and user data, passes integrity checks, and allows a subsequent startup to finish the migration. The migration suite passes (**42 tests**); exact-source Windows workflow [46361871142](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46361871142) passed on `3404a1f5` with **1,973 passed, 51 skipped**, plus official SDK and process-recovery checks. This strengthens database recovery evidence but does not establish machine power-loss behavior or change Hermes capability status.
+
 ## Verify A2A push deduplication after ambiguous timeout (2026-11-30)
 
 The push dispatcher retries an event when its receiver may already have accepted the request but its acknowledgement times out. A regression confirms the retried payload bytes and `Idempotency-Key` are unchanged, then the outbox records success. The focused push suite passes (**11 tests**); exact-source Windows workflow [46359161396](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46359161396) passed on `f703d7ea` with **1,972 passed, 51 skipped**, including official SDK and process-recovery acceptance. External callback interoperability remains open, so channel parity stays partial.
