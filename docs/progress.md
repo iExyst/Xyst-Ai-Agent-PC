@@ -1,6 +1,6 @@
 ## Give A2A push retries a stable delivery key (2026-11-29)
 
-Every durable push outbox row now sends its stable row ID in the HTTP `Idempotency-Key` header on each attempt. A receiver that supports idempotency can recognize a retry after an ambiguous timeout or 5xx response without treating it as a new notification. The existing HTTPS-only, DNS-pinned dispatch policy is unchanged. The focused push suite passes (**10 tests**), Ruff, formatting, and strict Pyright pass. This does not guarantee deduplication by receivers that ignore the header; delivery remains at-least-once and external callback acceptance is still open.
+Every durable push outbox row now sends its stable row ID in the HTTP `Idempotency-Key` header on each attempt. A receiver that supports idempotency can recognize a retry after an ambiguous timeout or 5xx response without treating it as a new notification. The existing HTTPS-only, DNS-pinned dispatch policy is unchanged. The focused push suite passes (**10 tests**), Ruff, formatting, and strict Pyright pass. Exact-source Windows workflow [46354914420](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46354914420) passed on `807f604a`: **1,971 passed, 51 skipped**, and the official A2A SDK plus process-recovery checks passed. Installer, WSL, and Docker jobs were skipped by path rules. This does not guarantee deduplication by receivers that ignore the header; delivery remains at-least-once and external callback acceptance is still open.
 
 ## Cover consecutive A2A schema migration boundaries (2026-11-29)
 

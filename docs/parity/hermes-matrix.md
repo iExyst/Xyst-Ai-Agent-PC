@@ -1,6 +1,6 @@
 ## Give A2A push retries a stable delivery key (2026-11-29)
 
-Each persisted push notification now carries its stable outbox ID as the HTTP `Idempotency-Key` header across bounded retries. This lets compatible receivers deduplicate notifications delivered again after an ambiguous result; it does not guarantee deduplication at receivers that ignore the key. Local push tests, including a five-attempt failure case that checks key stability, pass. External callback delivery remains unverified, so A2A/channel parity stays partial.
+Each persisted push notification now carries its stable outbox ID as the HTTP `Idempotency-Key` header across bounded retries. This lets compatible receivers deduplicate notifications delivered again after an ambiguous result; it does not guarantee deduplication at receivers that ignore the key. Local push tests, including a five-attempt failure case that checks key stability, pass. Exact-source Windows workflow [46354914420](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46354914420) passed on `807f604a` with **1,971 passed, 51 skipped**, including official A2A SDK and process recovery checks. External callback delivery remains unverified, so A2A/channel parity stays partial.
 
 ## Cover consecutive A2A schema migration boundaries (2026-11-29)
 
