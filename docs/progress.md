@@ -1,3 +1,7 @@
+## Verify concurrent schedule occurrence claims (2026-11-30)
+
+Added a two-worker regression with independent scheduler instances polling the same due occurrence. SQLite admission creates one schedule execution and one queued run, and only the winning instance dispatches it. The full `tests/unit/test_schedules.py` module passes (**20 tests**); Ruff, formatting, and `git diff --check` pass. This closes a deterministic duplicate-claim test gap only; restart/daylight-saving behavior is covered separately, external delivery idempotency remains partial, and the Phase 8 gate is not promoted.
+
 ## Recheck current release dependency inventory (2026-11-30)
 
 `uv run python scripts/verify_release_notice_coverage.py` passes against the current lockfiles: the inventory exactly matches **82 Python, 61 npm, and 411 Rust/Cargo packages**, with notice references for all scoped packages (**81 Python, 5 npm, 247 Windows-target Cargo**). This confirms inventory/reference coverage and selected source-text checks; the script does not validate all reproduced license texts, copyright completeness, or legal suitability. The third-party notice file remains provisional and legal review remains open.

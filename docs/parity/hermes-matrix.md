@@ -1,3 +1,7 @@
+## Verify concurrent schedule occurrence claims (2026-11-30)
+
+Two independent scheduler instances polling one due occurrence concurrently produce one durable execution and one queued run, with one dispatch (`tests/unit/test_schedules.py`, **20 tests passed**). This adds local duplicate-claim coverage; restart, timezone, and external delivery behavior still have separate limits, so scheduled-work parity remains partial and no status is promoted.
+
 ## Reconcile conditional skill catalog visibility (2026-11-30)
 
 The coordinator exposes only skills whose declared platform/tool conditions match the current run, including fallback rules. The focused catalog integration test passes (**1 passed, 13 deselected**). This confirms bounded catalog visibility only: it does not select a procedure, authorize tools, or establish full Hermes skill-toolset parity. The relevant Hermes capability remains partial; no status is promoted.

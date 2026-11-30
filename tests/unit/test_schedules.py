@@ -1,5 +1,7 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from threading import Barrier
 from typing import Any, Literal
 
 from fastapi.testclient import TestClient
@@ -509,6 +511,43 @@ def test_missed_daily_occurrences_are_recorded_once_without_duplicate_runs(
     with store.connection() as connection:
         assert connection.execute("SELECT count(*) FROM runs").fetchone()[0] == 0
         assert connection.execute("SELECT count(*) FROM schedule_executions").fetchone()[0] == 1
+
+
+def test_concurrent_scheduler_instances_claim_one_due_occurrence(
+    workspace_tmp_path: Path,
+) -> None:
+    database = workspace_tmp_path / "concurrent-schedulers.sqlite3"
+    store = RunStore(database)
+    schedule = create_schedule(store, start_at="2025-01-01T12:00")
+    submitted: list[str] = []
+    services = [
+        ScheduleService(RunStore(database), submitted.append),
+        ScheduleService(RunStore(database), submitted.append),
+    ]
+    barrier = Barrier(3)
+    now = datetime(2025, 1, 1, 12, 0, 5, tzinfo=UTC)
+
+    def tick(service: ScheduleService) -> list[str]:
+        barrier.wait(timeout=5)
+        return service.tick(now)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(tick, service) for service in services]
+        barrier.wait(timeout=5)
+        results = [future.result(timeout=10) for future in futures]
+
+    claimed = [run_id for result in results for run_id in result]
+    assert len(claimed) == 1
+    assert submitted == claimed
+    with store.connection() as connection:
+        executions = connection.execute(
+            "SELECT occurrence_id,run_id FROM schedule_executions WHERE schedule_id=?",
+            (schedule["id"],),
+        ).fetchall()
+        runs = connection.execute("SELECT id FROM runs").fetchall()
+    assert len(executions) == 1
+    assert executions[0]["run_id"] == claimed[0]
+    assert len(runs) == 1
 
 
 def test_schedule_api_auth_model_selection_workspace_and_pause(
