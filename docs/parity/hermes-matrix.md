@@ -1,6 +1,6 @@
 ## Cover the pre-TLS listener schema boundary (2026-11-29)
 
-A reconstructed schema-44 profile with configured A2A listener settings upgrades with its existing state intact while certificate/key paths default to null; SQLite integrity and foreign-key checks pass. The focused migration module passes (40 tests), with Ruff, formatting and diff checks clean. This adds a synthetic historical starting-version case and does not prove all old profiles or change Hermes capability status.
+A reconstructed schema-44 profile with configured A2A listener settings upgrades with its existing state intact while certificate/key paths default to null; SQLite integrity and foreign-key checks pass. The focused migration module passes (40 tests); exact-source Windows workflow [46350210315](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46350210315) passed on cf498868 with **1,970 passed, 51 skipped**, plus lint, formatting, strict Pyright, contracts, desktop/browser, A2A SDK, and process-recovery checks. Installer, installed migration, WSL and Docker jobs were skipped by path scope. This adds a synthetic historical starting-version case and does not prove all old profiles or change Hermes capability status.
 
 ## Verify the transactional migrator in the installed Windows package (2026-11-29)
 

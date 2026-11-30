@@ -1,6 +1,6 @@
 ## Cover the pre-TLS listener schema boundary (2026-11-29)
 
-Added a reconstructed schema-44 fixture by removing the later A2A listener TLS path columns while retaining a configured listener. Opening it with the current engine preserves enabled state, bind address, port and network setting, adds null certificate/key paths, and passes SQLite integrity and foreign-key checks. The migration module passes (40 tests); Ruff lint/format and diff checks pass. This adds one direct synthetic starting-version case; it is not evidence for every historical user database.
+Added a reconstructed schema-44 fixture by removing the later A2A listener TLS path columns while retaining a configured listener. Opening it with the current engine preserves enabled state, bind address, port and network setting, adds null certificate/key paths, and passes SQLite integrity and foreign-key checks. The migration module passes (40 tests); Ruff lint/format and diff checks pass. Exact-source Windows workflow [46350210315](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46350210315) passed on cf498868: **1,970 passed, 51 skipped** in 751.98 seconds, with lint, formatting, strict Pyright, API contracts, desktop/browser, A2A SDK and process-recovery checks passing. Installer, installed migration, WSL and Docker jobs were skipped by path scope. This adds one direct synthetic starting-version case; it is not evidence for every historical user database.
 
 ## Verify the transactional migrator in the installed Windows package (2026-11-29)
 
