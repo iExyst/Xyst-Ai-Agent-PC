@@ -1,3 +1,7 @@
+## Recheck current release dependency inventory (2026-11-30)
+
+`uv run python scripts/verify_release_notice_coverage.py` passes against the current lockfiles: the inventory exactly matches **82 Python, 61 npm, and 411 Rust/Cargo packages**, with notice references for all scoped packages (**81 Python, 5 npm, 247 Windows-target Cargo**). This confirms inventory/reference coverage and selected source-text checks; the script does not validate all reproduced license texts, copyright completeness, or legal suitability. The third-party notice file remains provisional and legal review remains open.
+
 ## Reconcile conditional skill catalog visibility (2026-11-30)
 
 Corrected the pinned skill inventory: coordinator catalog generation filters declared platform/tool requirements and fallback conditions against the current run's tools/toolsets. The coordinator regression passes (**1 passed, 13 deselected**). Filtering only controls model-visible catalog entries; it does not select procedures or grant authority, and full Hermes conditional-visibility parity remains unverified. No overall goal or Hermes parity status is promoted.
