@@ -1,3 +1,7 @@
+## Reconcile conditional skill catalog visibility (2026-11-30)
+
+Corrected the pinned skill inventory: coordinator catalog generation filters declared platform/tool requirements and fallback conditions against the current run's tools/toolsets. The coordinator regression passes (**1 passed, 13 deselected**). Filtering only controls model-visible catalog entries; it does not select procedures or grant authority, and full Hermes conditional-visibility parity remains unverified. No overall goal or Hermes parity status is promoted.
+
 ## Clarify cross-account Docker admission scope (2026-11-30)
 
 Corrected the Docker session guide to match the Windows global named mutex added for shared-daemon admission. The hosted two-account acceptance verifies lock contention and reacquisition, while end-to-end container inventory and creation from two installed accounts against one shared daemon remain open; external Docker clients bypass X.A.A.'s lock. This documentation correction does not promote Docker or Hermes parity. Exact-head Windows workflow [46367060972](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46367060972) passed on `5772fe58`: **1,974 passed, 51 skipped**; installer, WSL, Docker, and migration jobs were skipped by path filters.

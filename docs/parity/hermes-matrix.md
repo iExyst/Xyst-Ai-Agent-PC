@@ -1,3 +1,7 @@
+## Reconcile conditional skill catalog visibility (2026-11-30)
+
+The coordinator exposes only skills whose declared platform/tool conditions match the current run, including fallback rules. The focused catalog integration test passes (**1 passed, 13 deselected**). This confirms bounded catalog visibility only: it does not select a procedure, authorize tools, or establish full Hermes skill-toolset parity. The relevant Hermes capability remains partial; no status is promoted.
+
 ## Clarify Windows cross-account Docker lock coverage (2026-11-30)
 
 The Windows local-Docker creation lock is a global named mutex shared by cooperating X.A.A. processes across local accounts. Hosted acceptance [46330412888](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46330412888) proves one account blocks and the other acquires after release; it does not run Docker inventory or container creation across two installed accounts against a shared daemon. External clients bypass the lock, and POSIX retains a per-user file lock. Docker execution parity remains partial; no Hermes capability status is promoted.
