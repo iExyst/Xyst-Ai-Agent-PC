@@ -1,6 +1,6 @@
 ## Fence expired specialist leases from dynamic delegation (2026-11-30)
 
-An expired specialist task lease cannot add subtasks, even while the parent run lease is still valid. The regression checks rejection leaves no child and no tool-call record. The focused task-claim suite passes (**24 tests**); Ruff and formatting pass. This adds local fixture evidence for the delegation boundary but does not change the audited Hermes specialist/delegation row, whose parity remains partial pending broader provider reliability and end-to-end acceptance.
+An expired specialist task lease cannot add subtasks, even while the parent run lease is still valid. The regression checks rejection leaves no child and no tool-call record. The focused task-claim suite passes (**24 tests**); exact-source Windows workflow [46364489501](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46364489501) passed with **1,974 passed, 51 skipped**, plus pinned Hermes inventories, SDK interoperability, and recovery checks. This adds local and hosted fixture evidence for the delegation boundary but does not change the audited Hermes specialist/delegation row, whose parity remains partial pending broader provider reliability and end-to-end acceptance.
 
 ## Recover an SQLite migration after abrupt engine exit (2026-11-30)
 
