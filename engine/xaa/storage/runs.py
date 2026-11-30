@@ -1178,6 +1178,9 @@ class RunStore:
         connection = sqlite3.connect(self.path, timeout=10.0)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys=ON")
+        # SQLite's synchronous setting is connection-local. Keep every worker,
+        # API, and recovery connection on the durable WAL commit boundary.
+        connection.execute("PRAGMA synchronous=FULL")
         try:
             with connection:
                 yield connection
