@@ -868,6 +868,18 @@ jobs:
       - name: Verify per-user install as a standard Windows account
         run: ./scripts/installer_standard_user_smoke.ps1
         timeout-minutes: 5
+      - name: Verify cross-account Docker resource admission lock
+        shell: pwsh
+        run: ./scripts/docker_global_budget_windows_acceptance.ps1 -AcceptanceId $env:GITHUB_RUN_ID
+        timeout-minutes: 5
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: docker-cross-user-admission-${{ github.run_id }}
+          path: .acceptance/docker-cross-user-${{ github.run_id }}/
+          if-no-files-found: warn
+          include-hidden-files: true
+          retention-days: 90
       - name: Verify installed backup and restore with data preservation
         run: ./scripts/native_installed_backup_smoke.ps1
         timeout-minutes: 10

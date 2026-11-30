@@ -11,6 +11,7 @@ import pytest
 from xaa.runtime.command_contracts import CommandIntent
 from xaa.runtime.docker_local_transport import DockerLocalTransport
 from xaa.runtime.docker_resource_budget import (
+    docker_budget_lock_name,
     docker_budget_lock_path,
     docker_container_creation_lock,
 )
@@ -108,6 +109,8 @@ async def test_full_global_docker_budget_refuses_before_container_creation(
 def test_docker_creation_lock_path_is_shared_across_data_profiles(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    if os.name == "nt":
+        pytest.skip("Windows uses a global named mutex instead of a per-user lock file.")
     user_data = tmp_path / "user-data"
     monkeypatch.setenv("LOCALAPPDATA", str(user_data))
     monkeypatch.setenv("XAA_DATA_DIR", str(tmp_path / "profile-one"))
@@ -115,6 +118,10 @@ def test_docker_creation_lock_path_is_shared_across_data_profiles(
     monkeypatch.setenv("XAA_DATA_DIR", str(tmp_path / "profile-two"))
 
     assert docker_budget_lock_path() == first == user_data / "XAA" / "docker-resource-budget.lock"
+
+
+def test_windows_docker_creation_lock_has_one_machine_global_identity() -> None:
+    assert docker_budget_lock_name() == r"Global\XAA-Docker-Resource-Budget-v1"
 
 
 @pytest.mark.asyncio
