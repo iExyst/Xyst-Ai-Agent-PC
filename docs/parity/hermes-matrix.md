@@ -1,6 +1,6 @@
-## Cover the pre-TLS listener schema boundary (2026-11-29)
+## Cover consecutive A2A schema migration boundaries (2026-11-29)
 
-A reconstructed schema-44 profile with configured A2A listener settings upgrades with its existing state intact while certificate/key paths default to null; SQLite integrity and foreign-key checks pass. The focused migration module passes (40 tests); exact-source Windows workflow [46350210315](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46350210315) passed on cf498868 with **1,970 passed, 51 skipped**, plus lint, formatting, strict Pyright, contracts, desktop/browser, A2A SDK, and process-recovery checks. Installer, installed migration, WSL and Docker jobs were skipped by path scope. This adds a synthetic historical starting-version case and does not prove all old profiles or change Hermes capability status.
+Synthetic fixtures now cover consecutive upgrade boundaries 44→45, 45→46, 46→47, and 47→48: TLS listener paths, outbound peer/task journals, cancellation outcomes, and push configuration/outbox tables. Existing listener/run/task data survive as applicable, safe defaults are applied, and integrity/foreign-key checks pass. The migration module passes 41 tests. The preceding exact-source Windows workflow [46350210315](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46350210315) passed on cf498868 with 1,970 passed and 51 skipped; the current schema-45/46 fixture expansion is awaiting hosted verification. This does not establish every historical profile or change Hermes capability status.
 
 ## Verify the transactional migrator in the installed Windows package (2026-11-29)
 
@@ -9,10 +9,6 @@ Hosted focused package workflow [46348812525](https://github.com/iExyst/Xyst-Ai-
 ## Make startup schema migrations transactional (2026-11-29)
 
 Schema initialization now holds one immediate transaction from idempotent table creation through incremental migrations and the final schema version update. A forced migration failure rolls all earlier DDL back and retains the original user version and legacy rows. The focused migration suite passes (39 tests); exact-source Windows workflow [46346565551](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46346565551) passed with **1,969 passed, 51 skipped**, plus lint, formatting, strict Pyright, desktop/browser, SDK interoperability, and process-recovery checks. Installer, installed migration, WSL and Docker jobs were skipped by path scope. This strengthens the migration/recovery release evidence; it does not change Hermes capability status or prove power-loss behavior. Historical-profile and installed-package migration coverage remain partial.
-
-## Verify schema-47 A2A outbound-task migration (2026-11-29)
-
-The schema-48 upgrade now has a populated schema-47 fixture for existing A2A outbound tasks. It confirms remote task state and idempotency data survive while cancellation state initializes safely; SQLite integrity and foreign keys pass. Exact-source Windows workflow [46343940682](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46343940682) passed on bde08685 with **1,968 passed, 51 skipped**, including this fixture; installed-package migration, WSL, Docker, and installer jobs were skipped by path scope. This is one additional data-migration slice and does not change any Hermes capability status. Migration from other historical layouts remains partial.
 
 ## Verify bounded Windows audio input through ACP (2026-11-29)
 

@@ -86,6 +86,48 @@ def test_schema_forty_four_preserves_listener_settings_when_adding_tls_paths(
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
 
 
+def test_schema_forty_five_adds_a2a_outbound_tables_without_losing_run_history(
+    workspace_tmp_path,
+):
+    database = workspace_tmp_path / "schema-forty-five-a2a-outbound.sqlite3"
+    store = RunStore(database)
+    run = store.create_run(
+        objective="Preserve run history when adding A2A outbound peers",
+        acceptance_criteria=["Keep existing events"],
+        workspace=None,
+        mode="observe",
+        model=None,
+    )
+    events = store.list_events(run["id"])
+    with store.connection() as connection:
+        connection.execute("DROP TABLE a2a_outbound_tasks")
+        connection.execute("DROP TABLE a2a_outbound_peers")
+        connection.execute("PRAGMA user_version=45")
+
+    migrated = RunStore(database)
+    assert migrated.get_run(run["id"]) == run
+    assert migrated.list_events(run["id"]) == events
+    with migrated.connection() as connection:
+        peer_columns = {
+            row["name"] for row in connection.execute("PRAGMA table_info(a2a_outbound_peers)")
+        }
+        task_columns = {
+            row["name"] for row in connection.execute("PRAGMA table_info(a2a_outbound_tasks)")
+        }
+        assert {"id", "name", "agent_card_url", "created_at"}.issubset(peer_columns)
+        assert {
+            "peer_id",
+            "idempotency_key",
+            "payload_digest",
+            "remote_task_json",
+            "cancel_state",
+            "cancel_error",
+        }.issubset(task_columns)
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == DATABASE_SCHEMA_VERSION
+        assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
 def test_schema_forty_one_adds_original_artifact_filename_without_data_loss(workspace_tmp_path):
     database = workspace_tmp_path / "schema-forty-artifact-filename.sqlite3"
     store = RunStore(database)
@@ -1223,10 +1265,10 @@ def test_schema_forty_seven_adds_durable_a2a_push_tables(workspace_tmp_path):
         assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
 
 
-def test_schema_forty_seven_adds_a2a_cancellation_state_without_losing_outbound_tasks(
+def test_schema_forty_six_adds_a2a_cancellation_state_without_losing_outbound_tasks(
     workspace_tmp_path,
 ):
-    database = workspace_tmp_path / "schema-forty-seven-a2a-cancellation.sqlite3"
+    database = workspace_tmp_path / "schema-forty-six-a2a-cancellation.sqlite3"
     store = RunStore(database)
     created_at = utc_now()
     with store.connection() as connection:
@@ -1249,7 +1291,7 @@ def test_schema_forty_seven_adds_a2a_cancellation_state_without_losing_outbound_
         )
         connection.execute("ALTER TABLE a2a_outbound_tasks DROP COLUMN cancel_error")
         connection.execute("ALTER TABLE a2a_outbound_tasks DROP COLUMN cancel_state")
-        connection.execute("PRAGMA user_version=47")
+        connection.execute("PRAGMA user_version=46")
 
     migrated = RunStore(database)
     with migrated.connection() as connection:
