@@ -1,3 +1,7 @@
+## Verify A2A push deduplication after ambiguous timeout (2026-11-30)
+
+The push dispatcher retries an event when its receiver may already have accepted the request but its acknowledgement times out. A regression confirms the retried payload bytes and `Idempotency-Key` are unchanged, then the outbox records success. The focused push suite passes (**11 tests**); exact-source Windows workflow [46359161396](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46359161396) passed on `f703d7ea` with **1,972 passed, 51 skipped**, including official SDK and process-recovery acceptance. External callback interoperability remains open, so channel parity stays partial.
+
 ## Give A2A push retries a stable delivery key (2026-11-29)
 
 Each persisted push notification now carries its stable outbox ID as the HTTP `Idempotency-Key` header across bounded retries. This lets compatible receivers deduplicate notifications delivered again after an ambiguous result; it does not guarantee deduplication at receivers that ignore the key. Local push tests, including a five-attempt failure case that checks key stability, pass. Exact-source Windows workflow [46354914420](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46354914420) passed on `807f604a` with **1,971 passed, 51 skipped**, including official A2A SDK and process recovery checks. External callback delivery remains unverified, so A2A/channel parity stays partial.
