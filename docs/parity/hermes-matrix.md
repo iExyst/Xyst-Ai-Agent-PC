@@ -1,6 +1,6 @@
 ## Verify schema-47 A2A outbound-task migration (2026-11-29)
 
-The schema-48 upgrade now has a populated schema-47 fixture for existing A2A outbound tasks. It confirms remote task state and idempotency data survive while cancellation state initializes safely; SQLite integrity and foreign keys pass. This is one additional data-migration slice and does not change any Hermes capability status. Migration from other historical layouts remains partial.
+The schema-48 upgrade now has a populated schema-47 fixture for existing A2A outbound tasks. It confirms remote task state and idempotency data survive while cancellation state initializes safely; SQLite integrity and foreign keys pass. Exact-source Windows workflow [46343940682](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46343940682) passed on bde08685 with **1,968 passed, 51 skipped**, including this fixture; installed-package migration, WSL, Docker, and installer jobs were skipped by path scope. This is one additional data-migration slice and does not change any Hermes capability status. Migration from other historical layouts remains partial.
 
 ## Verify bounded Windows audio input through ACP (2026-11-29)
 
