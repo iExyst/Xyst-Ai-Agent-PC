@@ -1,3 +1,7 @@
+## Fence expired specialist leases from dynamic delegation (2026-11-30)
+
+Added a regression proving that an expired specialist task lease cannot extend the saved task graph while the parent run lease remains valid. Delegation is rejected before any child task or tool-call journal entry is created. `tests/unit/test_task_claims.py` passes (**24 tests**); Ruff lint/format and `git diff --check` pass. This strengthens one Phase 4 lease boundary only; the orchestration gate and overall estimate remain unchanged. Hermes capability statuses are unchanged. Exact-source hosted Windows verification is pending. No model inference, external effect, microphone, or provider credential was used.
+
 ## Recover an SQLite migration after abrupt engine exit (2026-11-30)
 
 A subprocess now exits with `os._exit` after schema-48 migration DDL and `user_version` execute but before the connection commits. On reopen, SQLite restores schema 47, leaves both push tables absent, preserves a seeded run and its events, and passes integrity checks; a second engine start then completes the migration to schema 48 without data loss. The migration suite passes (**42 tests**), Ruff and formatting pass, and `git diff --check` is clean. Exact-source Windows workflow [46361871142](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46361871142) passed on `3404a1f5`: **1,973 passed, 51 skipped**, with official A2A SDK and process-recovery checks. This exercises process death, not OS crash or power-loss durability.

@@ -1091,6 +1091,60 @@ def test_dynamic_delegation_cannot_expand_permissions_or_leave_partial_tasks(wor
         )
 
 
+def test_expired_specialist_lease_cannot_extend_task_graph(workspace_tmp_path):
+    runs = RunStore(workspace_tmp_path / "dynamic-delegation-expired-lease.sqlite3")
+    run_id = runs.create_run(
+        objective="Fence dynamic delegation after a specialist lease expires",
+        acceptance_criteria=[],
+        workspace=str(workspace_tmp_path),
+        mode="workspace",
+        model="fixture",
+        max_iterations=8,
+    )["id"]
+    parent = runs.acquire_lease(run_id, "coordinator")
+    tasks = TaskStore(runs)
+    tasks.save_plan(
+        run_id,
+        parent,
+        [TaskDefinition(id="lead", objective="Delegate a follow-up", max_seconds=300)],
+    )
+    claim = tasks.claim_ready(run_id, parent)
+    assert claim is not None
+    with runs.connection() as connection:
+        connection.execute(
+            "UPDATE task_leases SET expires_at='2000-01-01T00:00:00+00:00' WHERE task_id=?",
+            (f"{run_id}:lead",),
+        )
+
+    with pytest.raises(PermissionError, match="saved workspace/read authority"):
+        tasks.delegate_subtasks(
+            run_id,
+            parent,
+            "lead",
+            claim["token"],
+            "expired-delegate-call",
+            "Attempt to extend the plan after the task lease expires",
+            [
+                TaskDefinition(
+                    id="follow-up",
+                    objective="Review the lead task",
+                    max_iterations=1,
+                    max_seconds=30,
+                )
+            ],
+        )
+
+    assert [row["local_id"] for row in tasks.records(run_id)] == ["lead"]
+    with runs.connection() as connection:
+        assert (
+            connection.execute(
+                "SELECT COUNT(*) FROM tool_calls WHERE run_id=? AND provider_call_id=?",
+                (run_id, "expired-delegate-call"),
+            ).fetchone()[0]
+            == 0
+        )
+
+
 @pytest.mark.parametrize(
     "exact_reservations,expected_error",
     [(True, "shared token budget"), (False, "usage is unmeasured")],
