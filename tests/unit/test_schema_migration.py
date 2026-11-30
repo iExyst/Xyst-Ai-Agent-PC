@@ -1,5 +1,9 @@
 import json
+import os
 import sqlite3
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 from xaa.runtime.task_graph import TaskDefinition
@@ -1353,3 +1357,82 @@ def test_failed_migration_rolls_back_schema_changes_and_keeps_legacy_version(
         assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     finally:
         connection.close()
+
+
+def test_process_exit_during_migration_rolls_back_and_allows_retry(workspace_tmp_path):
+    database = workspace_tmp_path / "crashed-migration-rolls-back.sqlite3"
+    store = RunStore(database)
+    run = store.create_run(
+        objective="Preserve data across a process death during schema migration",
+        acceptance_criteria=["Keep the legacy schema intact until migration commits"],
+        workspace=None,
+        mode="observe",
+        model="fixture/model",
+    )
+    original_events = store.list_events(run["id"])
+    with store.connection() as connection:
+        connection.execute("DROP TABLE a2a_push_outbox")
+        connection.execute("DROP TABLE a2a_push_configs")
+        connection.execute("PRAGMA user_version=47")
+
+    crash_script = """
+import os
+import sqlite3
+import sys
+from pathlib import Path
+
+database = Path(sys.argv[1])
+connect = sqlite3.connect
+
+class CrashBeforeCommit(sqlite3.Connection):
+    def execute(self, statement, parameters=(), /):
+        cursor = super().execute(statement, parameters)
+        if statement.replace(' ', '').casefold() == 'pragmauser_version=48':
+            os._exit(73)
+        return cursor
+
+def crash_connect(*args, **kwargs):
+    kwargs['factory'] = CrashBeforeCommit
+    return connect(*args, **kwargs)
+
+sqlite3.connect = crash_connect
+from xaa.storage.runs import RunStore
+RunStore(database)
+raise SystemExit('migration unexpectedly returned before the injected process exit')
+"""
+    engine_root = str(Path(__file__).resolve().parents[1] / "engine")
+    python_path = os.pathsep.join(
+        part for part in (engine_root, os.environ.get("PYTHONPATH", "")) if part
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", crash_script, str(database)],
+        cwd=Path(__file__).resolve().parents[1],
+        env={**os.environ, "PYTHONPATH": python_path},
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 73, result.stderr
+
+    raw = sqlite3.connect(database)
+    try:
+        assert raw.execute("PRAGMA user_version").fetchone()[0] == 47
+        tables = {
+            row[0] for row in raw.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        assert not {"a2a_push_configs", "a2a_push_outbox"} & tables
+        assert raw.execute("SELECT objective FROM runs WHERE id=?", (run["id"],)).fetchone() == (
+            run["objective"],
+        )
+        assert raw.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    finally:
+        raw.close()
+
+    recovered = RunStore(database)
+    assert recovered.get_run(run["id"]) == run
+    assert recovered.list_events(run["id"]) == original_events
+    with recovered.connection() as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == DATABASE_SCHEMA_VERSION
+        assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
