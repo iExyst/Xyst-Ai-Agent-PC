@@ -33,7 +33,36 @@ $report = [ordered]@{
     error = $null
 }
 
-function Quote-PowerShellLiteral([string]$Value) { return "'" + $Value.Replace("'", "''") + "'" }
+function Invoke-TestAccountProbe([string]$Mode) {
+    $start = [Diagnostics.ProcessStartInfo]::new()
+    $start.FileName = $python
+    $start.WorkingDirectory = $env:SystemRoot
+    $start.UseShellExecute = $false
+    $start.LoadUserProfile = $true
+    $start.UserName = $username
+    $start.Domain = $env:COMPUTERNAME
+    $start.Password = $password
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    [void]$start.ArgumentList.Add($probe)
+    [void]$start.ArgumentList.Add($Mode)
+    [void]$start.ArgumentList.Add($pythonModuleRoot)
+    $process = [Diagnostics.Process]::new()
+    $process.StartInfo = $start
+    if (-not $process.Start()) { throw "Could not start the second-account $Mode probe." }
+    $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+    $stderrTask = $process.StandardError.ReadToEndAsync()
+    if (-not $process.WaitForExit(15000)) {
+        $process.Kill($true)
+        $process.WaitForExit()
+        throw "The second-account $Mode probe exceeded 15 seconds."
+    }
+    $stdout = $stdoutTask.GetAwaiter().GetResult().Trim()
+    $stderr = $stderrTask.GetAwaiter().GetResult().Trim()
+    $exitCode = $process.ExitCode
+    $process.Dispose()
+    return [pscustomobject]@{ exit_code = $exitCode; stdout = $stdout; stderr = $stderr }
+}
 
 try {
     New-Item -ItemType Directory -Path $acceptanceRoot | Out-Null
@@ -92,16 +121,9 @@ try {
         throw 'First account did not acquire the global mutex.'
     }
 
-    $stdoutPath = Join-Path $acceptanceRoot 'second-user.stdout.txt'
-    $stderrPath = Join-Path $acceptanceRoot 'second-user.stderr.txt'
-    $pwsh = Join-Path $PSHOME 'pwsh.exe'
-    $payload = "& $(Quote-PowerShellLiteral $python) $(Quote-PowerShellLiteral $probe) try $(Quote-PowerShellLiteral $pythonModuleRoot) 1> $(Quote-PowerShellLiteral $stdoutPath) 2> $(Quote-PowerShellLiteral $stderrPath); exit `$LASTEXITCODE"
-    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($payload))
-    $credential = [PSCredential]::new("$env:COMPUTERNAME\$username", $password)
-    $child = Start-Process -FilePath $pwsh -Credential $credential -LoadUserProfile -ArgumentList @('-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', $encoded) -WorkingDirectory $env:SystemRoot -WindowStyle Hidden -Wait -PassThru
-    if ($child.ExitCode -ne 0) { throw "Second-account mutex probe exited $($child.ExitCode): $(Get-Content -Raw $stderrPath -ErrorAction SilentlyContinue)" }
-    $contender = (Get-Content -LiteralPath $stdoutPath -Raw).Trim()
-    if ($contender -ne 'TIMED_OUT') { throw "Second account did not wait on the first account's Docker admission lock (result: $contender)." }
+    $child = Invoke-TestAccountProbe -Mode 'try'
+    if ($child.exit_code -ne 0) { throw "Second-account mutex probe failed: $($child.stderr)" }
+    if ($child.stdout -ne 'TIMED_OUT') { throw "Second account did not wait on the first account's Docker admission lock (result: $($child.stdout))." }
     $report.cross_user_contender_timed_out = $true
 
     $holder.StandardInput.WriteLine('release')
@@ -109,14 +131,10 @@ try {
     if (-not $released.Wait([TimeSpan]::FromSeconds(10)) -or $released.Result -ne 'RELEASED') {
         throw 'First account did not release the global mutex cleanly.'
     }
-    $retryStdoutPath = Join-Path $acceptanceRoot 'second-user-reacquire.stdout.txt'
-    $retryStderrPath = Join-Path $acceptanceRoot 'second-user-reacquire.stderr.txt'
-    $retryPayload = "& $(Quote-PowerShellLiteral $python) $(Quote-PowerShellLiteral $probe) try $(Quote-PowerShellLiteral $pythonModuleRoot) 1> $(Quote-PowerShellLiteral $retryStdoutPath) 2> $(Quote-PowerShellLiteral $retryStderrPath); exit `$LASTEXITCODE"
-    $retryEncoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($retryPayload))
-    $retry = Start-Process -FilePath $pwsh -Credential $credential -LoadUserProfile -ArgumentList @('-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', $retryEncoded) -WorkingDirectory $env:SystemRoot -WindowStyle Hidden -Wait -PassThru
-    if ($retry.ExitCode -ne 0) { throw "Second-account reacquisition probe exited $($retry.ExitCode)." }
-    if ((Get-Content -LiteralPath $retryStdoutPath -Raw).Trim() -ne 'ACQUIRED') {
-        throw 'Second account did not acquire the released global mutex.'
+    $retry = Invoke-TestAccountProbe -Mode 'try'
+    if ($retry.exit_code -ne 0) { throw "Second-account reacquisition probe failed: $($retry.stderr)" }
+    if ($retry.stdout -ne 'ACQUIRED') {
+        throw "Second account did not acquire the released global mutex (result: $($retry.stdout))."
     }
     $report.released_lock_was_reacquired = $true
     $report.passed = $true
