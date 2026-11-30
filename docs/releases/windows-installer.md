@@ -1,5 +1,9 @@
 # Exact-head unsigned installer acceptance (2026-11-29)
 
+## Current-code clean-runner acceptance (2026-11-30)
+
+Manual exact-head installer workflow [46356606022](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46356606022) passed on `2911db29970a6e67107ff4a49fa97b1ce28835e3`. It built the unsigned 0.1.1 Windows setup (80,146,271 bytes; SHA-256 `165db004ec70aa2442f0a648443b9222bb31bb9cf3cbfc59cb959fb2582f176e`) and passed frozen/installed AppContainer execution, native onboarding and recovery, browser and task-scoped worker acceptance, install/boot/uninstall, 0.1.0 upgrade, standard-user install, cross-account Docker admission, and backup/restore. The manifest binds desktop SHA-256 `c6622b8c77978cfdbd48683e57557fa6b5b4f0a1b3424eee8c3970dbd98a0898` and engine SHA-256 `d2285ea568941abcc5cdd7b9f55d852d6958c18fd21d1843e36f4c5989cd937d`. The artifact is [15349701270](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46356606022/artifacts/15349701270); the manifest and reports are retained in [`.acceptance/hosted-installer-46356606022/`](../../.acceptance/hosted-installer-46356606022/). The package remains unsigned. Hosted clean-runner acceptance does not establish independent customer-machine coverage or legal completeness.
+
 ## Transactional migrator package acceptance (2026-11-29)
 
 Focused workflow [46348812525](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46348812525) built the unsigned package from the current migrator source and passed its installed-package schema-35-to-48 upgrade. The bundled engine preserved five events, task, schedule, preference and exact attachment bytes/digest, passed integrity and foreign-key checks, shut down cleanly, and left the profile intact after uninstall. Its report and package manifest are retained under [.acceptance/hosted-migration-46348812525/](../../.acceptance/hosted-migration-46348812525/).
