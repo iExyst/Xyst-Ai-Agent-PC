@@ -1,3 +1,7 @@
+## Clarify Windows cross-account Docker lock coverage (2026-11-30)
+
+The Windows local-Docker creation lock is a global named mutex shared by cooperating X.A.A. processes across local accounts. Hosted acceptance [46330412888](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46330412888) proves one account blocks and the other acquires after release; it does not run Docker inventory or container creation across two installed accounts against a shared daemon. External clients bypass the lock, and POSIX retains a per-user file lock. Docker execution parity remains partial; no Hermes capability status is promoted.
+
 ## Fence expired specialist leases from dynamic delegation (2026-11-30)
 
 An expired specialist task lease cannot add subtasks, even while the parent run lease is still valid. The regression checks rejection leaves no child and no tool-call record. The focused task-claim suite passes (**24 tests**); exact-source Windows workflow [46364489501](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46364489501) passed with **1,974 passed, 51 skipped**, plus pinned Hermes inventories, SDK interoperability, and recovery checks. This adds local and hosted fixture evidence for the delegation boundary but does not change the audited Hermes specialist/delegation row, whose parity remains partial pending broader provider reliability and end-to-end acceptance.

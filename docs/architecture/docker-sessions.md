@@ -34,22 +34,26 @@ consume a profile slot; a slot is released only after cleanup is confirmed and
 the row becomes `closed`. Reusing an existing ready session does not create a
 second container.
 
-An additional per-user local-daemon budget allows at most four X.A.A.-labeled
-containers across all X.A.A. data profiles, including both reusable sessions
-and disposable per-command containers. Before every new container creation,
-the engine takes an OS file lock shared by those profiles, inventories all
-containers carrying `com.xyst.xaa.profile` with `docker ps --all --no-trunc`,
-and creates only if fewer than four exist. Inventory errors or malformed IDs
-fail closed. Stopped containers continue to reserve capacity until Docker
-confirms their removal. Each container is limited to 128 MiB, 0.5 CPU cores,
-and 32 processes, bounding this per-user X.A.A. budget at 512 MiB, 2 CPU cores,
-and 128 processes. The Windows lock is stored under `%LOCALAPPDATA%\XAA`; the
-POSIX fallback is under `~/.xaa`.
+An additional local-daemon budget allows at most four X.A.A.-labeled containers
+across X.A.A. data profiles, including reusable sessions and disposable
+per-command containers. Before every new container creation, the engine takes
+a cross-process admission lock, inventories containers carrying
+`com.xyst.xaa.profile` with `docker ps --all --no-trunc`, and creates only if
+fewer than four exist. Inventory errors or malformed IDs fail closed. Stopped
+containers continue to reserve capacity until Docker confirms their removal.
+Each container is limited to 128 MiB, 0.5 CPU cores, and 32 processes, bounding
+four containers on one daemon at 512 MiB, 2 CPU cores, and 128 processes.
 
-This coordinates X.A.A. processes and data profiles for one operating-system
-user. Other OS users sharing the same daemon and external clients that create
-containers directly do not share the lock or honor this budget; a true
-cross-user machine-wide limit remains open.
+On Windows, X.A.A. uses the global named mutex
+`Global\XAA-Docker-Resource-Budget-v1` so cooperating X.A.A. processes under
+different local accounts serialize inventory and creation. POSIX uses a
+per-user file lock under `~/.xaa` by default. The global mutex acceptance
+[46330412888](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46330412888)
+verified that a disposable standard account waits while another account holds
+the lock and acquires it after release. End-to-end container inventory and
+creation by two accounts against the same daemon remain unverified. Accounts
+using different Docker endpoints have separate inventories, and external
+clients do not honor X.A.A.'s lock or budget.
 
 The container workspace may persist between commands inside the session, but it
 must remain isolated from the project directory. A separate default-off owner
@@ -82,10 +86,13 @@ worker removes labeled containers and closes records only after observing
 removal. An unconfirmed container remains a durable cleanup obligation. Current
 acceptance does not yet prove every crash point or app shutdown edge. Aggregate
 reusable-session reservations are capped per profile as described above. A
-separate per-user cap covers reusable sessions and disposable containers across
-X.A.A. profiles; hosted acceptance [45892002828](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/45892002828)
-passed 21 live-engine cases for that budget. A true machine-wide cap across
-different OS users or external Docker clients remains open.
+cross-profile cap covers reusable sessions and disposable containers; hosted
+acceptance [45892002828](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/45892002828)
+passed 21 live-engine cases for that budget. Windows global-lock acceptance
+[46330412888](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46330412888)
+passed the two-account contention and reacquisition check. Actual container
+operations through two installed accounts against one shared daemon remain
+open, as does coordination with external Docker clients.
 
 ## Acceptance status
 
@@ -121,16 +128,17 @@ removal. Hosted Docker run [45830773729](https://github.com/iExyst/Xyst-Ai-Agent
 passed all 20 live-engine cases; the new case created four limited containers
 through distinct runs, rejected a fifth, and confirmed recovery removed all
 four ([JUnit evidence](../../.acceptance/hosted-docker-session-budget-45830773729/junit.xml)).
-The fixed limits aggregate to at most 512 MiB, two CPU cores, and 128 processes
-for reusable sessions in one profile. Independent profile databases and
-disposable per-command containers are outside this cap.
+That acceptance covers the per-profile reusable-session cap: four sessions in
+one profile, totaling at most 512 MiB, two CPU cores, and 128 processes. It is
+separate from the cross-profile daemon container cap described above, which
+also includes disposable per-command containers.
 Exact-source Windows CI [45830773688](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/45830773688)
 passed on `ad1ffc59` with 1,786 Python tests and 49 skipped, plus configured
 browser/UI, static, type, API-contract, and process-recovery checks.
 
 The wider acceptance gate remains open for installed Windows coordinator,
-grant, and artifact behavior; cross-user machine-wide resource budgets; live
-daemon credential handling; and cleanup after every grant-revocation and
+grant, and artifact behavior; end-to-end cross-account container operations
+against one shared daemon; live daemon credential handling; and cleanup after every grant-revocation and
 failed-execution path. A focused
 Windows unit regression verifies Docker CLI launches use a private temporary
 configuration and omit inherited Docker authentication/configuration, SSH-agent,
