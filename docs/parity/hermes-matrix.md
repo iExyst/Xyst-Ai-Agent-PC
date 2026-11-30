@@ -1,6 +1,6 @@
 ## Make startup schema migrations transactional (2026-11-29)
 
-Schema initialization now holds one immediate transaction from idempotent table creation through incremental migrations and the final schema version update. A forced migration failure rolls all earlier DDL back and retains the original user version and legacy rows. The focused migration suite passes (39 tests), with Ruff, strict Pyright and diff checks clean. This strengthens the migration/recovery release evidence; it does not change Hermes capability status or prove power-loss behavior. Historical-profile and installed-package migration coverage remain partial.
+Schema initialization now holds one immediate transaction from idempotent table creation through incremental migrations and the final schema version update. A forced migration failure rolls all earlier DDL back and retains the original user version and legacy rows. The focused migration suite passes (39 tests); exact-source Windows workflow [46346565551](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46346565551) passed with **1,969 passed, 51 skipped**, plus lint, formatting, strict Pyright, desktop/browser, SDK interoperability, and process-recovery checks. Installer, installed migration, WSL and Docker jobs were skipped by path scope. This strengthens the migration/recovery release evidence; it does not change Hermes capability status or prove power-loss behavior. Historical-profile and installed-package migration coverage remain partial.
 
 ## Verify schema-47 A2A outbound-task migration (2026-11-29)
 
