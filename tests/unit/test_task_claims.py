@@ -1167,3 +1167,77 @@ def test_dynamic_delegation_accounts_for_shared_inference_holds(
 
     assert {row["local_id"] for row in tasks.records(run_id)} == {"lead", "sibling"}
     assert not runs.unresolved_tool_calls(run_id)
+
+
+def test_dynamic_delegation_cannot_overbook_shared_time_budget(workspace_tmp_path):
+    runs = RunStore(workspace_tmp_path / "dynamic-delegation-time-budget.sqlite3")
+    run_id = runs.create_run(
+        objective="Keep newly discovered work within remaining shared time",
+        acceptance_criteria=[],
+        workspace=None,
+        mode="observe",
+        model="fixture",
+        max_iterations=20,
+        max_seconds=120,
+    )["id"]
+    parent = runs.acquire_lease(run_id, "coordinator")
+    assert parent
+    runs.transition(run_id, RunState.PLANNING, owner=parent)
+    tasks = TaskStore(runs)
+    tasks.save_plan(
+        run_id,
+        parent,
+        [
+            TaskDefinition(id="lead", objective="Inspect and delegate", max_seconds=100),
+            TaskDefinition(
+                id="sibling", objective="Reserve independent inspection", max_seconds=10
+            ),
+        ],
+    )
+    lead = tasks.claim_ready(run_id, parent)
+    assert lead is not None
+    now = datetime.now(UTC)
+    planning_started = (now - timedelta(seconds=50)).isoformat()
+    lead_started = (now - timedelta(seconds=40)).isoformat()
+    with runs.connection() as connection:
+        connection.execute(
+            "UPDATE run_events SET created_at=? WHERE run_id=? AND event_type='run.state_changed' "
+            "AND json_extract(payload,'$.to')='planning'",
+            (planning_started, run_id),
+        )
+        connection.execute(
+            "UPDATE run_events SET created_at=? WHERE run_id=? AND event_type='task.claimed' "
+            "AND json_extract(payload,'$.task_id')='lead'",
+            (lead_started, run_id),
+        )
+
+    with pytest.raises(ValueError, match="shared time budget"):
+        tasks.delegate_subtasks(
+            run_id,
+            parent,
+            "lead",
+            lead["token"],
+            "delegate-time-budget-call",
+            "Add one small review that exceeds the remaining run time",
+            [
+                TaskDefinition(
+                    id="review",
+                    objective="Review the independent inspection",
+                    max_iterations=1,
+                    max_seconds=1,
+                )
+            ],
+        )
+
+    assert {row["local_id"] for row in tasks.records(run_id)} == {"lead", "sibling"}
+    assert next(row for row in tasks.records(run_id) if row["local_id"] == "lead")["status"] == (
+        "running"
+    )
+    with runs.connection() as connection:
+        assert (
+            connection.execute(
+                "SELECT COUNT(*) FROM tool_calls WHERE run_id=? AND provider_call_id=?",
+                (run_id, "delegate-time-budget-call"),
+            ).fetchone()[0]
+            == 0
+        )
