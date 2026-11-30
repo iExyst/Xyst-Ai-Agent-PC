@@ -192,3 +192,45 @@ def test_push_failures_retry_then_stop_after_bounded_attempts(workspace_tmp_path
     assert row is not None
     assert row["state"] == "dead" and row["attempts"] == 5
     assert row["last_error"] == "Push delivery failed (HTTPStatusError)."
+
+
+def test_push_ambiguous_timeout_retry_reuses_notification_key(workspace_tmp_path) -> None:
+    observed: list[tuple[str, bytes]] = []
+
+    def deliver(request: httpx.Request) -> httpx.Response:
+        observed.append((request.headers["Idempotency-Key"], request.content))
+        if len(observed) == 1:
+            raise httpx.ReadTimeout("Receiver accepted the request but its response was lost.")
+        return httpx.Response(204)
+
+    store = RunStore(workspace_tmp_path / "a2a-push-ambiguous-timeout.sqlite3")
+    credentials = _Credentials()
+    service = A2APushService(store, credentials, transport=httpx.MockTransport(deliver))  # type: ignore[arg-type]
+    run_id = _queued_a2a_run(store)
+    service.register(
+        run_id,
+        requested_id=None,
+        url="https://1.1.1.1/notify",
+        token=None,
+        authentication=None,
+    )
+    store.transition(run_id, RunState.PLANNING)
+
+    async def retry_after_timeout() -> None:
+        service._enqueue_notifications()
+        await service._dispatch_notifications()
+        with store.connection() as connection:
+            row = connection.execute("SELECT state,attempts FROM a2a_push_outbox").fetchone()
+            assert row is not None and row["state"] == "pending" and row["attempts"] == 1
+            connection.execute(
+                "UPDATE a2a_push_outbox SET next_attempt_at='2000-01-01T00:00:00+00:00'"
+            )
+        await service._dispatch_notifications()
+
+    asyncio.run(retry_after_timeout())
+
+    assert len(observed) == 2
+    assert observed[0] == observed[1]
+    with store.connection() as connection:
+        row = connection.execute("SELECT state,attempts FROM a2a_push_outbox").fetchone()
+    assert row is not None and row["state"] == "sent" and row["attempts"] == 2
