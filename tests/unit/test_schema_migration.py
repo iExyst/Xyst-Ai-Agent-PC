@@ -57,6 +57,35 @@ def test_schema_forty_two_adds_docker_session_journal_without_data_loss(workspac
         )
 
 
+def test_schema_forty_four_preserves_listener_settings_when_adding_tls_paths(
+    workspace_tmp_path,
+):
+    database = workspace_tmp_path / "schema-forty-four-listener-tls.sqlite3"
+    store = RunStore(database)
+    with store.connection() as connection:
+        connection.execute(
+            "UPDATE a2a_listener_settings SET enabled=1,bind_address='127.0.0.1',"
+            "port=9876,allow_network=0 WHERE id=1"
+        )
+        connection.execute("ALTER TABLE a2a_listener_settings DROP COLUMN tls_cert_path")
+        connection.execute("ALTER TABLE a2a_listener_settings DROP COLUMN tls_key_path")
+        connection.execute("PRAGMA user_version=44")
+
+    migrated = RunStore(database)
+    with migrated.connection() as connection:
+        settings = connection.execute("SELECT * FROM a2a_listener_settings WHERE id=1").fetchone()
+        assert settings is not None
+        assert settings["enabled"] == 1
+        assert settings["bind_address"] == "127.0.0.1"
+        assert settings["port"] == 9876
+        assert settings["allow_network"] == 0
+        assert settings["tls_cert_path"] is None
+        assert settings["tls_key_path"] is None
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == DATABASE_SCHEMA_VERSION
+        assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
 def test_schema_forty_one_adds_original_artifact_filename_without_data_loss(workspace_tmp_path):
     database = workspace_tmp_path / "schema-forty-artifact-filename.sqlite3"
     store = RunStore(database)

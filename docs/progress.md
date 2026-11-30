@@ -1,3 +1,7 @@
+## Cover the pre-TLS listener schema boundary (2026-11-29)
+
+Added a reconstructed schema-44 fixture by removing the later A2A listener TLS path columns while retaining a configured listener. Opening it with the current engine preserves enabled state, bind address, port and network setting, adds null certificate/key paths, and passes SQLite integrity and foreign-key checks. The migration module passes (40 tests); Ruff lint/format and diff checks pass. This adds one direct synthetic starting-version case; it is not evidence for every historical user database.
+
 ## Verify the transactional migrator in the installed Windows package (2026-11-29)
 
 Focused hosted package workflow [46348812525](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46348812525) passed at workflow head d96ba2b5, which includes the atomic migrator from product commit 1871e6dc. The unsigned setup built successfully; its bundled engine migrated a populated schema-35 profile to schema 48, exposed the preserved run through the authenticated API, and retained all five events, the task, schedule, preference, and exact artifact bytes/digest. SQLite integrity was ok with zero foreign-key violations. The engine exited cleanly; uninstall removed binaries and preserved the profile. The report and manifest are retained under .acceptance/hosted-migration-46348812525/. No model or physical microphone was used. This verifies successful installed migration; the forced-failure rollback case remains source-tested, not separately induced in the frozen package.
