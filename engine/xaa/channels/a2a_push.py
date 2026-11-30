@@ -479,6 +479,9 @@ class A2APushService:
                     raise TypeError("CredentialInvalid")
                 pinned_url, host_header, server_hostname = _resolve_push_url(url_value)
                 headers = _notification_headers(secret_value)
+                # Delivery is intentionally at-least-once. Keep a stable key across
+                # retries so receivers that support HTTP idempotency can deduplicate.
+                headers["Idempotency-Key"] = outbox_id
                 headers["Host"] = host_header
                 async with httpx.AsyncClient(
                     transport=self._transport,

@@ -144,6 +144,7 @@ def test_push_state_notification_is_delivered_with_auth_and_dns_pinned(
     assert str(request.url) == "https://1.1.1.1/notify"
     assert request.headers["Authorization"] == "Bearer push-bearer"
     assert request.headers["X-A2A-Notification-Token"] == "single-use-notification-token"
+    assert request.headers["Idempotency-Key"]
     assert request.headers["A2A-Version"] == "1.0"
     assert request.extensions["sni_hostname"] == b"1.1.1.1"
     body = json.loads(request.content)
@@ -155,10 +156,10 @@ def test_push_state_notification_is_delivered_with_auth_and_dns_pinned(
 
 
 def test_push_failures_retry_then_stop_after_bounded_attempts(workspace_tmp_path) -> None:
-    attempts: list[int] = []
+    attempts: list[str] = []
 
     def fail(request: httpx.Request) -> httpx.Response:
-        attempts.append(1)
+        attempts.append(request.headers["Idempotency-Key"])
         return httpx.Response(503)
 
     store = RunStore(workspace_tmp_path / "a2a-push-retries.sqlite3")
@@ -185,6 +186,7 @@ def test_push_failures_retry_then_stop_after_bounded_attempts(workspace_tmp_path
 
     asyncio.run(retry_all())
     assert len(attempts) == 5
+    assert len(set(attempts)) == 1
     with store.connection() as connection:
         row = connection.execute("SELECT state,attempts,last_error FROM a2a_push_outbox").fetchone()
     assert row is not None

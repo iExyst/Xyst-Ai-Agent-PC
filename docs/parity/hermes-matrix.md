@@ -1,3 +1,7 @@
+## Give A2A push retries a stable delivery key (2026-11-29)
+
+Each persisted push notification now carries its stable outbox ID as the HTTP `Idempotency-Key` header across bounded retries. This lets compatible receivers deduplicate notifications delivered again after an ambiguous result; it does not guarantee deduplication at receivers that ignore the key. Local push tests, including a five-attempt failure case that checks key stability, pass. External callback delivery remains unverified, so A2A/channel parity stays partial.
+
 ## Cover consecutive A2A schema migration boundaries (2026-11-29)
 
 Synthetic fixtures now cover consecutive upgrade boundaries 44→45, 45→46, 46→47, and 47→48: TLS listener paths, outbound peer/task journals, cancellation outcomes, and push configuration/outbox tables. Existing listener/run/task data survive as applicable, safe defaults are applied, and integrity/foreign-key checks pass. The migration module passes 41 tests; exact-source Windows workflow [46352900780](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46352900780) passed on 95c9ff2e with **1,971 passed, 51 skipped**, plus lint, formatting, strict Pyright, contracts, desktop/browser, A2A SDK and process-recovery checks. Installer, installed migration, WSL and Docker jobs were skipped by path scope. This does not establish every historical profile or change Hermes capability status.
