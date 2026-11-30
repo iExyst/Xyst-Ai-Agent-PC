@@ -1,6 +1,6 @@
 ## Verify concurrent schedule occurrence claims (2026-11-30)
 
-Two independent scheduler instances polling one due occurrence concurrently produce one durable execution and one queued run, with one dispatch (`tests/unit/test_schedules.py`, **20 tests passed**). This adds local duplicate-claim coverage; restart, timezone, and external delivery behavior still have separate limits, so scheduled-work parity remains partial and no status is promoted.
+Two independent scheduler instances polling one due occurrence concurrently produce one durable execution and one queued run, with one dispatch (`tests/unit/test_schedules.py`, **20 tests passed**; concurrency case also passed ten isolated repetitions). Exact-source Windows workflow [46371250452](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/46371250452) passed on `292d186e` with **1,975 passed, 51 skipped**, including schedule restart and outbox recovery. This adds duplicate-claim evidence; timezone and external delivery behavior still have separate limits, so scheduled-work parity remains partial and no status is promoted.
 
 ## Reconcile conditional skill catalog visibility (2026-11-30)
 
