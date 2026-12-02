@@ -141,6 +141,7 @@ test('onboarding requires a real tool diagnostic and runs its demonstration in O
     if(path==='/providers/lm-studio/config'&&request.method()==='GET')return route.fulfill({json:{endpoint:'http://127.0.0.1:1234',selected_model:null},headers});
     if(path==='/providers/lm-studio/config'&&request.method()==='PUT')return route.fulfill({json:{endpoint:request.postDataJSON().endpoint,selected_model:null},headers});
     if(path==='/providers')return route.fulfill({json:[{id:'lm-studio',status:'connected'}],headers});
+    if(path==='/channels/ntfy'&&request.method()==='GET')return route.fulfill({json:{configured:false,server_url:null,topic:null,publish_topic:null,deliveries:{},unknown_deliveries:[]},headers});
     if(path==='/providers/lm-studio/selection')return route.fulfill({json:{model:request.postDataJSON().model},headers});
     if(path==='/providers/diagnostics')return route.fulfill({json:{model:'fixture/model',tool_round_trip_verified:true},headers});
     if(path==='/system/resources')return route.fulfill({json:{sampled_at:'2026-11-14T17:00:00Z',platform:'win32',logical_processors:8,cpu_percent:24,memory_total_bytes:16*1024**3,memory_available_bytes:8*1024**3,memory_used_percent:50,disk_total_bytes:512*1024**3,disk_free_bytes:256*1024**3,queue_active:false,queue_other_process_active:false,queue_waiting:0,queue_reserved_weight:0,queue_max_reserved_weight:200000,queue_max_pending:4,gpu_devices:[],accelerator_telemetry_available:false},headers});
