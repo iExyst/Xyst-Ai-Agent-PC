@@ -99,6 +99,51 @@ def test_bundle_restore_rejects_archive_path_traversal(workspace_tmp_path):
     assert not (workspace_tmp_path / "escape.txt").exists()
 
 
+def test_bundle_restore_rejects_tampered_artifact_and_cleans_staging(workspace_tmp_path):
+    store = RunStore(workspace_tmp_path / "tampered-artifact.sqlite3")
+    run = store.create_run(
+        objective="Keep verified output",
+        acceptance_criteria=[],
+        workspace=None,
+        mode="observe",
+        model=None,
+    )
+    artifact_root = store.path.parent / "artifacts"
+    artifact_root.mkdir()
+    payload = b"verified output"
+    key = "verified-output.txt"
+    (artifact_root / key).write_bytes(payload)
+    with store.connection() as connection:
+        connection.execute(
+            "INSERT INTO artifacts (id,run_id,task_id,media_type,storage_key,size_bytes,sha256,provenance,created_at,original_filename) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (
+                "tampered-artifact",
+                run["id"],
+                None,
+                "text/plain",
+                key,
+                len(payload),
+                hashlib.sha256(payload).hexdigest(),
+                "test",
+                "2026-11-05T00:00:00+00:00",
+                key,
+            ),
+        )
+
+    bundle = create_backup_bundle(store)
+    tampered = workspace_tmp_path / "tampered-artifact.xaa-backup"
+    with zipfile.ZipFile(bundle) as source, zipfile.ZipFile(tampered, "w") as target:
+        for item in source.infolist():
+            data = b"modified output" if item.filename == f"artifacts/{key}" else source.read(item)
+            target.writestr(item, data)
+
+    destination = workspace_tmp_path / "recovered-tampered-artifact"
+    with pytest.raises(ValueError, match="failed verification"):
+        restore_backup_bundle(tampered, destination)
+    assert not destination.exists()
+    assert not list(workspace_tmp_path.glob(".*.xaa-restore-partial"))
+
+
 def test_previous_schema_backup_migrates_after_restore(workspace_tmp_path):
     store = RunStore(workspace_tmp_path / "previous-schema.sqlite3")
     with store.connection() as connection:
