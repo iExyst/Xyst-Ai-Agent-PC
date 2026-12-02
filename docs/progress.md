@@ -1,3 +1,7 @@
+## Add ntfy topic and event validation foundation (2026-12-02)
+
+Started the in-scope ntfy channel implementation. Added strict origin/topic validation (HTTPS required except loopback fixtures), bounded JSON stream event parsing, and a topic match check. Parsed messages intentionally omit the publisher-controlled title so it cannot become an identity signal. The focused suite passes (**9 passed**); Ruff, formatting, and Pyright pass. This is only the trust-boundary foundation: no subscriber/publisher lifecycle, durable deduplication, credential setup, desktop controls, or real ntfy acceptance exists yet. The channel remains `not_implemented` and Phase 9 remains open.
+
 ## Reject tampered portable backup artifacts cleanly (2026-12-02)
 
 Added a regression fixture that changes an artifact payload inside an otherwise intact backup ZIP while preserving its length. Restore rejects the digest mismatch and removes its staging directory without publishing a destination. `uv run pytest tests/unit/test_backup.py -q` passes (**8 passed**). This strengthens local corruption handling evidence; it does not establish power-loss recovery, external backup storage, or change overall release readiness.

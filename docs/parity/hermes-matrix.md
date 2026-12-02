@@ -1,3 +1,7 @@
+## Add ntfy topic and event validation foundation (2026-12-02)
+
+Started the in-scope ntfy channel with tested HTTPS-origin/loopback validation, bounded event parsing, and strict matching to the configured protected topic. Publisher-controlled titles are omitted from the parsed event identity. Nine focused tests, Ruff, formatting, and Pyright pass. No background stream, durable deduplication/reply lifecycle, credential-store configuration, desktop controls, or real-service acceptance is implemented; `ntfy` remains `not_implemented` and Phase 9 is not promoted.
+
 ## Reject tampered portable backup artifacts cleanly (2026-12-02)
 
 Added a local regression check that modifies a managed artifact inside a valid backup archive without changing its size. Restore refuses the artifact's digest mismatch, publishes no destination, and cleans its partial staging directory. The focused backup suite passes (**8 passed**). This is scoped recovery-integrity evidence only; backup/recovery remains partial because this does not verify power-loss recovery, external storage, or the full release lifecycle.
