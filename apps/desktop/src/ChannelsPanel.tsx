@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {open} from '@tauri-apps/plugin-dialog';
-import type {A2AListenerStatus,A2AOutboundPeer,A2AOutboundTask,ChannelIdentityBinding,EmailChannelStatus,EngineClient,TelegramChannelStatus,WebhookChannelStatus} from './api/client.ts';
+import type {A2AListenerStatus,A2AOutboundPeer,A2AOutboundTask,ChannelIdentityBinding,EmailChannelStatus,EngineClient,NtfyChannelStatus,TelegramChannelStatus,WebhookChannelStatus} from './api/client.ts';
 import {InlineConfirmation} from './InlineConfirmation.tsx';
 
 function canCancelA2ATask(task:A2AOutboundTask): boolean {
@@ -18,6 +18,13 @@ export function ChannelsPanel({client}:{client:EngineClient}) {
   const [emailReconcileChoice,setEmailReconcileChoice]=useState<{uidValidity:string;uid:string;resolution:'delivered'|'retry'}>();
   const [error,setError]=useState('');
   const [email,setEmail]=useState<EmailChannelStatus>();
+  const [ntfy,setNtfy]=useState<NtfyChannelStatus>();
+  const [ntfyServer,setNtfyServer]=useState('https://ntfy.sh');
+  const [ntfyTopic,setNtfyTopic]=useState('');
+  const [ntfyPublishTopic,setNtfyPublishTopic]=useState('');
+  const [ntfyReadToken,setNtfyReadToken]=useState('');
+  const [ntfyPublishToken,setNtfyPublishToken]=useState('');
+  const [ntfyReconcileChoice,setNtfyReconcileChoice]=useState<{messageId:string;resolution:'delivered'|'retry'}>();
   const [webhook,setWebhook]=useState<WebhookChannelStatus>();
   const [a2a,setA2a]=useState<{configured:boolean}>();
   const [a2aListener,setA2aListener]=useState<A2AListenerStatus>();
@@ -71,7 +78,7 @@ export function ChannelsPanel({client}:{client:EngineClient}) {
     }
     catch(failure) {setError(failure instanceof Error?failure.message:'Could not read Telegram status.');}
   }
-  useEffect(()=>{void refresh();void client.emailStatus().then(setEmail).catch(failure=>setError(String(failure)));},[client]);
+  useEffect(()=>{void refresh();void client.emailStatus().then(setEmail).catch(failure=>setError(String(failure)));void client.ntfyStatus().then(value=>{setNtfy(value);if(value.configured){setNtfyServer(value.server_url??'https://ntfy.sh');setNtfyTopic(value.topic??'');setNtfyPublishTopic(value.publish_topic??'');}}).catch(failure=>setError(String(failure)));},[client]);
 
   async function saveToken() {
     setBusy(true);setError('');
@@ -159,6 +166,28 @@ export function ChannelsPanel({client}:{client:EngineClient}) {
     setBusy(true);setError('');
     try {setEmail(await client.clearEmailAccount());setEmailPassword('');}
     catch(failure) {setError(failure instanceof Error?failure.message:'Could not clear email settings.');}
+    finally {setBusy(false);}
+  }
+
+  async function saveNtfy() {
+    setBusy(true);setError('');
+    try {setNtfy(await client.setNtfyAccount({server_url:ntfyServer,topic:ntfyTopic,publish_topic:ntfyPublishTopic||null,read_token:ntfyReadToken,publish_token:ntfyPublishToken}));setNtfyReadToken('');setNtfyPublishToken('');}
+    catch(failure) {setError(failure instanceof Error?failure.message:'Could not save ntfy settings.');}
+    finally {setBusy(false);}
+  }
+
+  async function clearNtfy() {
+    setBusy(true);setError('');
+    try {setNtfy(await client.clearNtfyAccount());setNtfyReadToken('');setNtfyPublishToken('');setNtfyTopic('');setNtfyPublishTopic('');}
+    catch(failure) {setError(failure instanceof Error?failure.message:'Could not clear ntfy settings.');}
+    finally {setBusy(false);}
+  }
+
+  async function reconcileNtfyDelivery() {
+    if(!ntfyReconcileChoice)return;
+    setBusy(true);setError('');
+    try {setNtfy(await client.reconcileNtfyDelivery(ntfyReconcileChoice.messageId,ntfyReconcileChoice.resolution));setNtfyReconcileChoice(undefined);}
+    catch(failure) {setError(failure instanceof Error?failure.message:'Could not reconcile the ntfy reply.');}
     finally {setBusy(false);}
   }
 
@@ -477,6 +506,18 @@ export function ChannelsPanel({client}:{client:EngineClient}) {
         </li>)}</ul>
       </section>}
     </>}
+    <section aria-label="ntfy channel settings">
+      <h3>ntfy (protected shared topic)</h3>
+      <p>ntfy does not authenticate individual publishers. Protect the inbound topic with server-side read access and limit who can publish; X.A.A. treats topic messages as untrusted and starts Observe-mode runs. Publisher titles are never used as identity. Separate read and publish tokens are stored in Windows Credential Manager.</p>
+      <label htmlFor="ntfy-server">ntfy server URL</label><input id="ntfy-server" type="url" value={ntfyServer} onChange={event=>setNtfyServer(event.target.value)} disabled={busy}/>
+      <label htmlFor="ntfy-topic">Protected inbound topic</label><input id="ntfy-topic" value={ntfyTopic} onChange={event=>setNtfyTopic(event.target.value)} maxLength={64} disabled={busy}/>
+      <label htmlFor="ntfy-publish-topic">Reply topic (optional; defaults to inbound topic)</label><input id="ntfy-publish-topic" value={ntfyPublishTopic} onChange={event=>setNtfyPublishTopic(event.target.value)} maxLength={64} disabled={busy}/>
+      <label htmlFor="ntfy-read-token">Read token</label><input id="ntfy-read-token" type="password" autoComplete="new-password" value={ntfyReadToken} onChange={event=>setNtfyReadToken(event.target.value)} disabled={busy}/>
+      <label htmlFor="ntfy-publish-token">Publish token</label><input id="ntfy-publish-token" type="password" autoComplete="new-password" value={ntfyPublishToken} onChange={event=>setNtfyPublishToken(event.target.value)} disabled={busy}/>
+      <div className="controls"><button type="button" onClick={()=>void saveNtfy()} disabled={busy||!ntfyServer||!ntfyTopic||!ntfyReadToken||!ntfyPublishToken}>Save ntfy settings</button>{ntfy?.configured&&<button type="button" onClick={()=>void clearNtfy()} disabled={busy}>Disable ntfy</button>}</div>
+      {ntfy&&<p role="status">{ntfy.configured?`ntfy configured for ${ntfy.topic}; reply topic ${ntfy.publish_topic}.`:'ntfy is not configured.'}{Object.keys(ntfy.deliveries).length>0?` · Delivery records: ${Object.entries(ntfy.deliveries).map(([state,count])=>`${state}: ${count}`).join(' · ')}`:''}</p>}
+      {(ntfy?.unknown_deliveries??[]).length>0&&<section aria-label="ntfy replies needing review"><h4>Unconfirmed ntfy replies</h4><p>Check the reply topic before resolving an unclear send. Retrying may create a duplicate; X.A.A. never retries an ambiguous publish automatically.</p><ul>{(ntfy?.unknown_deliveries??[]).map(delivery=><li key={delivery.message_id}><span>Message {delivery.message_id} · run {delivery.run_id??'unavailable'} · {new Date(delivery.updated_at).toLocaleString()}</span><div className="controls"><button type="button" onClick={()=>setNtfyReconcileChoice({messageId:delivery.message_id,resolution:'delivered'})} disabled={busy}>I checked; mark delivered</button><button type="button" onClick={()=>setNtfyReconcileChoice({messageId:delivery.message_id,resolution:'retry'})} disabled={busy}>I checked; retry reply</button></div><InlineConfirmation id={`ntfy-delivery-confirmation-${delivery.message_id}`} open={ntfyReconcileChoice?.messageId===delivery.message_id} label="Confirm ntfy delivery reconciliation"><p>{ntfyReconcileChoice?.resolution==='retry'?'Retrying may publish a duplicate if the first message arrived.':'This records that you found the reply on ntfy.'} Confirm that you checked the configured destination.</p><button type="button" onClick={()=>void reconcileNtfyDelivery()} disabled={busy}>Confirm {ntfyReconcileChoice?.resolution==='retry'?'retry':'delivered'}</button><button type="button" onClick={()=>setNtfyReconcileChoice(undefined)} disabled={busy}>Cancel</button></InlineConfirmation></li>)}</ul></section>}
+    </section>
     {error&&<p role="alert">{error}</p>}
   </section>;
 }

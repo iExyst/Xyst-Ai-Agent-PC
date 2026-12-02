@@ -40,6 +40,18 @@ XAA_CHANNEL_SLICES: dict[str, XaaChannelSlice] = {
         "status": "implemented_partial",
         "scope": "Signed bounded text ingress with event deduplication into Observe-mode runs; ingress only, no outbound messaging.",
     },
+    "ntfy": {
+        "module": "engine/xaa/channels/ntfy.py plus authenticated API and desktop settings",
+        "modules": [
+            "engine/xaa/channels/ntfy.py",
+            "engine/xaa/api/app.py",
+            "engine/xaa/storage/runs.py",
+            "engine/xaa/credentials.py",
+            "apps/desktop/src/ChannelsPanel.tsx",
+        ],
+        "status": "implemented_partial",
+        "scope": "HTTPS protected-topic streaming ingress and reply publishing with separate OS-vault read/publish tokens, durable message deduplication into isolated Observe-mode runs, own-echo filtering, bounded text, and manual reconciliation for ambiguous replies. Publisher identity and server-side topic ACL are not verified; only local HTTP fixtures and mocked desktop/API flows are covered. No live ntfy service acceptance.",
+    },
     "a2a": {
         "module": "A2A inbound listener and owner-authorized outbound client",
         "modules": [

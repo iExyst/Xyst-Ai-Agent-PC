@@ -9,7 +9,7 @@ from xaa.runtime.docker_execution_policy import (
 )
 from xaa.runtime.states import RunState
 from xaa.storage.docker_sessions import DockerSessionJournal
-from xaa.storage.runs import LeaseLost, RunStore
+from xaa.storage.runs import DATABASE_SCHEMA_VERSION, LeaseLost, RunStore
 
 IMAGE = f"registry.example/xaa@sha256:{'b' * 64}"
 PROFILE = "a" * 64
@@ -335,7 +335,7 @@ def test_schema_42_database_migrates_docker_journal_and_a2a_peer_storage(workspa
         outbound_tasks = connection.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='a2a_outbound_tasks'"
         ).fetchone()
-    assert version == 48
+    assert version == DATABASE_SCHEMA_VERSION
     assert {
         "id",
         "run_id",
@@ -366,7 +366,7 @@ def test_schema_46_outbound_tasks_gain_manual_cancel_journal(workspace_tmp_path)
 
     migrated = RunStore(store.path)
     with migrated.connection() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 48
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == DATABASE_SCHEMA_VERSION
         columns = {
             row["name"]: row for row in connection.execute("PRAGMA table_info(a2a_outbound_tasks)")
         }

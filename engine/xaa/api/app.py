@@ -79,6 +79,7 @@ from xaa.channels.a2a_outbound import (
 )
 from xaa.channels.a2a_push import A2APushService
 from xaa.channels.email import EmailConfig, EmailService, EmailStore
+from xaa.channels.ntfy import NtfyConfig, NtfyService, NtfyStore
 from xaa.channels.telegram import TelegramApiError, TelegramBotApi, TelegramService, TelegramStore
 from xaa.channels.webhook import InvalidWebhook, parse_delivery, request_identity
 from xaa.credentials import CREDENTIAL_PROFILES_FOR_EXPORT_REDACTION, CredentialStore
@@ -993,6 +994,38 @@ class EmailCredentialStatus(BaseModel):
     unknown_deliveries: list[EmailUnknownDelivery]
 
 
+class NtfyCredentialRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    server_url: str = Field(min_length=8, max_length=2048)
+    topic: str = Field(min_length=1, max_length=64)
+    publish_topic: str | None = Field(default=None, max_length=64)
+    read_token: SecretStr = Field(min_length=1, max_length=512)
+    publish_token: SecretStr = Field(min_length=1, max_length=512)
+
+
+class NtfyUnknownDelivery(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    message_id: str
+    run_id: str | None
+    updated_at: str
+
+
+class NtfyCredentialStatus(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    configured: bool
+    server_url: str | None
+    topic: str | None
+    publish_topic: str | None
+    deliveries: dict[str, int]
+    unknown_deliveries: list[NtfyUnknownDelivery]
+
+
+class NtfyDeliveryReconciliation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    resolution: Literal["delivered", "retry"]
+    confirmed_destination_checked: Literal[True]
+
+
 class EmailDeliveryReconciliation(BaseModel):
     model_config = ConfigDict(extra="forbid")
     resolution: Literal["delivered", "retry"]
@@ -1154,6 +1187,12 @@ def create_app(
         if credential_store is not None
         else None
     )
+    ntfy_store = NtfyStore(run_store)
+    ntfy_service = (
+        NtfyService(run_store, credential_store, supervisor.submit)
+        if credential_store is not None
+        else None
+    )
 
     with run_store.connection() as connection:
         profile = connection.execute(
@@ -1238,11 +1277,15 @@ def create_app(
             telegram_service.start()
         if email_service is not None:
             email_service.start()
+        if ntfy_service is not None:
+            ntfy_service.start()
         yield
         if telegram_service is not None:
             await telegram_service.close()
         if email_service is not None:
             await email_service.close()
+        if ntfy_service is not None:
+            await ntfy_service.close()
         await a2a_push_service.close()
         await a2a_listener.close()
         await schedule_service.close()
@@ -5318,6 +5361,145 @@ def create_app(
                 status_code=409, detail="This email reply is no longer awaiting reconciliation."
             )
         return email_store.status(config.address)
+
+    def current_ntfy_status() -> dict[str, Any]:
+        if credential_store is None:
+            raise HTTPException(status_code=503, detail="OS credential storage is unavailable.")
+        raw_config = credential_store.get("ntfy-channel-config")
+        read_token = credential_store.get("ntfy-read-token")
+        publish_token = credential_store.get("ntfy-publish-token")
+        if not raw_config or not read_token or not publish_token:
+            return {
+                "configured": False,
+                "server_url": None,
+                "topic": None,
+                "publish_topic": None,
+                "deliveries": {},
+                "unknown_deliveries": [],
+            }
+        try:
+            parsed: object = json.loads(raw_config)
+            if not isinstance(parsed, dict):
+                raise TypeError("Stored ntfy settings are malformed.")
+            values = cast(dict[str, object], parsed)
+            server_url = values.get("server_url")
+            topic = values.get("topic")
+            publish_topic = values.get("publish_topic")
+            if not all(isinstance(item, str) for item in (server_url, topic, publish_topic)):
+                raise TypeError("Stored ntfy settings are malformed.")
+            config = NtfyConfig.parse(
+                cast(str, server_url), cast(str, topic), cast(str, publish_topic)
+            )
+        except (TypeError, ValueError, json.JSONDecodeError) as exc:
+            raise HTTPException(
+                status_code=409, detail="Stored ntfy settings are invalid."
+            ) from exc
+        account_id = ntfy_store.account_id(config)
+        return {
+            "configured": True,
+            "server_url": config.server_url,
+            "topic": config.topic,
+            "publish_topic": config.publish_topic,
+            "deliveries": ntfy_store.status(account_id),
+            "unknown_deliveries": ntfy_store.unknown_deliveries(account_id),
+        }
+
+    async def restart_ntfy_service() -> None:
+        if ntfy_service is not None:
+            await ntfy_service.close()
+            ntfy_service.start()
+
+    @app.get("/channels/ntfy", response_model=NtfyCredentialStatus)
+    def ntfy_status(_: None = Depends(authenticate)) -> dict[str, Any]:
+        return current_ntfy_status()
+
+    @app.put("/channels/ntfy/credential", response_model=NtfyCredentialStatus)
+    async def set_ntfy_credential(
+        payload: NtfyCredentialRequest, _: None = Depends(authenticate)
+    ) -> dict[str, Any]:
+        if credential_store is None:
+            raise HTTPException(status_code=503, detail="OS credential storage is unavailable.")
+        try:
+            config = NtfyConfig.parse(payload.server_url, payload.topic, payload.publish_topic)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        profiles = {
+            "ntfy-channel-config": json.dumps(
+                {
+                    "server_url": config.server_url,
+                    "topic": config.topic,
+                    "publish_topic": config.publish_topic,
+                },
+                separators=(",", ":"),
+            ),
+            "ntfy-read-token": payload.read_token.get_secret_value(),
+            "ntfy-publish-token": payload.publish_token.get_secret_value(),
+        }
+        previous = {profile: credential_store.get(profile) for profile in profiles}
+        try:
+            for profile, value in profiles.items():
+                credential_store.set(value, profile=profile)
+        except (KeyringError, OSError, RuntimeError, ValueError) as exc:
+            for profile, value in previous.items():
+                try:
+                    if value is None:
+                        credential_store.delete(profile)
+                    else:
+                        credential_store.set(value, profile=profile)
+                except (KeyringError, OSError, RuntimeError, ValueError):
+                    logger.error("Could not roll back ntfy credential profile %s", profile)
+            raise HTTPException(
+                status_code=503, detail="Could not save the ntfy credentials securely."
+            ) from exc
+        await restart_ntfy_service()
+        return current_ntfy_status()
+
+    @app.delete("/channels/ntfy/credential", response_model=NtfyCredentialStatus)
+    async def clear_ntfy_credential(_: None = Depends(authenticate)) -> dict[str, Any]:
+        if credential_store is None:
+            raise HTTPException(status_code=503, detail="OS credential storage is unavailable.")
+        profiles = ("ntfy-channel-config", "ntfy-read-token", "ntfy-publish-token")
+        previous = {profile: credential_store.get(profile) for profile in profiles}
+        try:
+            for profile in profiles:
+                credential_store.delete(profile)
+        except (KeyringError, OSError, RuntimeError, ValueError) as exc:
+            for profile, value in previous.items():
+                if value is not None:
+                    try:
+                        credential_store.set(value, profile=profile)
+                    except (KeyringError, OSError, RuntimeError, ValueError):
+                        logger.error("Could not roll back ntfy credential profile %s", profile)
+            raise HTTPException(
+                status_code=503, detail="Could not clear the ntfy credentials."
+            ) from exc
+        await restart_ntfy_service()
+        return current_ntfy_status()
+
+    @app.post(
+        "/channels/ntfy/deliveries/{message_id}/reconcile",
+        response_model=NtfyCredentialStatus,
+    )
+    def reconcile_ntfy_delivery(
+        message_id: str,
+        payload: NtfyDeliveryReconciliation,
+        _: None = Depends(authenticate),
+    ) -> dict[str, Any]:
+        current = current_ntfy_status()
+        if not current["configured"]:
+            raise HTTPException(
+                status_code=409, detail="Configure ntfy before reconciling replies."
+            )
+        config = NtfyConfig.parse(
+            str(current["server_url"]), str(current["topic"]), str(current["publish_topic"])
+        )
+        if not ntfy_store.reconcile_delivery(
+            ntfy_store.account_id(config), message_id, payload.resolution
+        ):
+            raise HTTPException(
+                status_code=409, detail="This ntfy reply is no longer awaiting reconciliation."
+            )
+        return current_ntfy_status()
 
     @app.post("/backups", status_code=status.HTTP_201_CREATED)
     def create_backup(_: None = Depends(authenticate)) -> dict[str, str]:

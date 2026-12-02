@@ -1,6 +1,6 @@
-## Add ntfy topic and event validation foundation (2026-12-02)
+## Build the ntfy protected-topic channel slice (2026-12-02)
 
-Started the in-scope ntfy channel implementation. Added strict origin/topic validation (HTTPS required except loopback fixtures), bounded JSON stream event parsing, and a topic match check. Parsed messages intentionally omit the publisher-controlled title so it cannot become an identity signal. The focused suite passes (**9 passed**); Ruff, formatting, and Pyright pass. This is only the trust-boundary foundation: no subscriber/publisher lifecycle, durable deduplication, credential setup, desktop controls, or real ntfy acceptance exists yet. The channel remains `not_implemented` and Phase 9 remains open.
+Implemented the local ntfy channel lifecycle: HTTPS/loopback URL and topic validation, bounded stream parsing, separate Windows Credential Manager read/publish tokens, reconnecting subscriber, topic-scoped durable deduplication into Observe-mode runs, own-echo filtering, bounded reply publishing, and explicit reconciliation of ambiguous sends. Added authenticated API and desktop settings, including confirmation before retrying a possibly delivered reply. Local unit, migration, transport-fixture, API-vault, and browser settings/reconciliation checks pass (**66 Python tests; 1 browser test**). The inventory now records `ntfy` as `implemented_partial`; live service interoperability and server-side ACL/publisher permissions remain unverified, so Hermes parity is not claimed and Phase 9 remains open. Modal, Daytona, and Vercel Sandbox remain deferred because no account credentials are available; continue Windows/WSL/Docker work independently.
 
 ## Reject tampered portable backup artifacts cleanly (2026-12-02)
 

@@ -15,6 +15,35 @@ from xaa.storage.schedules import ScheduleStore, parse_local_time
 from xaa.storage.tasks import TaskStore
 
 
+def test_schema_forty_eight_adds_ntfy_delivery_journal_without_data_loss(workspace_tmp_path):
+    database = workspace_tmp_path / "schema-forty-eight-ntfy.sqlite3"
+    store = RunStore(database)
+    run = store.create_run(
+        objective="Preserve existing history when adding the ntfy delivery journal",
+        acceptance_criteria=["Keep existing events"],
+        workspace=None,
+        mode="observe",
+        model=None,
+    )
+    events = store.list_events(run["id"])
+    with store.connection() as connection:
+        connection.execute("DROP TABLE ntfy_messages")
+        connection.execute("PRAGMA user_version=48")
+
+    migrated = RunStore(database)
+    assert migrated.get_run(run["id"]) == run
+    assert migrated.list_events(run["id"]) == events
+    with migrated.connection() as connection:
+        columns = {row["name"] for row in connection.execute("PRAGMA table_info(ntfy_messages)")}
+        assert {"account_id", "message_id", "run_id", "delivery_state"} <= columns
+        assert connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ntfy_delivery_reconciliations'"
+        ).fetchone()
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == DATABASE_SCHEMA_VERSION
+        assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
 def test_schema_forty_two_adds_docker_session_journal_without_data_loss(workspace_tmp_path):
     database = workspace_tmp_path / "schema-forty-two-docker-sessions.sqlite3"
     store = RunStore(database)
@@ -1265,7 +1294,7 @@ def test_schema_forty_seven_adds_durable_a2a_push_tables(workspace_tmp_path):
         assert {"config_id", "event_sequence", "attempts", "next_attempt_at"}.issubset(
             outbox_columns
         )
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 48
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == DATABASE_SCHEMA_VERSION
         assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
 
 
@@ -1387,7 +1416,7 @@ connect = sqlite3.connect
 class CrashBeforeCommit(sqlite3.Connection):
     def execute(self, statement, parameters=(), /):
         cursor = super().execute(statement, parameters)
-        if statement.replace(' ', '').casefold() == 'pragmauser_version=48':
+        if statement.replace(' ', '').casefold() == 'pragmauser_version=49':
             os._exit(73)
         return cursor
 

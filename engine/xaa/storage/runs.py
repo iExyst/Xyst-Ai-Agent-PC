@@ -23,7 +23,7 @@ from xaa.runtime.states import ALLOWED_TRANSITIONS, RunState
 from xaa.storage.artifact_names import safe_upload_filename
 from xaa.storage.conversation_index import install_index
 
-DATABASE_SCHEMA_VERSION = 48
+DATABASE_SCHEMA_VERSION = 49
 
 
 def _is_normalized_relative_workspace_path(path: str) -> bool:
@@ -847,6 +847,30 @@ class RunStore:
                 );
                 CREATE INDEX IF NOT EXISTS email_messages_delivery
                     ON email_messages(mailbox_id,delivery_state,created_at);
+                CREATE TABLE IF NOT EXISTS ntfy_messages (
+                    account_id TEXT NOT NULL,
+                    message_id TEXT NOT NULL,
+                    topic TEXT NOT NULL,
+                    session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+                    run_id TEXT REFERENCES runs(id) ON DELETE SET NULL,
+                    state TEXT NOT NULL CHECK(state IN ('processing','ignored','queued')),
+                    delivery_state TEXT CHECK(delivery_state IN ('pending','sending','sent','unknown','failed')),
+                    delivery_message_id TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY(account_id,message_id)
+                );
+                CREATE INDEX IF NOT EXISTS ntfy_messages_delivery
+                    ON ntfy_messages(account_id,delivery_state,created_at);
+                CREATE TABLE IF NOT EXISTS ntfy_delivery_reconciliations (
+                    id TEXT PRIMARY KEY,
+                    account_id TEXT NOT NULL,
+                    message_id TEXT NOT NULL,
+                    resolution TEXT NOT NULL CHECK(resolution IN ('delivered','retry')),
+                    resolved_at TEXT NOT NULL,
+                    FOREIGN KEY(account_id,message_id)
+                        REFERENCES ntfy_messages(account_id,message_id) ON DELETE CASCADE
+                );
                 CREATE TABLE IF NOT EXISTS email_delivery_reconciliations (
                     id TEXT PRIMARY KEY,
                     mailbox_id TEXT NOT NULL,

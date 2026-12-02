@@ -1,8 +1,28 @@
 import json
 from datetime import UTC
+from pathlib import Path
+from typing import cast
 
+import httpx
 import pytest
-from xaa.channels.ntfy import NtfyConfig, parse_stream_event
+from fastapi.testclient import TestClient
+from pydantic import SecretStr
+from xaa.channels.ntfy import NtfyConfig, NtfyService, NtfyStore, parse_stream_event
+from xaa.storage.runs import RunStore, utc_now
+
+
+class NtfyTestCredentials:
+    def __init__(self, values: dict[str, str]):
+        self.values = values
+
+    def get(self, profile: str = "lm-studio") -> str | None:
+        return self.values.get(profile)
+
+    def set(self, token: str, profile: str = "lm-studio") -> None:
+        self.values[profile] = token
+
+    def delete(self, profile: str = "lm-studio") -> None:
+        self.values.pop(profile, None)
 
 
 @pytest.mark.parametrize(
@@ -15,7 +35,7 @@ from xaa.channels.ntfy import NtfyConfig, parse_stream_event
         "https://ntfy.example/#fragment",
     ],
 )
-def test_ntfy_configuration_rejects_insecure_or_ambiguous_server_origins(server):
+def test_ntfy_configuration_rejects_insecure_or_ambiguous_server_origins(server: str):
     with pytest.raises(ValueError):
         NtfyConfig.parse(server, "private-topic")
 
@@ -58,6 +78,16 @@ def test_ntfy_stream_ignores_keepalives_and_rejects_topic_spoofing():
     with pytest.raises(ValueError, match="topic"):
         parse_stream_event(json.dumps(forged).encode(), "private-topic")
 
+    echoed = {
+        "event": "message",
+        "id": "Echo1234",
+        "topic": "private-topic",
+        "message": "A previous X.A.A. reply",
+        "tags": ["xaa-agent"],
+    }
+    echoed_message = parse_stream_event(json.dumps(echoed).encode(), "private-topic")
+    assert echoed_message is not None and echoed_message.own_echo
+
 
 def test_ntfy_stream_enforces_event_and_message_limits():
     with pytest.raises(ValueError, match="event exceeds"):
@@ -70,3 +100,261 @@ def test_ntfy_stream_enforces_event_and_message_limits():
     }
     with pytest.raises(ValueError, match="content"):
         parse_stream_event(json.dumps(oversized).encode(), "private-topic")
+
+
+def test_ntfy_store_deduplicates_per_configured_topic_and_queues_observe_run(
+    workspace_tmp_path: Path,
+):
+    runs = RunStore(workspace_tmp_path / "ntfy.sqlite3")
+    store = NtfyStore(runs)
+    config = NtfyConfig.parse("https://ntfy.example", "private-topic")
+    message = parse_stream_event(
+        b'{"event":"message","id":"Ab12cd34","topic":"private-topic","message":"Review this"}',
+        config.topic,
+    )
+    assert message is not None
+
+    run_id = store.accept_message(config, message, "local-model")
+    assert run_id is not None
+    assert store.accept_message(config, message, "local-model") is None
+    with runs.connection() as connection:
+        run = connection.execute("SELECT * FROM runs WHERE id=?", (run_id,)).fetchone()
+        binding = connection.execute(
+            "SELECT channel,account_id,external_identity,authorized FROM channel_bindings WHERE channel='ntfy'"
+        ).fetchone()
+        count = connection.execute(
+            "SELECT COUNT(*) FROM ntfy_messages WHERE account_id=?", (store.account_id(config),)
+        ).fetchone()[0]
+    assert run["mode"] == "observe"
+    assert run["state"] == "queued"
+    assert binding["channel"] == "ntfy"
+    assert binding["external_identity"] == "private-topic"
+    assert binding["authorized"] == 1
+    assert count == 1
+
+
+def test_ntfy_delivery_claim_is_single_use_and_interrupted_send_is_unknown(
+    workspace_tmp_path: Path,
+):
+    runs = RunStore(workspace_tmp_path / "ntfy-delivery.sqlite3")
+    store = NtfyStore(runs)
+    config = NtfyConfig.parse("https://ntfy.example", "private-topic")
+    message = parse_stream_event(
+        b'{"event":"message","id":"Ab12cd34","topic":"private-topic","message":"Review"}',
+        config.topic,
+    )
+    assert message is not None
+    run_id = store.accept_message(config, message, "local-model")
+    assert run_id is not None
+    with runs.connection() as connection:
+        connection.execute(
+            "UPDATE runs SET state='completed',updated_at=? WHERE id=?", (utc_now(), run_id)
+        )
+        runs.record_event(
+            connection,
+            run_id,
+            "model.message",
+            {"message": {"role": "assistant", "content": "The requested review is complete."}},
+        )
+
+    claimed = store.claim_delivery(store.account_id(config))
+    assert claimed == {"message_id": "Ab12cd34", "body": "The requested review is complete."}
+    assert store.claim_delivery(store.account_id(config)) is None
+    assert store.reconcile_sends(store.account_id(config)) == 1
+    assert store.claim_delivery(store.account_id(config)) is None
+    assert store.status(store.account_id(config)) == {"unknown": 1}
+    assert store.unknown_deliveries(store.account_id(config))[0]["message_id"] == "Ab12cd34"
+    assert store.reconcile_delivery(store.account_id(config), "Ab12cd34", "delivered")
+    assert store.status(store.account_id(config)) == {"sent": 1}
+    assert store.unknown_deliveries(store.account_id(config)) == []
+
+
+@pytest.mark.asyncio
+async def test_ntfy_subscription_authenticates_and_deduplicates_streamed_topic_events(
+    workspace_tmp_path: Path,
+):
+    runs = RunStore(workspace_tmp_path / "ntfy-stream.sqlite3")
+    config = NtfyConfig.parse("https://ntfy.example", "private-topic")
+    events = [
+        {
+            "event": "message",
+            "id": "Ab12cd34",
+            "topic": "private-topic",
+            "message": "Review this",
+            "title": "Owner",
+        },
+        {
+            "event": "message",
+            "id": "Ab12cd34",
+            "topic": "private-topic",
+            "message": "Review this",
+        },
+        {
+            "event": "message",
+            "id": "Echo1234",
+            "topic": "private-topic",
+            "message": "A previous X.A.A. reply",
+            "tags": ["xaa-agent"],
+        },
+    ]
+    content = b"\n".join(json.dumps(event).encode() for event in events) + b"\n"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.method == "GET"
+        assert request.url.path == "/private-topic/json"
+        assert request.url.params["poll"] == "false"
+        assert request.headers["Authorization"] == "Bearer read-token"
+        return httpx.Response(200, content=content, request=request)
+
+    with runs.connection() as connection:
+        connection.execute(
+            "INSERT INTO provider_profiles(id,adapter,endpoint,selected_model,created_at,updated_at) "
+            "VALUES('lm-studio','lm-studio','http://127.0.0.1:1234','fixture/model','now','now')"
+        )
+    submitted: list[str] = []
+    service = NtfyService(runs, NtfyTestCredentials({}), submitted.append)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler), trust_env=False) as client:
+        await service.subscribe_stream(client, config, "read-token")
+
+    assert len(submitted) == 1
+    run = runs.get_run(submitted[0])
+    assert run is not None and run["mode"] == "observe" and run["state"] == "queued"
+    assert service.store.status(service.store.account_id(config)) == {"pending": 1}
+
+
+@pytest.mark.asyncio
+async def test_ntfy_publisher_uses_separate_topic_and_records_one_successful_send(
+    workspace_tmp_path: Path,
+):
+    runs = RunStore(workspace_tmp_path / "ntfy-publish.sqlite3")
+    store = NtfyStore(runs)
+    config = NtfyConfig.parse("https://ntfy.example", "private-topic", "reply-topic")
+    message = parse_stream_event(
+        b'{"event":"message","id":"Ab12cd34","topic":"private-topic","message":"Review"}',
+        config.topic,
+    )
+    assert message is not None
+    run_id = store.accept_message(config, message, "fixture/model")
+    assert run_id is not None
+    with runs.connection() as connection:
+        connection.execute(
+            "UPDATE runs SET state='completed',updated_at=? WHERE id=?", (utc_now(), run_id)
+        )
+        runs.record_event(
+            connection,
+            run_id,
+            "model.message",
+            {"message": {"role": "assistant", "content": "Review complete."}},
+        )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.method == "POST"
+        assert request.url.path == "/reply-topic"
+        assert request.headers["Authorization"] == "Bearer publish-token"
+        assert request.headers["X-Tags"] == "xaa-agent"
+        assert request.content == b"Review complete."
+        return httpx.Response(200, json={"id": "Sent1234"}, request=request)
+
+    service = NtfyService(runs, NtfyTestCredentials({}), lambda _: None)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler), trust_env=False) as client:
+        assert await service.deliver_one(client, config, "publish-token")
+        assert not await service.deliver_one(client, config, "publish-token")
+
+    assert store.status(store.account_id(config)) == {"sent": 1}
+
+    with runs.connection() as connection:
+        sent_id = connection.execute(
+            "SELECT delivery_message_id FROM ntfy_messages WHERE account_id=? AND message_id='Ab12cd34'",
+            (store.account_id(config),),
+        ).fetchone()[0]
+    assert sent_id == "Sent1234"
+
+
+def test_ntfy_api_keeps_tokens_in_vault_and_reconciles_ambiguous_reply(
+    workspace_tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    import xaa.api.app as app_module
+    from xaa.providers.lm_studio import LMStudioProvider
+
+    class QuietProvider(LMStudioProvider):
+        async def close(self) -> None:
+            return None
+
+    class QuietNtfyService:
+        def __init__(self, *_args: object, **_kwargs: object):
+            pass
+
+        def start(self) -> None:
+            return None
+
+        async def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(app_module, "NtfyService", QuietNtfyService)
+    from xaa.credentials import CredentialStore
+
+    credentials = NtfyTestCredentials({})
+    runs = RunStore(workspace_tmp_path / "ntfy-api.sqlite3")
+    app = app_module.create_app(
+        QuietProvider(),
+        SecretStr("a" * 40),
+        store=runs,
+        credential_store=cast(CredentialStore, credentials),
+    )
+    headers = {"Authorization": f"Bearer {'a' * 40}"}
+    with TestClient(app) as client:
+        assert client.get("/channels/ntfy").status_code == 401
+        saved = client.put(
+            "/channels/ntfy/credential",
+            headers=headers,
+            json={
+                "server_url": "http://127.0.0.1:8765",
+                "topic": "private-topic",
+                "publish_topic": "reply-topic",
+                "read_token": "private-read-token",
+                "publish_token": "private-publish-token",
+            },
+        )
+        assert saved.status_code == 200, saved.text
+        assert "private-read-token" not in saved.text
+        assert "private-publish-token" not in saved.text
+        assert credentials.get("ntfy-read-token") == "private-read-token"
+        assert credentials.get("ntfy-publish-token") == "private-publish-token"
+
+        config = NtfyConfig.parse("http://127.0.0.1:8765", "private-topic", "reply-topic")
+        ntfy_store = NtfyStore(runs)
+        message = parse_stream_event(
+            b'{"event":"message","id":"Ab12cd34","topic":"private-topic","message":"Review"}',
+            config.topic,
+        )
+        assert message is not None
+        run_id = ntfy_store.accept_message(config, message, "fixture/model")
+        assert run_id is not None
+        with runs.connection() as connection:
+            connection.execute(
+                "UPDATE ntfy_messages SET delivery_state='unknown' "
+                "WHERE account_id=? AND message_id=?",
+                (ntfy_store.account_id(config), message.message_id),
+            )
+        status = client.get("/channels/ntfy", headers=headers).json()
+        assert status["unknown_deliveries"][0]["run_id"] == run_id
+        rejected = client.post(
+            "/channels/ntfy/deliveries/Ab12cd34/reconcile",
+            headers=headers,
+            json={"resolution": "retry", "confirmed_destination_checked": False},
+        )
+        assert rejected.status_code == 422
+        reconciled = client.post(
+            "/channels/ntfy/deliveries/Ab12cd34/reconcile",
+            headers=headers,
+            json={"resolution": "delivered", "confirmed_destination_checked": True},
+        )
+        assert reconciled.status_code == 200
+        assert reconciled.json()["unknown_deliveries"] == []
+        assert reconciled.json()["deliveries"]["sent"] == 1
+        cleared = client.delete("/channels/ntfy/credential", headers=headers)
+        assert cleared.status_code == 200
+        assert not cleared.json()["configured"]
+        assert credentials.get("ntfy-channel-config") is None
+        assert credentials.get("ntfy-read-token") is None
+        assert credentials.get("ntfy-publish-token") is None

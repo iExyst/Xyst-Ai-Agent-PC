@@ -26,6 +26,7 @@ export type RunHistory = components['schemas']['RunHistory'];
 export type Schedule = components['schemas']['ScheduleRecord'];
 export type TelegramChannelStatus = components['schemas']['TelegramCredentialStatus'];
 export type EmailChannelStatus = components['schemas']['EmailCredentialStatus'];
+export type NtfyChannelStatus = components['schemas']['NtfyCredentialStatus'];
 export type WebhookChannelStatus = components['schemas']['WebhookChannelStatus'];
 export type WebhookCredential = components['schemas']['WebhookCredentialRecord'];
 export type A2ACredential = components['schemas']['A2ACredentialRecord'];
@@ -471,6 +472,22 @@ export class EngineClient {
 
   clearEmailAccount(): Promise<EmailChannelStatus> {
     return this.#request('/channels/email/credential',{method:'DELETE'});
+  }
+
+  ntfyStatus(): Promise<NtfyChannelStatus> {
+    return this.#request('/channels/ntfy');
+  }
+
+  setNtfyAccount(input: components['schemas']['NtfyCredentialRequest']): Promise<NtfyChannelStatus> {
+    return this.#request('/channels/ntfy/credential',{method:'PUT',body:JSON.stringify(input)});
+  }
+
+  clearNtfyAccount(): Promise<NtfyChannelStatus> {
+    return this.#request('/channels/ntfy/credential',{method:'DELETE'});
+  }
+
+  reconcileNtfyDelivery(messageId:string,resolution:'delivered'|'retry'): Promise<NtfyChannelStatus> {
+    return this.#request(`/channels/ntfy/deliveries/${encodeURIComponent(messageId)}/reconcile`,{method:'POST',body:JSON.stringify({resolution,confirmed_destination_checked:true})});
   }
 
   history(query='',before?:string,signal?:AbortSignal,scope:'objective'|'conversation'='objective'): Promise<RunHistory> {

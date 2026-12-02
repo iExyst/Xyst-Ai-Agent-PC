@@ -395,6 +395,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/channels/ntfy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Ntfy Status */
+        get: operations["ntfy_status_channels_ntfy_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/channels/ntfy/credential": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Ntfy Credential */
+        put: operations["set_ntfy_credential_channels_ntfy_credential_put"];
+        post?: never;
+        /** Clear Ntfy Credential */
+        delete: operations["clear_ntfy_credential_channels_ntfy_credential_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/channels/ntfy/deliveries/{message_id}/reconcile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reconcile Ntfy Delivery */
+        post: operations["reconcile_ntfy_delivery_channels_ntfy_deliveries__message_id__reconcile_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/channels/telegram": {
         parameters: {
             query?: never;
@@ -4003,6 +4055,64 @@ export interface components {
             /** Version */
             version: string;
         };
+        /** NtfyCredentialRequest */
+        NtfyCredentialRequest: {
+            /**
+             * Publish Token
+             * Format: password
+             */
+            publish_token: string;
+            /** Publish Topic */
+            publish_topic?: string | null;
+            /**
+             * Read Token
+             * Format: password
+             */
+            read_token: string;
+            /** Server Url */
+            server_url: string;
+            /** Topic */
+            topic: string;
+        };
+        /** NtfyCredentialStatus */
+        NtfyCredentialStatus: {
+            /** Configured */
+            configured: boolean;
+            /** Deliveries */
+            deliveries: {
+                [key: string]: number;
+            };
+            /** Publish Topic */
+            publish_topic: string | null;
+            /** Server Url */
+            server_url: string | null;
+            /** Topic */
+            topic: string | null;
+            /** Unknown Deliveries */
+            unknown_deliveries: components["schemas"]["NtfyUnknownDelivery"][];
+        };
+        /** NtfyDeliveryReconciliation */
+        NtfyDeliveryReconciliation: {
+            /**
+             * Confirmed Destination Checked
+             * @constant
+             */
+            confirmed_destination_checked: true;
+            /**
+             * Resolution
+             * @enum {string}
+             */
+            resolution: "delivered" | "retry";
+        };
+        /** NtfyUnknownDelivery */
+        NtfyUnknownDelivery: {
+            /** Message Id */
+            message_id: string;
+            /** Run Id */
+            run_id: string | null;
+            /** Updated At */
+            updated_at: string;
+        };
         /** PlanRecord */
         PlanRecord: {
             /** Blocked */
@@ -6518,6 +6628,114 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MergeChannelIdentityLinksResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ntfy_status_channels_ntfy_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NtfyCredentialStatus"];
+                };
+            };
+        };
+    };
+    set_ntfy_credential_channels_ntfy_credential_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NtfyCredentialRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NtfyCredentialStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_ntfy_credential_channels_ntfy_credential_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NtfyCredentialStatus"];
+                };
+            };
+        };
+    };
+    reconcile_ntfy_delivery_channels_ntfy_deliveries__message_id__reconcile_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                message_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NtfyDeliveryReconciliation"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NtfyCredentialStatus"];
                 };
             };
             /** @description Validation Error */

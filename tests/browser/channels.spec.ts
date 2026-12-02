@@ -22,6 +22,7 @@ test('save Telegram token securely, pair an account and clear the credential',as
   const errors:string[]=[];const requests:any[]=[];
   let status:any={configured:false,bot_username:null,linked_users:0,processed_updates:0,deliveries:{},unknown_deliveries:[]};
   let emailStatus:any={configured:false,address:null,processed_messages:0,deliveries:{},unknown_deliveries:[]};
+  let ntfyStatus:any={configured:false,server_url:null,topic:null,publish_topic:null,deliveries:{},unknown_deliveries:[]};
   let webhookStatus:any={configured:false};
   let a2aStatus:any={configured:false};
   let a2aListener:any={enabled:false,bind_address:'127.0.0.1',port:8766,allow_network:false,listening:false};
@@ -114,6 +115,21 @@ test('save Telegram token securely, pair an account and clear the credential',as
     if(path==='/channels/email/credential'&&request.method()==='DELETE'){
       emailStatus={configured:false,address:null,processed_messages:0,deliveries:{}};
       return route.fulfill({json:emailStatus,headers});
+    }
+    if(path==='/channels/ntfy'&&request.method()==='GET')return route.fulfill({json:ntfyStatus,headers});
+    if(path==='/channels/ntfy/credential'&&request.method()==='PUT'){
+      const body=request.postDataJSON();requests.push(body);
+      expect(body.server_url).toBe('https://ntfy.example.test');expect(body.topic).toBe('xaa-private');
+      expect(body.publish_topic).toBe('xaa-replies');expect(body.read_token).toBe('read-token');expect(body.publish_token).toBe('publish-token');
+      ntfyStatus={configured:true,server_url:body.server_url,topic:body.topic,publish_topic:body.publish_topic,deliveries:{unknown:1},unknown_deliveries:[{message_id:'reply-17',run_id:'ntfy-run',updated_at:'2026-11-08T12:00:00Z'}]};
+      return route.fulfill({json:ntfyStatus,headers});
+    }
+    if(path==='/channels/ntfy/deliveries/reply-17/reconcile'&&request.method()==='POST'){
+      expect(request.postDataJSON()).toEqual({resolution:'delivered',confirmed_destination_checked:true});
+      ntfyStatus={...ntfyStatus,deliveries:{sent:1},unknown_deliveries:[]};return route.fulfill({json:ntfyStatus,headers});
+    }
+    if(path==='/channels/ntfy/credential'&&request.method()==='DELETE'){
+      ntfyStatus={configured:false,server_url:null,topic:null,publish_topic:null,deliveries:{},unknown_deliveries:[]};return route.fulfill({json:ntfyStatus,headers});
     }
     if(path==='/channels/webhook'&&request.method()==='GET')return route.fulfill({json:webhookStatus,headers});
     if(path==='/channels/webhook/credential'&&request.method()==='POST'){
@@ -324,6 +340,20 @@ test('save Telegram token securely, pair an account and clear the credential',as
   await expect(panel.getByText('Unconfirmed email replies')).toHaveCount(0);
   await panel.getByRole('button',{name:'Clear email credentials',exact:true}).click();
   await expect(panel.getByText('Email is not configured')).toBeVisible();
-  expect(requests).toHaveLength(2);
+  await panel.getByLabel('ntfy server URL').fill('https://ntfy.example.test');
+  await panel.getByLabel('Protected inbound topic').fill('xaa-private');
+  await panel.getByLabel('Reply topic (optional; defaults to inbound topic)').fill('xaa-replies');
+  await panel.getByLabel('Read token').fill('read-token');await panel.getByLabel('Publish token').fill('publish-token');
+  await panel.getByRole('button',{name:'Save ntfy settings'}).click();
+  await expect(panel.getByLabel('Read token')).toHaveValue('');await expect(panel.getByLabel('Publish token')).toHaveValue('');
+  await expect(panel.getByText('ntfy configured for xaa-private; reply topic xaa-replies.')).toBeVisible();
+  await expect(panel.getByText(/Publisher titles are never used as identity/)).toBeVisible();
+  await panel.getByRole('button',{name:'I checked; mark delivered',exact:true}).click();
+  const ntfyConfirmation=panel.getByRole('group',{name:'Confirm ntfy delivery reconciliation'});
+  await expect(ntfyConfirmation).toBeFocused();await panel.getByRole('button',{name:'Confirm delivered',exact:true}).click();
+  await expect(panel.getByText('Unconfirmed ntfy replies')).toHaveCount(0);
+  await panel.getByRole('button',{name:'Disable ntfy'}).click();
+  await expect(panel.getByText('ntfy is not configured.')).toBeVisible();
+  expect(requests).toHaveLength(3);
   expect(errors).toEqual([]);
 });

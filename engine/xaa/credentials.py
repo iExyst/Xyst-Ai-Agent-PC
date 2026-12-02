@@ -16,6 +16,9 @@ CREDENTIAL_PROFILES_FOR_EXPORT_REDACTION = (
     "generic-webhook-hmac",
     "a2a-inbound",
     "email-mailbox-password",
+    "ntfy-channel-config",
+    "ntfy-read-token",
+    "ntfy-publish-token",
 )
 
 

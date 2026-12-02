@@ -3753,6 +3753,180 @@
         "title": "NpmVerifiedTarball",
         "type": "object"
       },
+      "NtfyCredentialRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "publish_token": {
+            "format": "password",
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Publish Token",
+            "type": "string",
+            "writeOnly": true
+          },
+          "publish_topic": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publish Topic"
+          },
+          "read_token": {
+            "format": "password",
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Read Token",
+            "type": "string",
+            "writeOnly": true
+          },
+          "server_url": {
+            "maxLength": 2048,
+            "minLength": 8,
+            "title": "Server Url",
+            "type": "string"
+          },
+          "topic": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Topic",
+            "type": "string"
+          }
+        },
+        "required": [
+          "server_url",
+          "topic",
+          "read_token",
+          "publish_token"
+        ],
+        "title": "NtfyCredentialRequest",
+        "type": "object"
+      },
+      "NtfyCredentialStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "deliveries": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Deliveries",
+            "type": "object"
+          },
+          "publish_topic": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publish Topic"
+          },
+          "server_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Server Url"
+          },
+          "topic": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Topic"
+          },
+          "unknown_deliveries": {
+            "items": {
+              "$ref": "#/components/schemas/NtfyUnknownDelivery"
+            },
+            "title": "Unknown Deliveries",
+            "type": "array"
+          }
+        },
+        "required": [
+          "configured",
+          "server_url",
+          "topic",
+          "publish_topic",
+          "deliveries",
+          "unknown_deliveries"
+        ],
+        "title": "NtfyCredentialStatus",
+        "type": "object"
+      },
+      "NtfyDeliveryReconciliation": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmed_destination_checked": {
+            "const": true,
+            "title": "Confirmed Destination Checked",
+            "type": "boolean"
+          },
+          "resolution": {
+            "enum": [
+              "delivered",
+              "retry"
+            ],
+            "title": "Resolution",
+            "type": "string"
+          }
+        },
+        "required": [
+          "resolution",
+          "confirmed_destination_checked"
+        ],
+        "title": "NtfyDeliveryReconciliation",
+        "type": "object"
+      },
+      "NtfyUnknownDelivery": {
+        "additionalProperties": false,
+        "properties": {
+          "message_id": {
+            "title": "Message Id",
+            "type": "string"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message_id",
+          "run_id",
+          "updated_at"
+        ],
+        "title": "NtfyUnknownDelivery",
+        "type": "object"
+      },
       "PlanRecord": {
         "properties": {
           "blocked": {
@@ -10089,6 +10263,147 @@
           }
         ],
         "summary": "Merge Channel Identity Links"
+      }
+    },
+    "/channels/ntfy": {
+      "get": {
+        "operationId": "ntfy_status_channels_ntfy_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NtfyCredentialStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Ntfy Status"
+      }
+    },
+    "/channels/ntfy/credential": {
+      "delete": {
+        "operationId": "clear_ntfy_credential_channels_ntfy_credential_delete",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NtfyCredentialStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Clear Ntfy Credential"
+      },
+      "put": {
+        "operationId": "set_ntfy_credential_channels_ntfy_credential_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NtfyCredentialRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NtfyCredentialStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Set Ntfy Credential"
+      }
+    },
+    "/channels/ntfy/deliveries/{message_id}/reconcile": {
+      "post": {
+        "operationId": "reconcile_ntfy_delivery_channels_ntfy_deliveries__message_id__reconcile_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "message_id",
+            "required": true,
+            "schema": {
+              "title": "Message Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NtfyDeliveryReconciliation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NtfyCredentialStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reconcile Ntfy Delivery"
       }
     },
     "/channels/telegram": {

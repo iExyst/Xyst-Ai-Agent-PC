@@ -2,13 +2,24 @@
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import json
+import logging
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from ipaddress import ip_address
-from typing import cast
+from typing import Protocol, cast
 from urllib.parse import urlsplit
+from uuid import uuid4
+
+import httpx
+
+from xaa.storage.runs import RunStore, utc_now
+
+logger = logging.getLogger(__name__)
 
 MAX_EVENT_BYTES = 16 * 1024
 MAX_MESSAGE_BYTES = 4096
@@ -61,6 +72,7 @@ class NtfyMessage:
     topic: str
     text: str
     timestamp: datetime | None
+    own_echo: bool = False
 
 
 def parse_stream_event(line: bytes, configured_topic: str) -> NtfyMessage | None:
@@ -99,7 +111,14 @@ def parse_stream_event(line: bytes, configured_topic: str) -> NtfyMessage | None
             timestamp = datetime.fromtimestamp(raw_time, tz=UTC)
         except (OverflowError, OSError, ValueError):
             raise ValueError("ntfy message timestamp is outside the supported range.") from None
-    return NtfyMessage(message_id, topic, text, timestamp)
+    raw_tags = event_value.get("tags", [])
+    tags = cast(list[object], raw_tags) if isinstance(raw_tags, list) else []
+    own_echo = (
+        len(tags) <= 16
+        and all(isinstance(tag, str) and len(tag) <= 64 for tag in tags)
+        and "xaa-agent" in tags
+    )
+    return NtfyMessage(message_id, topic, text, timestamp, own_echo)
 
 
 def _is_loopback(hostname: str) -> bool:
@@ -110,3 +129,387 @@ def _is_loopback(hostname: str) -> bool:
         return ip_address(normalized).is_loopback
     except ValueError:
         return False
+
+
+class NtfyStore:
+    """Durable topic-scoped inbound deduplication and reply claims."""
+
+    def __init__(self, runs: RunStore) -> None:
+        self.runs = runs
+
+    @staticmethod
+    def account_id(config: NtfyConfig) -> str:
+        identity = f"{config.server_url}\0{config.topic}".encode()
+        return hashlib.sha256(identity).hexdigest()
+
+    def accept_message(
+        self, config: NtfyConfig, message: NtfyMessage, model: str | None
+    ) -> str | None:
+        """Persist one shared-topic message; titles never participate in authorization."""
+        account_id = self.account_id(config)
+        now = utc_now()
+        with self.runs.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            inserted = connection.execute(
+                "INSERT OR IGNORE INTO ntfy_messages(account_id,message_id,topic,state,created_at,updated_at) "
+                "VALUES(?,?,?,'processing',?,?)",
+                (account_id, message.message_id, config.topic, now, now),
+            ).rowcount
+            if inserted != 1:
+                return None
+            if model is None or not message.text.strip():
+                connection.execute(
+                    "UPDATE ntfy_messages SET state='ignored',updated_at=? WHERE account_id=? AND message_id=?",
+                    (now, account_id, message.message_id),
+                )
+                return None
+            binding = connection.execute(
+                "SELECT s.id FROM channel_bindings b JOIN sessions s ON s.id=b.session_id "
+                "WHERE b.channel='ntfy' AND b.account_id=? AND b.external_identity=? AND b.authorized=1",
+                (account_id, config.topic),
+            ).fetchone()
+            session_id = str(binding["id"]) if binding else str(uuid4())
+            if binding is None:
+                connection.execute(
+                    "INSERT INTO sessions(id,channel,account_id,title,created_at,updated_at) VALUES(?,?,?,?,?,?)",
+                    (session_id, "ntfy", account_id, f"ntfy topic {config.topic}", now, now),
+                )
+                connection.execute(
+                    "INSERT INTO channel_bindings(id,channel,account_id,external_identity,session_id,identity_link_id,authorized,created_at) "
+                    "VALUES(?, 'ntfy', ?, ?, ?, NULL, 1, ?)",
+                    (str(uuid4()), account_id, config.topic, session_id, now),
+                )
+            run_id = str(uuid4())
+            connection.execute(
+                "INSERT INTO runs(id,objective,acceptance_criteria,workspace,mode,model,state,created_at,updated_at) "
+                "VALUES(?,?, '[]',NULL,'observe',?,'queued',?,?)",
+                (run_id, message.text[:4000], model, now, now),
+            )
+            connection.execute(
+                "INSERT INTO run_limits(run_id,max_iterations,max_seconds) VALUES(?,8,900)",
+                (run_id,),
+            )
+            connection.execute("INSERT INTO run_checks(run_id,checks) VALUES(?,'[]')", (run_id,))
+            RunStore.record_event(
+                connection,
+                run_id,
+                "run.created",
+                {
+                    "channel": "ntfy",
+                    "message_id": message.message_id,
+                    "topic": config.topic,
+                    "memory_scope": f"channel-session:{session_id}",
+                },
+            )
+            RunStore.record_event(
+                connection,
+                run_id,
+                "message.user",
+                {"message": {"role": "user", "content": message.text[:4000]}},
+            )
+            sequence = connection.execute(
+                "SELECT COALESCE(MAX(sequence),0)+1 FROM messages WHERE session_id=?", (session_id,)
+            ).fetchone()[0]
+            connection.execute(
+                "INSERT INTO messages(id,session_id,sequence,role,content,created_at) VALUES(?,?,?,'user',?,?)",
+                (str(uuid4()), session_id, sequence, message.text[:4000], now),
+            )
+            connection.execute("UPDATE sessions SET updated_at=? WHERE id=?", (now, session_id))
+            connection.execute(
+                "UPDATE ntfy_messages SET session_id=?,run_id=?,state='queued',delivery_state='pending',updated_at=? "
+                "WHERE account_id=? AND message_id=?",
+                (session_id, run_id, now, account_id, message.message_id),
+            )
+            return run_id
+
+    def reconcile_sends(self, account_id: str) -> int:
+        """Mark process-interrupted publishes unknown; they are never replayed automatically."""
+        with self.runs.connection() as connection:
+            return connection.execute(
+                "UPDATE ntfy_messages SET delivery_state='unknown',updated_at=? "
+                "WHERE account_id=? AND delivery_state='sending'",
+                (utc_now(), account_id),
+            ).rowcount
+
+    def claim_delivery(self, account_id: str) -> dict[str, str] | None:
+        with self.runs.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT m.message_id,m.run_id,r.state FROM ntfy_messages m JOIN runs r ON r.id=m.run_id "
+                "WHERE m.account_id=? AND m.delivery_state='pending' ORDER BY m.created_at LIMIT 1",
+                (account_id,),
+            ).fetchone()
+            if row is None or row["state"] not in {"completed", "failed", "blocked", "cancelled"}:
+                return None
+            answer = ""
+            if row["state"] == "completed":
+                content = connection.execute(
+                    "SELECT payload FROM run_events WHERE run_id=? AND event_type='model.message' "
+                    "ORDER BY sequence DESC LIMIT 1",
+                    (row["run_id"],),
+                ).fetchone()
+                if content:
+                    parsed: object = json.loads(content["payload"])
+                    if isinstance(parsed, dict):
+                        message_value = cast(dict[str, object], parsed).get("message")
+                        if isinstance(message_value, dict):
+                            answer_value = cast(dict[str, object], message_value).get("content")
+                            if isinstance(answer_value, str):
+                                answer = answer_value
+            if not answer:
+                answer = (
+                    "Your X.A.A. run needs attention. Please review its status in the desktop app."
+                )
+            answer = answer.encode("utf-8")[:MAX_MESSAGE_BYTES].decode("utf-8", errors="ignore")
+            connection.execute(
+                "UPDATE ntfy_messages SET delivery_state='sending',updated_at=? WHERE account_id=? AND message_id=? AND delivery_state='pending'",
+                (utc_now(), account_id, row["message_id"]),
+            )
+            return {"message_id": str(row["message_id"]), "body": answer}
+
+    def finish_delivery(
+        self, account_id: str, message_id: str, state: str, delivery_message_id: str | None = None
+    ) -> None:
+        if state not in {"sent", "unknown", "failed"}:
+            raise ValueError("Invalid ntfy delivery state.")
+        with self.runs.connection() as connection:
+            connection.execute(
+                "UPDATE ntfy_messages SET delivery_state=?,delivery_message_id=?,updated_at=? "
+                "WHERE account_id=? AND message_id=? AND delivery_state='sending'",
+                (state, delivery_message_id, utc_now(), account_id, message_id),
+            )
+
+    def reconcile_delivery(self, account_id: str, message_id: str, resolution: str) -> bool:
+        if resolution not in {"delivered", "retry"}:
+            raise ValueError("Invalid ntfy delivery reconciliation.")
+        state = "sent" if resolution == "delivered" else "pending"
+        with self.runs.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            changed = connection.execute(
+                "UPDATE ntfy_messages SET delivery_state=?,updated_at=? "
+                "WHERE account_id=? AND message_id=? AND delivery_state='unknown'",
+                (state, utc_now(), account_id, message_id),
+            ).rowcount
+            if changed != 1:
+                return False
+            connection.execute(
+                "INSERT INTO ntfy_delivery_reconciliations(id,account_id,message_id,resolution,resolved_at) "
+                "VALUES(?,?,?,?,?)",
+                (str(uuid4()), account_id, message_id, resolution, utc_now()),
+            )
+        return True
+
+    def unknown_deliveries(self, account_id: str) -> list[dict[str, str | None]]:
+        with self.runs.connection() as connection:
+            rows = connection.execute(
+                "SELECT message_id,run_id,updated_at FROM ntfy_messages "
+                "WHERE account_id=? AND delivery_state='unknown' ORDER BY updated_at DESC LIMIT 100",
+                (account_id,),
+            ).fetchall()
+        return [
+            {
+                "message_id": str(row["message_id"]),
+                "run_id": str(row["run_id"]) if row["run_id"] is not None else None,
+                "updated_at": str(row["updated_at"]),
+            }
+            for row in rows
+        ]
+
+    def status(self, account_id: str) -> dict[str, int]:
+        with self.runs.connection() as connection:
+            rows = connection.execute(
+                "SELECT COALESCE(delivery_state,'received') AS state,COUNT(*) AS count "
+                "FROM ntfy_messages WHERE account_id=? GROUP BY delivery_state",
+                (account_id,),
+            ).fetchall()
+        return {str(row["state"]): int(row["count"]) for row in rows}
+
+
+class NtfyCredentials(Protocol):
+    def get(self, profile: str = "lm-studio") -> str | None: ...
+
+
+class NtfyService:
+    """Reconnectable topic reader and single-claim publisher for the shared coordinator."""
+
+    def __init__(
+        self,
+        runs: RunStore,
+        credentials: NtfyCredentials,
+        submit: Callable[[str], None],
+        *,
+        client_factory: Callable[..., httpx.AsyncClient] = httpx.AsyncClient,
+    ) -> None:
+        self.store = NtfyStore(runs)
+        self.credentials = credentials
+        self.submit = submit
+        self.client_factory = client_factory
+        self.task: asyncio.Task[None] | None = None
+
+    def start(self) -> None:
+        if self.task is None:
+            self.task = asyncio.create_task(self.run(), name="ntfy-channel")
+
+    async def close(self) -> None:
+        task, self.task = self.task, None
+        if task is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    async def run(self) -> None:
+        while True:
+            try:
+                await self.cycle()
+            except asyncio.CancelledError:
+                raise
+            except (httpx.HTTPError, OSError, RuntimeError, TypeError, ValueError) as exc:
+                logger.warning("ntfy cycle failed (%s)", type(exc).__name__)
+            await asyncio.sleep(3)
+
+    async def cycle(self) -> None:
+        raw_config = self.credentials.get("ntfy-channel-config")
+        read_token = self.credentials.get("ntfy-read-token")
+        publish_token = self.credentials.get("ntfy-publish-token")
+        if not raw_config or not read_token or not publish_token:
+            return
+        parsed: object = json.loads(raw_config)
+        if not isinstance(parsed, dict):
+            raise TypeError("Stored ntfy configuration is malformed.")
+        values = cast(dict[str, object], parsed)
+        server_url = values.get("server_url")
+        topic = values.get("topic")
+        publish_topic = values.get("publish_topic")
+        if not all(isinstance(item, str) for item in (server_url, topic, publish_topic)):
+            raise ValueError("Stored ntfy configuration is malformed.")
+        config = NtfyConfig.parse(cast(str, server_url), cast(str, topic), cast(str, publish_topic))
+        account_id = self.store.account_id(config)
+        self.store.reconcile_sends(account_id)
+        timeout = httpx.Timeout(connect=10.0, read=None, write=15.0, pool=10.0)
+        async with self.client_factory(
+            timeout=timeout, follow_redirects=False, trust_env=False
+        ) as client:
+            subscriber = asyncio.create_task(
+                self.subscribe_stream(client, config, read_token), name="ntfy-subscription"
+            )
+            publisher = asyncio.create_task(
+                self._deliver(client, config, publish_token), name="ntfy-publisher"
+            )
+            tasks = {subscriber, publisher}
+            try:
+                done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                pending = {task for task in tasks if not task.done()}
+                for task in pending:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+            for task in done:
+                task.result()
+
+    async def subscribe_stream(
+        self, client: httpx.AsyncClient, config: NtfyConfig, token: str
+    ) -> None:
+        url = f"{config.server_url}/{config.topic}/json"
+        async with client.stream(
+            "GET",
+            url,
+            params={"poll": "false"},
+            headers={"Authorization": f"Bearer {token}"},
+        ) as response:
+            response.raise_for_status()
+            buffer = bytearray()
+            async for chunk in response.aiter_bytes(chunk_size=4096):
+                buffer.extend(chunk)
+                while b"\n" in buffer:
+                    line, _, remaining = buffer.partition(b"\n")
+                    buffer = bytearray(remaining)
+                    if not line.strip():
+                        continue
+                    await self._accept_stream_line(bytes(line), config)
+                if len(buffer) > MAX_EVENT_BYTES:
+                    raise ValueError("ntfy stream line exceeds the configured size limit.")
+            if buffer.strip():
+                await self._accept_stream_line(bytes(buffer), config)
+
+    async def _accept_stream_line(self, line: bytes, config: NtfyConfig) -> None:
+        try:
+            message = parse_stream_event(line, config.topic)
+        except (TypeError, ValueError):
+            logger.warning("ntfy ignored a malformed or mismatched topic event")
+            return
+        if message is None or message.own_echo:
+            return
+        run_id = self.store.accept_message(config, message, self._selected_model())
+        if run_id:
+            self.submit(run_id)
+
+    async def _deliver(self, client: httpx.AsyncClient, config: NtfyConfig, token: str) -> None:
+        while True:
+            if not await self.deliver_one(client, config, token):
+                await asyncio.sleep(1)
+
+    async def deliver_one(self, client: httpx.AsyncClient, config: NtfyConfig, token: str) -> bool:
+        """Claim and publish at most one reply; ambiguous requests remain unknown."""
+        account_id = self.store.account_id(config)
+        delivery = self.store.claim_delivery(account_id)
+        if delivery is None:
+            return False
+        message_id = delivery["message_id"]
+        try:
+            async with client.stream(
+                "POST",
+                f"{config.server_url}/{config.publish_topic}",
+                content=delivery["body"]
+                .encode("utf-8")[:MAX_MESSAGE_BYTES]
+                .decode("utf-8", errors="ignore")
+                .encode("utf-8"),
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Content-Type": "text/plain; charset=utf-8",
+                    "X-Tags": "xaa-agent",
+                },
+            ) as response:
+                sent_id = None
+                if 200 <= response.status_code < 300:
+                    body = bytearray()
+                    async for chunk in response.aiter_bytes(chunk_size=4096):
+                        if len(body) + len(chunk) > MAX_EVENT_BYTES:
+                            body.clear()
+                            break
+                        body.extend(chunk)
+                    sent_id = self._response_message_id(bytes(body))
+        except asyncio.CancelledError:
+            self.store.finish_delivery(account_id, message_id, "unknown")
+            raise
+        except httpx.HTTPError:
+            self.store.finish_delivery(account_id, message_id, "unknown")
+            raise
+        if 200 <= response.status_code < 300:
+            self.store.finish_delivery(account_id, message_id, "sent", sent_id)
+        elif 400 <= response.status_code < 500:
+            self.store.finish_delivery(account_id, message_id, "failed")
+        else:
+            self.store.finish_delivery(account_id, message_id, "unknown")
+            raise httpx.HTTPStatusError(
+                "ntfy publish outcome is unknown",
+                request=response.request,
+                response=response,
+            )
+        return True
+
+    def _selected_model(self) -> str | None:
+        with self.store.runs.connection() as connection:
+            row = connection.execute(
+                "SELECT selected_model FROM provider_profiles WHERE id='lm-studio'"
+            ).fetchone()
+        return str(row[0]) if row and row[0] else None
+
+    @staticmethod
+    def _response_message_id(body: bytes) -> str | None:
+        try:
+            parsed: object = json.loads(body)
+        except ValueError:
+            return None
+        if not isinstance(parsed, dict):
+            return None
+        message_id = cast(dict[str, object], parsed).get("id")
+        return message_id if isinstance(message_id, str) and len(message_id) <= 128 else None
