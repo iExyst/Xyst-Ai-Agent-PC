@@ -391,6 +391,8 @@ class ScheduleStore:
             "repeat",
             "model",
             "procedure_trial",
+            "delivery_destination",
+            "failure_notification_destination",
         }
         if set(updates) - allowed:
             raise ValueError("The job update contains unsupported fields.")
@@ -435,6 +437,15 @@ class ScheduleStore:
                     raise ValueError("Job procedure selection must be a saved snapshot or null.")
                 assignments.append("recurrence=?")
                 values.append(json.dumps(recurrence))
+            for field in ("delivery_destination", "failure_notification_destination"):
+                if field in updates:
+                    destination = updates[field]
+                    if destination is not None and (
+                        not isinstance(destination, str) or len(destination) > 128
+                    ):
+                        raise ValueError("Job delivery destination is invalid.")
+                    assignments.append(f"{field}=?")
+                    values.append(destination)
             schedule_timezone = str(current["timezone"])
             if "timezone" in updates:
                 timezone = updates["timezone"]

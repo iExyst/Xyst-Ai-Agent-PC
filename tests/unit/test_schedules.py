@@ -1339,3 +1339,82 @@ def test_hermes_job_selected_skill_is_snapshotted_into_each_run(
             ).status_code
             == 422
         )
+
+
+def test_hermes_job_telegram_delivery_uses_only_a_linked_configured_recipient(
+    workspace_tmp_path: Path, monkeypatch
+) -> None:
+    store = RunStore(workspace_tmp_path / "hermes-job-delivery.sqlite3")
+
+    class Credentials:
+        def get(self, profile: str = "lm-studio") -> str | None:
+            return {
+                "telegram-bot": "fixture-token",
+                "telegram-bot-account": "42",
+            }.get(profile)
+
+    telegram = TelegramStore(store)
+    telegram.save_bot(TelegramIdentity("42", "fixture_bot"))
+    telegram.create_pairing("A_test_pairing_code_that_is_long_enough")
+    telegram.process_update(
+        TelegramIdentity("42", "fixture_bot"),
+        {
+            "update_id": 1,
+            "message": {
+                "text": "/pair A_test_pairing_code_that_is_long_enough",
+                "from": {"id": 123, "is_bot": False},
+                "chat": {"id": 123, "type": "private"},
+            },
+        },
+        model="fixture/model",
+    )
+    app = create_app(
+        ScheduleProvider(), SecretStr(TOKEN), store=store, credential_store=Credentials()
+    )
+    with store.connection() as connection:
+        connection.execute(
+            "UPDATE provider_profiles SET selected_model='fixture/model' WHERE id='lm-studio'"
+        )
+    monkeypatch.setattr("xaa.api.app.RunSupervisor.submit", lambda _self, _run_id: None)
+
+    with TestClient(app) as client:
+        base = {
+            "name": "Telegram status",
+            "schedule": "0 9 * * *",
+            "prompt": "Summarize project status.",
+        }
+        rejected = client.post(
+            "/api/jobs", headers=HEADERS, json={**base, "deliver": "telegram:456"}
+        )
+        assert rejected.status_code == 409
+        unsupported = client.post(
+            "/api/jobs", headers=HEADERS, json={**base, "deliver": "discord:#team"}
+        )
+        assert unsupported.status_code == 501
+
+        created = client.post(
+            "/api/jobs", headers=HEADERS, json={**base, "deliver": "telegram:123"}
+        )
+        assert created.status_code == 201, created.text
+        job = created.json()["job"]
+        assert job["deliver"] == "telegram:123"
+        saved = ScheduleStore(store).get_by_job_id(job["id"])
+        assert saved is not None
+        assert saved["delivery_destination"] == "telegram:42:123"
+        assert saved["failure_notification_destination"] == "telegram:42:123"
+        triggered = client.post(
+            f"/api/jobs/{job['id']}/run",
+            headers={**HEADERS, "Idempotency-Key": "telegram-job-run-1"},
+        )
+        assert triggered.status_code == 202
+        delivered_run = ScheduleStore(store).get_by_job_id(job["id"])
+        assert delivered_run is not None
+        assert delivered_run["executions"][0]["delivery_evidence"] == "pending"
+        assert delivered_run["executions"][0]["delivery_destination"] == "telegram:42:123"
+        patched = client.patch(f"/api/jobs/{job['id']}", headers=HEADERS, json={"deliver": "local"})
+        assert patched.status_code == 200, patched.text
+        assert patched.json()["job"]["deliver"] == "local"
+        updated = ScheduleStore(store).get_by_job_id(job["id"])
+        assert updated is not None
+        assert updated["delivery_destination"] is None
+        assert updated["failure_notification_destination"] is None

@@ -5608,6 +5608,13 @@ def create_app(
         trial = cast(dict[str, Any], procedure_trial) if isinstance(procedure_trial, dict) else {}
         skill_name = trial.get("name")
         selected_skill: str | None = skill_name if isinstance(skill_name, str) else None
+        saved_destination = schedule.get("delivery_destination")
+        destination_parts = str(saved_destination).split(":") if saved_destination else []
+        deliver = (
+            f"telegram:{destination_parts[2]}"
+            if len(destination_parts) == 3 and destination_parts[0] == "telegram"
+            else "local"
+        )
         return {
             "id": schedule["job_id"],
             "name": schedule["name"],
@@ -5615,7 +5622,7 @@ def create_app(
             "prompt": schedule["objective"],
             "model": recurrence["model"],
             "timezone": schedule["timezone"],
-            "deliver": "local",
+            "deliver": deliver,
             "enabled": schedule["enabled"],
             "state": "scheduled" if schedule["enabled"] else "paused",
             "repeat": {"times": repeat.get("times"), "completed": int(repeat.get("completed", 0))},
@@ -5668,6 +5675,36 @@ def create_app(
             )
         return skills[0] if skills else None
 
+    def resolve_job_delivery(
+        deliver: str | None,
+    ) -> tuple[str | None, str | None, str]:
+        value = "local" if deliver is None else deliver.strip()
+        if value == "local":
+            return None, None, value
+        match = re.fullmatch(r"telegram:([0-9]{1,20})", value)
+        if match is None:
+            raise HTTPException(
+                status_code=501,
+                detail="Supported job delivery is local or telegram:<linked-user-id>.",
+            )
+        if credential_store is None or credential_store.get("telegram-bot") is None:
+            raise HTTPException(
+                status_code=409,
+                detail="Configure a Telegram bot before selecting a job delivery destination.",
+            )
+        account_id = (
+            credential_store.get("telegram-bot-account") or telegram_store.latest_account_id()
+        )
+        linked_users = telegram_store.linked_users(account_id) if account_id is not None else []
+        external_identity = match.group(1)
+        if account_id is None or external_identity not in linked_users:
+            raise HTTPException(
+                status_code=409,
+                detail="Choose a user currently linked to the configured Telegram bot.",
+            )
+        destination = f"telegram:{account_id}:{external_identity}"
+        return destination, destination, f"telegram:{external_identity}"
+
     @app.get("/api/jobs")
     def list_hermes_jobs(
         include_disabled: bool = Query(default=False),
@@ -5685,11 +5722,7 @@ def create_app(
         payload: HermesJobCreateRequest,
         _: None = Depends(authenticate),
     ) -> dict[str, Any]:
-        if payload.deliver != "local":
-            raise HTTPException(
-                status_code=501,
-                detail="Only local job delivery is supported by this X.A.A. API slice.",
-            )
+        delivery_destination, failure_destination, _deliver = resolve_job_delivery(payload.deliver)
         procedure_trial = resolve_job_skill(job_skill_value(payload.skill, payload.skills))
         if not croniter.is_valid(payload.schedule):
             raise HTTPException(status_code=422, detail="Provide a valid five-field cron schedule.")
@@ -5741,6 +5774,8 @@ def create_app(
                 max_seconds=900,
                 mode="observe",
                 procedure_trial=procedure_trial,
+                delivery_destination=delivery_destination,
+                failure_notification_destination=failure_destination,
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -5766,13 +5801,18 @@ def create_app(
         _: None = Depends(authenticate),
     ) -> dict[str, Any]:
         fields = payload.model_fields_set
-        unsupported = fields & {"deliver"}
-        if unsupported:
-            raise HTTPException(
-                status_code=501,
-                detail="Delivery updates are not implemented.",
-            )
         updates = {key: getattr(payload, key) for key in fields}
+        if "deliver" in fields:
+            updates.pop("deliver", None)
+            if payload.deliver is None:
+                raise HTTPException(
+                    status_code=422, detail="Job delivery cannot be cleared implicitly."
+                )
+            delivery_destination, failure_destination, _deliver = resolve_job_delivery(
+                payload.deliver
+            )
+            updates["delivery_destination"] = delivery_destination
+            updates["failure_notification_destination"] = failure_destination
         if "skill" in fields or "skills" in fields:
             updates.pop("skill", None)
             updates.pop("skills", None)
