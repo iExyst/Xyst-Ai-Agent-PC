@@ -98,6 +98,7 @@ class ScheduleStore:
         name: str | None = None,
         job_id: str | None = None,
         repeat_limit: int | None = None,
+        enabled: bool = True,
         objective: str,
         acceptance_criteria: list[str],
         workspace: str | None,
@@ -168,6 +169,8 @@ class ScheduleStore:
         }
         if repeat_limit is not None:
             request_payload["repeat_limit"] = repeat_limit
+        if not enabled:
+            request_payload["enabled"] = False
         request_digest = (
             idempotency_payload_digest
             or hashlib.sha256(
@@ -219,7 +222,7 @@ class ScheduleStore:
                     identity = existing["schedule_id"]
                 else:
                     connection.execute(
-                        "INSERT INTO schedules (id,name,job_id,objective,recurrence,mode,timezone,missed_run_policy,overlap_policy,quiet_hours,delivery_destination,failure_notification_destination,enabled,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,'skip',?,?,?,1,?,?)",
+                        "INSERT INTO schedules (id,name,job_id,objective,recurrence,mode,timezone,missed_run_policy,overlap_policy,quiet_hours,delivery_destination,failure_notification_destination,enabled,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,'skip',?,?,?,?,?,?)",
                         (
                             identity,
                             resolved_name,
@@ -232,6 +235,7 @@ class ScheduleStore:
                             quiet_hours,
                             delivery_destination,
                             failure_notification_destination,
+                            int(enabled),
                             now,
                             now,
                         ),
@@ -242,7 +246,7 @@ class ScheduleStore:
                     )
             else:
                 connection.execute(
-                    "INSERT INTO schedules (id,name,job_id,objective,recurrence,mode,timezone,missed_run_policy,overlap_policy,quiet_hours,delivery_destination,failure_notification_destination,enabled,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,'skip',?,?,?,1,?,?)",
+                    "INSERT INTO schedules (id,name,job_id,objective,recurrence,mode,timezone,missed_run_policy,overlap_policy,quiet_hours,delivery_destination,failure_notification_destination,enabled,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,'skip',?,?,?,?,?,?)",
                     (
                         identity,
                         resolved_name,
@@ -255,6 +259,7 @@ class ScheduleStore:
                         quiet_hours,
                         delivery_destination,
                         failure_notification_destination,
+                        int(enabled),
                         now,
                         now,
                     ),

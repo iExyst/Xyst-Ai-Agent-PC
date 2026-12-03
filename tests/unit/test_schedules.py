@@ -1205,3 +1205,27 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
         assert deleted.status_code == 200 and deleted.json() == {"ok": True}
         assert client.get("/api/jobs", headers=HEADERS).json() == {"jobs": []}
         assert client.get(f"/api/jobs/{job_id}", headers=HEADERS).status_code == 200
+
+        created_paused = client.post(
+            "/api/jobs",
+            headers=HEADERS,
+            json={
+                "name": "Paused job",
+                "schedule": "0 9 * * *",
+                "prompt": "Wait until resumed.",
+                "paused": True,
+            },
+        )
+        assert created_paused.status_code == 201, created_paused.text
+        paused_job = created_paused.json()["job"]
+        assert paused_job["enabled"] is False and paused_job["state"] == "paused"
+        assert client.get("/api/jobs", headers=HEADERS).json() == {"jobs": []}
+        assert any(
+            item["id"] == paused_job["id"]
+            for item in client.get("/api/jobs?include_disabled=true", headers=HEADERS).json()[
+                "jobs"
+            ]
+        )
+        resumed_paused = client.post(f"/api/jobs/{paused_job['id']}/resume", headers=HEADERS)
+        assert resumed_paused.status_code == 200
+        assert resumed_paused.json()["job"]["enabled"] is True

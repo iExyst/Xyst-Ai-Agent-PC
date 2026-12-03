@@ -5636,10 +5636,10 @@ def create_app(
                 status_code=501,
                 detail="Only local job delivery is supported by this X.A.A. API slice.",
             )
-        if payload.skills or payload.skill or payload.paused:
+        if payload.skills or payload.skill:
             raise HTTPException(
                 status_code=501,
-                detail="Skill assignment and create-paused jobs are not implemented.",
+                detail="Skill assignment is not implemented.",
             )
         if not croniter.is_valid(payload.schedule):
             raise HTTPException(status_code=422, detail="Provide a valid five-field cron schedule.")
@@ -5668,6 +5668,7 @@ def create_app(
                 name=payload.name.strip(),
                 job_id=secrets.token_hex(6),
                 repeat_limit=payload.repeat,
+                enabled=not payload.paused,
                 objective=payload.prompt.strip(),
                 acceptance_criteria=[],
                 workspace=None,
