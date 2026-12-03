@@ -205,6 +205,13 @@ def test_openai_responses_runs_through_coordinator_and_requires_review(
         retry = client.post("/v1/responses", headers=headers, json=body)
         assert retry.status_code == 200, retry.text
         assert retry.json()["id"] == payload["id"]
+        retrieved = client.get(f"/v1/responses/{payload['id']}", headers=HEADERS)
+        assert retrieved.status_code == 200, retrieved.text
+        assert retrieved.json()["id"] == payload["id"]
+        assert retrieved.json()["status"] == "completed"
+        assert retrieved.json()["model"] == "fixture/model"
+        assert retrieved.json()["output"][0]["content"][0]["text"] == "hello world"
+        assert retrieved.json()["xaa"]["candidate_requires_owner_review"] is True
         run_id = payload["xaa"]["run_id"]
         run = store.get_run(run_id)
         assert run is not None
@@ -280,6 +287,25 @@ def test_openai_responses_rejects_expired_or_wrong_scope_chain(
         )
         assert missing.status_code == 400
         assert missing.json()["error"]["code"] == "invalid_request"
+
+
+def test_openai_responses_retrieval_requires_auth_and_a_response_id(
+    workspace_tmp_path: Path,
+) -> None:
+    app = create_app(
+        FixtureProvider(),
+        SecretStr(TOKEN),
+        store=RunStore(workspace_tmp_path / "api-server-responses-retrieval-validation.sqlite3"),
+    )
+    with TestClient(app) as client:
+        assert (
+            client.get("/v1/responses/resp-00000000-0000-0000-0000-000000000000").status_code == 401
+        )
+        missing = client.get(
+            "/v1/responses/resp-00000000-0000-0000-0000-000000000000", headers=HEADERS
+        )
+        assert missing.status_code == 404
+        assert missing.json()["error"]["code"] == "response_not_found"
 
 
 def test_openai_responses_stream_uses_response_event_framing(

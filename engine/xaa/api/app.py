@@ -7433,6 +7433,64 @@ def create_app(
             error["run_id"] = run_id
         return {"error": error}
 
+    def responses_payload(
+        *,
+        response_id: str,
+        run_id: str,
+        created_at: int,
+        model: str,
+        run_status: str,
+        status_value: str,
+        content: str | None,
+    ) -> dict[str, Any]:
+        usage = run_store.token_usage(run_id)
+        result: dict[str, Any] = {
+            "id": response_id,
+            "object": "response",
+            "created_at": created_at,
+            "status": status_value,
+            "model": model,
+            "output": (
+                [
+                    {
+                        "id": f"msg-{run_id}",
+                        "type": "message",
+                        "status": "completed",
+                        "role": "assistant",
+                        "content": [{"type": "output_text", "text": content, "annotations": []}],
+                    }
+                ]
+                if content is not None
+                else []
+            ),
+        }
+        if usage["unmeasured_calls"] == 0:
+            result["usage"] = {
+                "input_tokens": usage["prompt_tokens"],
+                "output_tokens": usage["completion_tokens"],
+                "total_tokens": usage["total_tokens"],
+                "input_tokens_details": {"cached_tokens": 0},
+                "output_tokens_details": {"reasoning_tokens": 0},
+            }
+        else:
+            result["xaa"] = {
+                "usage_complete": False,
+                "unmeasured_calls": usage["unmeasured_calls"],
+            }
+        if run_status == RunState.VERIFYING.value:
+            xaa = result.get("xaa")
+            if not isinstance(xaa, dict):
+                xaa = {}
+                result["xaa"] = xaa
+            cast(dict[str, Any], xaa).update(
+                {
+                    "run_id": run_id,
+                    "status": run_status,
+                    "candidate_requires_owner_review": True,
+                }
+            )
+        return result
+
     def completion_body(
         run_id: str,
         model: str,
@@ -7932,52 +7990,6 @@ def create_app(
                 assistant_message=content,
             )
 
-        def responses_body(content: str, run_status: str, *, status_value: str) -> dict[str, Any]:
-            usage = run_store.token_usage(run_id)
-            result: dict[str, Any] = {
-                "id": response_id,
-                "object": "response",
-                "created_at": created_at,
-                "status": status_value,
-                "model": parsed.model,
-                "output": [
-                    {
-                        "id": message_id,
-                        "type": "message",
-                        "status": "completed",
-                        "role": "assistant",
-                        "content": [{"type": "output_text", "text": content, "annotations": []}],
-                    }
-                ],
-            }
-            if usage["unmeasured_calls"] == 0:
-                result["usage"] = {
-                    "input_tokens": usage["prompt_tokens"],
-                    "output_tokens": usage["completion_tokens"],
-                    "total_tokens": usage["total_tokens"],
-                    "input_tokens_details": {"cached_tokens": 0},
-                    "output_tokens_details": {"reasoning_tokens": 0},
-                }
-            else:
-                result["xaa"] = {
-                    "usage_complete": False,
-                    "unmeasured_calls": usage["unmeasured_calls"],
-                }
-            if run_status == RunState.VERIFYING.value:
-                xaa = result.get("xaa")
-                if not isinstance(xaa, dict):
-                    xaa = {}
-                    result["xaa"] = xaa
-                xaa = cast(dict[str, Any], xaa)
-                xaa.update(
-                    {
-                        "run_id": run_id,
-                        "status": run_status,
-                        "candidate_requires_owner_review": True,
-                    }
-                )
-            return result
-
         async def final_result() -> tuple[
             dict[str, Any], list[dict[str, Any]], str | None, str | None
         ]:
@@ -8001,7 +8013,15 @@ def create_app(
                 )
             persist_responses_turn(content)
             response = JSONResponse(
-                responses_body(content, str(run["state"]), status_value="completed")
+                responses_payload(
+                    response_id=response_id,
+                    run_id=run_id,
+                    created_at=created_at,
+                    model=parsed.model,
+                    run_status=str(run["state"]),
+                    status_value="completed",
+                    content=content,
+                )
             )
             response.headers["X-XAA-Run-Id"] = run_id
             return response
@@ -8111,7 +8131,17 @@ def create_app(
             )
             yield event_frame(
                 "response.completed",
-                {"response": responses_body(content, str(run["state"]), status_value="completed")},
+                {
+                    "response": responses_payload(
+                        response_id=response_id,
+                        run_id=run_id,
+                        created_at=created_at,
+                        model=parsed.model,
+                        run_status=str(run["state"]),
+                        status_value="completed",
+                        content=content,
+                    )
+                },
             )
 
         return StreamingResponse(
@@ -8119,6 +8149,52 @@ def create_app(
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-XAA-Run-Id": run_id},
         )
+
+    @app.get("/v1/responses/{response_id}", response_model=None)
+    async def get_compat_response(response_id: str, _: None = Depends(authenticate)) -> Response:
+        match = re.fullmatch(r"resp-([0-9a-f]{32})-([0-9a-f-]{36})", response_id)
+        if match is None:
+            legacy_match = re.fullmatch(r"resp-([0-9a-f-]{36})", response_id)
+            if legacy_match is None:
+                return JSONResponse(openai_error("Response not found.", "response_not_found"), 404)
+            run_id = legacy_match.group(1)
+        else:
+            run_id = match.group(2)
+        run = run_store.get_run(run_id)
+        if run is None or run["mode"] != "observe":
+            return JSONResponse(openai_error("Response not found.", "response_not_found"), 404)
+        events = run_store.list_events(run_id)
+        content, _inference_id = final_assistant_text(events)
+        run_status = str(run["state"])
+        if run_status in {RunState.COMPLETED.value, RunState.VERIFYING.value}:
+            status_value = "completed" if content is not None else "failed"
+        elif run_status == RunState.CANCELLED.value:
+            status_value = "cancelled"
+        elif run_status in {RunState.FAILED.value, RunState.BLOCKED.value}:
+            status_value = "failed"
+        else:
+            status_value = "in_progress"
+        if status_value != "completed":
+            content = None
+        try:
+            created_at = int(datetime.fromisoformat(str(run["created_at"])).timestamp())
+        except (TypeError, ValueError):
+            created_at = int(time.time())
+        payload = responses_payload(
+            response_id=response_id,
+            run_id=run_id,
+            created_at=created_at,
+            model=str(run["model"]),
+            run_status=run_status,
+            status_value=status_value,
+            content=content,
+        )
+        if status_value == "failed":
+            payload["error"] = {
+                "code": run_status,
+                "message": "Coordinator run did not produce a text candidate.",
+            }
+        return JSONResponse(payload)
 
     @app.get("/v1/runs/{run_id}")
     async def get_compat_run(run_id: str, _: None = Depends(authenticate)) -> dict[str, Any]:
