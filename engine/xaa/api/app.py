@@ -5613,6 +5613,8 @@ def create_app(
         deliver = (
             f"telegram:{destination_parts[2]}"
             if len(destination_parts) == 3 and destination_parts[0] == "telegram"
+            else "ntfy"
+            if len(destination_parts) == 3 and destination_parts[0] == "ntfy"
             else "local"
         )
         return {
@@ -5681,11 +5683,25 @@ def create_app(
         value = "local" if deliver is None else deliver.strip()
         if value == "local":
             return None, None, value
+        if value == "ntfy":
+            status_value = current_ntfy_status()
+            if not status_value["configured"]:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Configure ntfy before selecting it as a job delivery destination.",
+                )
+            config = NtfyConfig.parse(
+                str(status_value["server_url"]),
+                str(status_value["topic"]),
+                str(status_value["publish_topic"]),
+            )
+            destination = f"ntfy:{ntfy_store.account_id(config)}:{config.publish_topic}"
+            return destination, destination, value
         match = re.fullmatch(r"telegram:([0-9]{1,20})", value)
         if match is None:
             raise HTTPException(
                 status_code=501,
-                detail="Supported job delivery is local or telegram:<linked-user-id>.",
+                detail="Supported job delivery is local, ntfy, or telegram:<linked-user-id>.",
             )
         if credential_store is None or credential_store.get("telegram-bot") is None:
             raise HTTPException(
@@ -6121,21 +6137,57 @@ def create_app(
         payload: ScheduleDeliveryReconciliationRequest,
         _: None = Depends(authenticate),
     ) -> dict[str, Any]:
-        if credential_store is None or credential_store.get("telegram-bot") is None:
-            raise HTTPException(
-                status_code=409,
-                detail="Configure the Telegram bot before reconciling a scheduled delivery.",
+        with run_store.connection() as connection:
+            delivery = connection.execute(
+                "SELECT d.account_id,d.external_identity FROM schedule_deliveries d "
+                "JOIN schedule_executions e ON e.id=d.execution_id "
+                "WHERE e.schedule_id=? AND d.execution_id=?",
+                (schedule_id, execution_id),
+            ).fetchone()
+        if delivery is not None and str(delivery["account_id"]).startswith("ntfy:"):
+            status_value = current_ntfy_status()
+            if not status_value["configured"]:
+                raise HTTPException(
+                    status_code=409, detail="Configure ntfy before reconciling this delivery."
+                )
+            config = NtfyConfig.parse(
+                str(status_value["server_url"]),
+                str(status_value["topic"]),
+                str(status_value["publish_topic"]),
             )
-        account_id = (
-            credential_store.get("telegram-bot-account") or telegram_store.latest_account_id()
-        )
-        if account_id is None:
-            raise HTTPException(
-                status_code=409, detail="The configured Telegram account is unavailable."
+            account_id = f"ntfy:{ntfy_store.account_id(config)}"
+            if (
+                str(delivery["account_id"]) != account_id
+                or str(delivery["external_identity"]) != config.publish_topic
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail="The saved ntfy delivery destination changed; retry is unavailable.",
+                )
+            result = schedule_store.reconcile_delivery(
+                schedule_id,
+                execution_id,
+                account_id,
+                payload.resolution,
+                channel="ntfy",
+                expected_identity=config.publish_topic,
             )
-        result = schedule_store.reconcile_delivery(
-            schedule_id, execution_id, account_id, payload.resolution
-        )
+        else:
+            if credential_store is None or credential_store.get("telegram-bot") is None:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Configure the Telegram bot before reconciling a scheduled delivery.",
+                )
+            account_id = (
+                credential_store.get("telegram-bot-account") or telegram_store.latest_account_id()
+            )
+            if account_id is None:
+                raise HTTPException(
+                    status_code=409, detail="The configured Telegram account is unavailable."
+                )
+            result = schedule_store.reconcile_delivery(
+                schedule_id, execution_id, account_id, payload.resolution
+            )
         if result == "not_unknown":
             raise HTTPException(
                 status_code=409,
@@ -6149,7 +6201,7 @@ def create_app(
         if result == "destination_revoked":
             raise HTTPException(
                 status_code=409,
-                detail="The Telegram destination is no longer linked; retry is unavailable.",
+                detail="The saved delivery destination is no longer available; retry is unavailable.",
             )
         schedule = schedule_store.get(schedule_id)
         if schedule is None:

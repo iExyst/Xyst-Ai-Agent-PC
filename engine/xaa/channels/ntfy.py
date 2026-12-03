@@ -17,7 +17,9 @@ from uuid import uuid4
 
 import httpx
 
+from xaa.runtime.states import RunState
 from xaa.storage.runs import RunStore, utc_now
+from xaa.storage.schedules import quiet_hours_active
 
 logger = logging.getLogger(__name__)
 
@@ -267,6 +269,179 @@ class NtfyStore:
             )
             return {"message_id": str(row["message_id"]), "body": answer}
 
+    def claim_schedule_delivery(
+        self, config: NtfyConfig, *, now: datetime | None = None
+    ) -> dict[str, str] | None:
+        """Claim one terminal scheduled result addressed to this exact ntfy profile/topic."""
+        current = now or datetime.now(UTC)
+        if current.tzinfo is None:
+            raise ValueError("Delivery clock must be timezone-aware.")
+        current = current.astimezone(UTC)
+        account_id = f"ntfy:{self.account_id(config)}"
+        terminal_states = (
+            RunState.COMPLETED.value,
+            RunState.FAILED.value,
+            RunState.BLOCKED.value,
+            RunState.CANCELLED.value,
+        )
+        with self.runs.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            stale = connection.execute(
+                "SELECT execution_id FROM schedule_deliveries WHERE account_id GLOB 'ntfy:*' "
+                "AND account_id!=? AND state='pending'",
+                (account_id,),
+            ).fetchall()
+            for item in stale:
+                connection.execute(
+                    "UPDATE schedule_deliveries SET state='revoked',updated_at=? "
+                    "WHERE execution_id=? AND state='pending'",
+                    (utc_now(), item["execution_id"]),
+                )
+                connection.execute(
+                    "UPDATE schedule_executions SET delivery_evidence='revoked' WHERE id=?",
+                    (item["execution_id"],),
+                )
+
+            wrong_topic = connection.execute(
+                "SELECT execution_id FROM schedule_deliveries WHERE account_id=? "
+                "AND external_identity!=? AND state='pending'",
+                (account_id, config.publish_topic),
+            ).fetchall()
+            for item in wrong_topic:
+                connection.execute(
+                    "UPDATE schedule_deliveries SET state='revoked',updated_at=? "
+                    "WHERE execution_id=? AND state='pending'",
+                    (utc_now(), item["execution_id"]),
+                )
+                connection.execute(
+                    "UPDATE schedule_executions SET delivery_evidence='revoked' WHERE id=?",
+                    (item["execution_id"],),
+                )
+
+            terminal = connection.execute(
+                "SELECT d.execution_id,d.result_external_identity,d.failure_external_identity,r.state "
+                "FROM schedule_deliveries d JOIN schedule_executions e ON e.id=d.execution_id "
+                "JOIN runs r ON r.id=e.run_id WHERE d.account_id=? AND d.state='pending' "
+                "AND r.state IN (?,?,?,?)",
+                (account_id, *terminal_states),
+            ).fetchall()
+            for item in terminal:
+                if (
+                    item["state"] == RunState.COMPLETED.value
+                    and item["result_external_identity"] is None
+                ):
+                    connection.execute(
+                        "UPDATE schedule_deliveries SET state='sent',updated_at=? "
+                        "WHERE execution_id=? AND state='pending'",
+                        (utc_now(), item["execution_id"]),
+                    )
+                    connection.execute(
+                        "UPDATE schedule_executions SET delivery_evidence='not_required' WHERE id=?",
+                        (item["execution_id"],),
+                    )
+
+            rows = connection.execute(
+                "SELECT d.execution_id,d.external_identity,d.chat_id,e.run_id,r.state,"
+                "s.quiet_hours,s.timezone FROM schedule_deliveries d "
+                "JOIN schedule_executions e ON e.id=d.execution_id "
+                "JOIN runs r ON r.id=e.run_id JOIN schedules s ON s.id=e.schedule_id "
+                "WHERE d.account_id=? AND d.external_identity=? AND d.state='pending' "
+                "AND COALESCE(d.next_attempt_at,'')<=? AND r.state IN (?,?,?,?) "
+                "ORDER BY d.created_at",
+                (
+                    account_id,
+                    config.publish_topic,
+                    current.isoformat(),
+                    *terminal_states,
+                ),
+            ).fetchall()
+            row = next(
+                (
+                    candidate
+                    for candidate in rows
+                    if not quiet_hours_active(
+                        candidate["quiet_hours"], str(candidate["timezone"]), current
+                    )
+                ),
+                None,
+            )
+            if row is None:
+                return None
+
+            text: str | None = None
+            if row["state"] == RunState.COMPLETED.value:
+                events = connection.execute(
+                    "SELECT payload FROM run_events WHERE run_id=? AND event_type='model.message' "
+                    "ORDER BY sequence DESC",
+                    (row["run_id"],),
+                ).fetchall()
+                for event in events:
+                    parsed: object = json.loads(event["payload"])
+                    if not isinstance(parsed, dict):
+                        continue
+                    event_payload = cast(dict[str, object], parsed)
+                    message = event_payload.get("message")
+                    if not isinstance(message, dict):
+                        continue
+                    assistant_message = cast(dict[str, object], message)
+                    if assistant_message.get("tool_calls"):
+                        continue
+                    candidate = assistant_message.get("content")
+                    if isinstance(candidate, str) and candidate.strip():
+                        text = candidate.strip()
+                        break
+                if text is None:
+                    connection.execute(
+                        "UPDATE schedule_deliveries SET state='failed',updated_at=? "
+                        "WHERE execution_id=? AND state='pending'",
+                        (utc_now(), row["execution_id"]),
+                    )
+                    connection.execute(
+                        "UPDATE schedule_executions SET delivery_evidence='failed' WHERE id=?",
+                        (row["execution_id"],),
+                    )
+                    return None
+            else:
+                text = (
+                    "X.A.A. could not complete this scheduled objective. "
+                    "Open the desktop app to review the saved run status."
+                )
+            changed = connection.execute(
+                "UPDATE schedule_deliveries SET state='sending',attempt_count=attempt_count+1,"
+                "next_attempt_at=NULL,updated_at=? WHERE execution_id=? AND state='pending'",
+                (current.isoformat(), row["execution_id"]),
+            ).rowcount
+            if changed != 1:
+                return None
+            connection.execute(
+                "UPDATE schedule_executions SET delivery_evidence='sending' WHERE id=?",
+                (row["execution_id"],),
+            )
+            bounded = text.encode("utf-8")[:MAX_MESSAGE_BYTES].decode("utf-8", errors="ignore")
+            return {
+                "execution_id": str(row["execution_id"]),
+                "publish_topic": str(row["chat_id"]),
+                "body": bounded,
+            }
+
+    def finish_schedule_delivery(
+        self, execution_id: str, state: str, delivery_message_id: str | None = None
+    ) -> None:
+        if state not in {"sent", "unknown", "failed"}:
+            raise ValueError("Invalid ntfy schedule delivery state.")
+        with self.runs.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            changed = connection.execute(
+                "UPDATE schedule_deliveries SET state=?,message_id=?,updated_at=? "
+                "WHERE execution_id=? AND state='sending' AND account_id GLOB 'ntfy:*'",
+                (state, delivery_message_id, utc_now(), execution_id),
+            ).rowcount
+            if changed == 1:
+                connection.execute(
+                    "UPDATE schedule_executions SET delivery_evidence=? WHERE id=?",
+                    (state, execution_id),
+                )
+
     def finish_delivery(
         self, account_id: str, message_id: str, state: str, delivery_message_id: str | None = None
     ) -> None:
@@ -452,7 +627,48 @@ class NtfyService:
         account_id = self.store.account_id(config)
         delivery = self.store.claim_delivery(account_id)
         if delivery is None:
-            return False
+            scheduled = self.store.claim_schedule_delivery(config)
+            if scheduled is None:
+                return False
+            execution_id = scheduled["execution_id"]
+            try:
+                async with client.stream(
+                    "POST",
+                    f"{config.server_url}/{scheduled['publish_topic']}",
+                    content=scheduled["body"].encode("utf-8"),
+                    headers={
+                        "Authorization": f"Bearer {token}",
+                        "Content-Type": "text/plain; charset=utf-8",
+                        "X-Tags": "xaa-agent",
+                    },
+                ) as response:
+                    sent_id = None
+                    if 200 <= response.status_code < 300:
+                        body = bytearray()
+                        async for chunk in response.aiter_bytes(chunk_size=4096):
+                            if len(body) + len(chunk) > MAX_EVENT_BYTES:
+                                body.clear()
+                                break
+                            body.extend(chunk)
+                        sent_id = self._response_message_id(bytes(body))
+            except asyncio.CancelledError:
+                self.store.finish_schedule_delivery(execution_id, "unknown")
+                raise
+            except httpx.HTTPError:
+                self.store.finish_schedule_delivery(execution_id, "unknown")
+                raise
+            if 200 <= response.status_code < 300:
+                self.store.finish_schedule_delivery(execution_id, "sent", sent_id)
+            elif 400 <= response.status_code < 500:
+                self.store.finish_schedule_delivery(execution_id, "failed")
+            else:
+                self.store.finish_schedule_delivery(execution_id, "unknown")
+                raise httpx.HTTPStatusError(
+                    "ntfy scheduled publish outcome is unknown",
+                    request=response.request,
+                    response=response,
+                )
+            return True
         message_id = delivery["message_id"]
         try:
             async with client.stream(

@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 from typing import cast
 from uuid import uuid4
@@ -20,6 +21,7 @@ import httpx
 from xaa.channels.ntfy import NtfyConfig, NtfyService, NtfyStore
 from xaa.runtime.states import RunState
 from xaa.storage.runs import RunStore, utc_now
+from xaa.storage.schedules import ScheduleStore
 
 NTFY_VERSION = "2.38.3"
 NTFY_SHA256 = "b47bbfb7f93f0993aa19fc0412a686f11ea350644fcea598b8c37bcae3ced9e8"
@@ -361,6 +363,88 @@ async def _accept(distro: str, report_path: Path) -> dict[str, object]:
                     raise RuntimeError(
                         "The ntfy reply was not visible exactly once with the X.A.A. tag."
                     )
+
+                schedule_store = ScheduleStore(store)
+                scheduled_text = "The scheduled ntfy report was delivered."
+                scheduled_destination = (
+                    f"ntfy:{NtfyStore.account_id(config_value)}:{config_value.publish_topic}"
+                )
+                schedule = schedule_store.create(
+                    job_id=uuid4().hex[:12],
+                    name="ntfy delivery acceptance",
+                    objective="Verify scheduled ntfy result delivery.",
+                    acceptance_criteria=[],
+                    workspace=None,
+                    model="acceptance/no-inference",
+                    start_at=datetime(2030, 1, 2, 10, 0),
+                    frequency="once",
+                    timezone="UTC",
+                    missed_run_policy="skip",
+                    max_iterations=8,
+                    max_seconds=900,
+                    delivery_destination=scheduled_destination,
+                    failure_notification_destination=scheduled_destination,
+                )
+                scheduled_run_id, scheduled_state, created = schedule_store.trigger_now_with_status(
+                    str(schedule["id"]),
+                    "ntfy-live-acceptance-scheduled-run",
+                    preserve_schedule=True,
+                )
+                if scheduled_run_id is None or scheduled_state != "queued" or not created:
+                    raise RuntimeError("The ntfy scheduled occurrence was not created once.")
+                for state in (
+                    RunState.PLANNING,
+                    RunState.RUNNING,
+                    RunState.VERIFYING,
+                    RunState.COMPLETED,
+                ):
+                    store.transition(scheduled_run_id, state)
+                with store.connection() as connection:
+                    RunStore.record_event(
+                        connection,
+                        scheduled_run_id,
+                        "model.message",
+                        {"message": {"role": "assistant", "content": scheduled_text}},
+                    )
+                await _wait_until(
+                    lambda: (
+                        (saved := schedule_store.get(str(schedule["id"]))) is not None
+                        and saved["executions"]
+                        and saved["executions"][0]["delivery_evidence"] == "sent"
+                    ),
+                    15,
+                    "The ntfy adapter did not publish the scheduled result.",
+                )
+                scheduled_response = await client.get(
+                    f"{server_url}/{outgoing}/json",
+                    params={"poll": "true", "since": "all"},
+                    headers=auth_headers(reader_token),
+                )
+                scheduled_response.raise_for_status()
+                final_events = [
+                    json.loads(line)
+                    for line in scheduled_response.content.splitlines()
+                    if line.strip()
+                ]
+                final_replies: list[dict[str, object]] = []
+                for event in final_events:
+                    if not isinstance(event, dict):
+                        continue
+                    event_record = cast(dict[str, object], event)
+                    tags = event_record.get("tags")
+                    if (
+                        event_record.get("event") == "message"
+                        and isinstance(tags, list)
+                        and "xaa-agent" in cast(list[object], tags)
+                    ):
+                        final_replies.append(event_record)
+                scheduled_replies = [
+                    event for event in final_replies if event.get("message") == scheduled_text
+                ]
+                if len(final_replies) != 2 or len(scheduled_replies) != 1:
+                    raise RuntimeError(
+                        "The ntfy server did not receive one direct and one scheduled reply."
+                    )
                 completed.update(
                     {
                         "passed": True,
@@ -380,6 +464,8 @@ async def _accept(distro: str, report_path: Path) -> dict[str, object]:
                         "simulated_completion_used_model_inference": False,
                         "one_authenticated_reply_received": True,
                         "reply_tagged_as_xaa_agent": True,
+                        "one_scheduled_job_result_received": True,
+                        "scheduled_result_tagged_as_xaa_agent": True,
                         "delivery_status": "sent",
                         "model_inference_requested": False,
                         "run_id": run_id_value,

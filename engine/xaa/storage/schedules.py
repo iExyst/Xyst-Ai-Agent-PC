@@ -302,7 +302,7 @@ class ScheduleStore:
             if schedule is None:
                 return None
             executions = connection.execute(
-                "SELECT e.id,e.occurrence_id,e.run_id,e.state,e.delivery_evidence,e.created_at,e.completed_at,CASE WHEN d.external_identity IS NOT NULL THEN 'telegram:'||d.account_id||':'||d.external_identity ELSE NULL END AS delivery_destination,d.attempt_count AS delivery_attempt_count,d.next_attempt_at AS delivery_next_attempt_at FROM schedule_executions e LEFT JOIN schedule_deliveries d ON d.execution_id=e.id WHERE e.schedule_id=? AND (e.id IN (SELECT id FROM schedule_executions WHERE schedule_id=? ORDER BY created_at DESC LIMIT 20) OR e.delivery_evidence='unknown') ORDER BY e.created_at DESC",
+                "SELECT e.id,e.occurrence_id,e.run_id,e.state,e.delivery_evidence,e.created_at,e.completed_at,CASE WHEN d.account_id GLOB 'ntfy:*' AND d.external_identity IS NOT NULL THEN 'ntfy:'||substr(d.account_id,6)||':'||d.external_identity WHEN d.external_identity IS NOT NULL THEN 'telegram:'||d.account_id||':'||d.external_identity ELSE NULL END AS delivery_destination,d.attempt_count AS delivery_attempt_count,d.next_attempt_at AS delivery_next_attempt_at FROM schedule_executions e LEFT JOIN schedule_deliveries d ON d.execution_id=e.id WHERE e.schedule_id=? AND (e.id IN (SELECT id FROM schedule_executions WHERE schedule_id=? ORDER BY created_at DESC LIMIT 20) OR e.delivery_evidence='unknown') ORDER BY e.created_at DESC",
                 (schedule_id, schedule_id),
             ).fetchall()
         result = dict(schedule)
@@ -317,6 +317,9 @@ class ScheduleStore:
         execution_id: str,
         account_id: str,
         resolution: Literal["delivered", "retry"],
+        *,
+        channel: Literal["telegram", "ntfy"] = "telegram",
+        expected_identity: str | None = None,
     ) -> Literal["resolved", "not_unknown", "attempt_limit", "destination_revoked"]:
         state = "sent" if resolution == "delivered" else "pending"
         now = utc_now()
@@ -331,12 +334,19 @@ class ScheduleStore:
             if resolution == "retry":
                 if int(delivery["attempt_count"]) >= MAX_SCHEDULE_DELIVERY_ATTEMPTS:
                     return "attempt_limit"
-                linked = connection.execute(
-                    "SELECT 1 FROM channel_bindings WHERE channel='telegram' AND account_id=? AND external_identity=? AND authorized=1",
-                    (account_id, delivery["external_identity"]),
-                ).fetchone()
-                if linked is None:
-                    return "destination_revoked"
+                if channel == "ntfy":
+                    if (
+                        expected_identity is None
+                        or delivery["external_identity"] != expected_identity
+                    ):
+                        return "destination_revoked"
+                else:
+                    linked = connection.execute(
+                        "SELECT 1 FROM channel_bindings WHERE channel='telegram' AND account_id=? AND external_identity=? AND authorized=1",
+                        (account_id, delivery["external_identity"]),
+                    ).fetchone()
+                    if linked is None:
+                        return "destination_revoked"
             changed = connection.execute(
                 "UPDATE schedule_deliveries SET state=?,next_attempt_at=NULL,updated_at=? WHERE execution_id=? AND account_id=? AND state='unknown'",
                 (state, now, execution_id, account_id),
@@ -724,33 +734,43 @@ class ScheduleStore:
         failure_destination = schedule["failure_notification_destination"]
         if outcome == "run" and (destination is not None or failure_destination is not None):
 
-            def parse_destination(value: str | None) -> tuple[str, str] | None:
+            def parse_destination(value: str | None) -> tuple[str, str, str] | None:
                 if value is None:
                     return None
                 parts = str(value).split(":")
+                if len(parts) == 3 and parts[0] == "telegram":
+                    if not all(part.isdecimal() for part in parts[1:]):
+                        raise ValueError("Saved schedule delivery destination is malformed.")
+                    return parts[1], parts[2], parts[2]
                 if (
-                    len(parts) != 3
-                    or parts[0] != "telegram"
-                    or not all(part.isdecimal() for part in parts[1:])
+                    len(parts) == 3
+                    and parts[0] == "ntfy"
+                    and re.fullmatch(r"[0-9a-f]{64}", parts[1])
+                    and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", parts[2])
                 ):
-                    raise ValueError("Saved schedule delivery destination is malformed.")
-                return parts[1], parts[2]
+                    return f"ntfy:{parts[1]}", parts[2], parts[2]
+                raise ValueError("Saved schedule delivery destination is malformed.")
 
             result_target = parse_destination(destination)
             failure_target = parse_destination(failure_destination)
             initial_target = result_target or failure_target
             assert initial_target is not None
+            if any(
+                target is not None and target[0] != initial_target[0]
+                for target in (result_target, failure_target)
+            ):
+                raise ValueError("Result and failure notifications must use one delivery account.")
             connection.execute(
                 "INSERT INTO schedule_deliveries (execution_id,account_id,external_identity,chat_id,result_external_identity,result_chat_id,failure_external_identity,failure_chat_id,state,message_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?, 'pending',NULL,?,?)",
                 (
                     execution_id,
                     initial_target[0],
                     initial_target[1],
-                    initial_target[1],
+                    initial_target[2],
                     result_target[1] if result_target else None,
-                    result_target[1] if result_target else None,
+                    result_target[2] if result_target else None,
                     failure_target[1] if failure_target else None,
-                    failure_target[1] if failure_target else None,
+                    failure_target[2] if failure_target else None,
                     utc_now(),
                     utc_now(),
                 ),

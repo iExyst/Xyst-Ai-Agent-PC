@@ -1,6 +1,7 @@
 import asyncio
+import hashlib
 import json
-from datetime import UTC
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
 
@@ -10,6 +11,7 @@ from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from xaa.channels.ntfy import NtfyConfig, NtfyService, NtfyStore, parse_stream_event
 from xaa.storage.runs import RunStore, utc_now
+from xaa.storage.schedules import ScheduleStore
 
 
 class NtfyTestCredentials:
@@ -24,6 +26,46 @@ class NtfyTestCredentials:
 
     def delete(self, profile: str = "lm-studio") -> None:
         self.values.pop(profile, None)
+
+
+def _create_ntfy_scheduled_run(runs: RunStore, config: NtfyConfig) -> tuple[str, str, str]:
+    store = ScheduleStore(runs)
+    destination = f"ntfy:{NtfyStore.account_id(config)}:{config.publish_topic}"
+    schedule = store.create(
+        job_id=hashlib.sha256(config.publish_topic.encode()).hexdigest()[:12],
+        objective="Create a scheduled ntfy delivery.",
+        acceptance_criteria=[],
+        workspace=None,
+        model="fixture/model",
+        start_at=datetime(2030, 1, 2, 9, 0),
+        frequency="once",
+        timezone="UTC",
+        missed_run_policy="skip",
+        max_iterations=8,
+        max_seconds=900,
+        delivery_destination=destination,
+        failure_notification_destination=destination,
+    )
+    run_id, state, created = store.trigger_now_with_status(
+        schedule["id"], "ntfy-schedule-run-1", preserve_schedule=True
+    )
+    assert run_id is not None and state == "queued" and created
+    with runs.connection() as connection:
+        execution = connection.execute(
+            "SELECT id FROM schedule_executions WHERE schedule_id=? AND run_id=?",
+            (schedule["id"], run_id),
+        ).fetchone()
+        assert execution is not None
+        connection.execute(
+            "UPDATE runs SET state='completed',updated_at=? WHERE id=?", (utc_now(), run_id)
+        )
+        runs.record_event(
+            connection,
+            run_id,
+            "model.message",
+            {"message": {"role": "assistant", "content": "Scheduled result."}},
+        )
+    return str(schedule["id"]), str(execution["id"]), run_id
 
 
 @pytest.mark.parametrize(
@@ -321,6 +363,76 @@ async def test_ntfy_publisher_uses_separate_topic_and_records_one_successful_sen
     assert sent_id == "Sent1234"
 
 
+@pytest.mark.asyncio
+async def test_ntfy_publisher_sends_scheduled_outbox_once_to_saved_topic(
+    workspace_tmp_path: Path,
+):
+    runs = RunStore(workspace_tmp_path / "ntfy-scheduled-publish.sqlite3")
+    config = NtfyConfig.parse("https://ntfy.example", "private-topic", "scheduled-results")
+    schedule_id, execution_id, _run_id = _create_ntfy_scheduled_run(runs, config)
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        assert request.method == "POST"
+        assert request.url.path == "/scheduled-results"
+        assert request.headers["Authorization"] == "Bearer publish-token"
+        assert request.headers["X-Tags"] == "xaa-agent"
+        assert request.content == b"Scheduled result."
+        return httpx.Response(200, json={"id": "Sched1234"}, request=request)
+
+    service = NtfyService(runs, NtfyTestCredentials({}), lambda _: None)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler), trust_env=False) as client:
+        assert await service.deliver_one(client, config, "publish-token")
+        assert not await service.deliver_one(client, config, "publish-token")
+    assert len(requests) == 1
+    saved = ScheduleStore(runs).get(schedule_id)
+    assert saved is not None
+    assert saved["executions"][0]["delivery_evidence"] == "sent"
+    assert saved["executions"][0]["delivery_destination"] == (
+        f"ntfy:{NtfyStore.account_id(config)}:scheduled-results"
+    )
+    with runs.connection() as connection:
+        delivery = connection.execute(
+            "SELECT state,message_id FROM schedule_deliveries WHERE execution_id=?",
+            (execution_id,),
+        ).fetchone()
+    assert delivery["state"] == "sent"
+    assert delivery["message_id"] == "Sched1234"
+
+
+def test_ntfy_schedule_delivery_revokes_changed_destination_and_reconciles_unknown(
+    workspace_tmp_path: Path,
+):
+    runs = RunStore(workspace_tmp_path / "ntfy-scheduled-reconcile.sqlite3")
+    store = NtfyStore(runs)
+    original = NtfyConfig.parse("https://ntfy.example", "private-topic", "results")
+    changed_topic = NtfyConfig.parse("https://ntfy.example", "private-topic", "new-results")
+    schedule_id, _execution_id, _run_id = _create_ntfy_scheduled_run(runs, original)
+    assert store.claim_schedule_delivery(changed_topic) is None
+    current = ScheduleStore(runs).get(schedule_id)
+    assert current is not None
+    assert current["executions"][0]["delivery_evidence"] == "revoked"
+
+    second_config = NtfyConfig.parse("https://ntfy.example", "private-topic-2", "results-2")
+    second_schedule, second_execution, _second_run = _create_ntfy_scheduled_run(runs, second_config)
+    claimed = store.claim_schedule_delivery(second_config)
+    assert claimed is not None and claimed["execution_id"] == second_execution
+    store.finish_schedule_delivery(second_execution, "unknown")
+    reconciled = ScheduleStore(runs).reconcile_delivery(
+        second_schedule,
+        second_execution,
+        f"ntfy:{NtfyStore.account_id(second_config)}",
+        "delivered",
+        channel="ntfy",
+        expected_identity=second_config.publish_topic,
+    )
+    assert reconciled == "resolved"
+    current = ScheduleStore(runs).get(second_schedule)
+    assert current is not None
+    assert current["executions"][0]["delivery_evidence"] == "sent"
+
+
 def test_ntfy_api_keeps_tokens_in_vault_and_reconciles_ambiguous_reply(
     workspace_tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
@@ -342,6 +454,7 @@ def test_ntfy_api_keeps_tokens_in_vault_and_reconciles_ambiguous_reply(
             return None
 
     monkeypatch.setattr(app_module, "NtfyService", QuietNtfyService)
+    monkeypatch.setattr(app_module.RunSupervisor, "submit", lambda _self, _run_id: None)
     from xaa.credentials import CredentialStore
 
     credentials = NtfyTestCredentials({})
@@ -355,6 +468,17 @@ def test_ntfy_api_keeps_tokens_in_vault_and_reconciles_ambiguous_reply(
     headers = {"Authorization": f"Bearer {'a' * 40}"}
     with TestClient(app) as client:
         assert client.get("/channels/ntfy").status_code == 401
+        unconfigured_job = client.post(
+            "/api/jobs",
+            headers=headers,
+            json={
+                "name": "Unconfigured ntfy job",
+                "schedule": "0 9 * * *",
+                "prompt": "Do not deliver before setup.",
+                "deliver": "ntfy",
+            },
+        )
+        assert unconfigured_job.status_code == 409
         saved = client.put(
             "/channels/ntfy/credential",
             headers=headers,
@@ -371,6 +495,56 @@ def test_ntfy_api_keeps_tokens_in_vault_and_reconciles_ambiguous_reply(
         assert "private-publish-token" not in saved.text
         assert credentials.get("ntfy-read-token") == "private-read-token"
         assert credentials.get("ntfy-publish-token") == "private-publish-token"
+        with runs.connection() as connection:
+            connection.execute(
+                "UPDATE provider_profiles SET selected_model='fixture/model' WHERE id='lm-studio'"
+            )
+        scheduled = client.post(
+            "/api/jobs",
+            headers=headers,
+            json={
+                "name": "ntfy job",
+                "schedule": "0 9 * * *",
+                "prompt": "Send the scheduled report to ntfy.",
+                "deliver": "ntfy",
+            },
+        )
+        assert scheduled.status_code == 201, scheduled.text
+        job = scheduled.json()["job"]
+        assert job["deliver"] == "ntfy"
+        saved_job = ScheduleStore(runs).get_by_job_id(job["id"])
+        assert saved_job is not None
+        assert saved_job["delivery_destination"] == (
+            f"ntfy:{NtfyStore.account_id(NtfyConfig.parse('http://127.0.0.1:8765', 'private-topic', 'reply-topic'))}:reply-topic"
+        )
+        queued = client.post(
+            f"/api/jobs/{job['id']}/run",
+            headers={**headers, "Idempotency-Key": "ntfy-manual-job-run"},
+        )
+        assert queued.status_code == 202, queued.text
+        with runs.connection() as connection:
+            delivery = connection.execute(
+                "SELECT d.execution_id,e.schedule_id FROM schedule_deliveries d "
+                "JOIN schedule_executions e ON e.id=d.execution_id "
+                "WHERE e.run_id=?",
+                (queued.json()["run_id"],),
+            ).fetchone()
+            assert delivery is not None
+            connection.execute(
+                "UPDATE schedule_deliveries SET state='unknown' WHERE execution_id=?",
+                (delivery["execution_id"],),
+            )
+            connection.execute(
+                "UPDATE schedule_executions SET delivery_evidence='unknown' WHERE id=?",
+                (delivery["execution_id"],),
+            )
+        reconciled_job_delivery = client.post(
+            f"/schedules/{delivery['schedule_id']}/executions/{delivery['execution_id']}/delivery/reconcile",
+            headers=headers,
+            json={"resolution": "delivered", "confirmed_destination_checked": True},
+        )
+        assert reconciled_job_delivery.status_code == 200, reconciled_job_delivery.text
+        assert reconciled_job_delivery.json()["executions"][0]["delivery_evidence"] == "sent"
 
         config = NtfyConfig.parse("http://127.0.0.1:8765", "private-topic", "reply-topic")
         ntfy_store = NtfyStore(runs)
