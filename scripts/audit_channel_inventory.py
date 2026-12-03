@@ -50,7 +50,7 @@ XAA_CHANNEL_SLICES: dict[str, XaaChannelSlice] = {
             "apps/desktop/src/ChannelsPanel.tsx",
         ],
         "status": "implemented_partial",
-        "scope": "HTTPS protected-topic streaming ingress and reply publishing with separate OS-vault read/publish tokens, durable message deduplication into isolated Observe-mode runs, own-echo filtering, bounded text, and manual reconciliation for ambiguous replies. Publisher identity and server-side topic ACL are not verified; only local HTTP fixtures and mocked desktop/API flows are covered. No live ntfy service acceptance.",
+        "scope": "HTTPS protected-topic streaming ingress and reply publishing with separate OS-vault read/publish tokens, durable message deduplication into isolated Observe-mode runs, own-echo filtering, bounded text, and manual reconciliation for ambiguous replies. Local and hosted Windows/WSL acceptance against pinned loopback self-hosted ntfy v2.38.3 verifies deny-by-default server ACLs, authenticated read-only/write-only roles, own-echo suppression, Observe-mode inbound queueing, and one tagged synthetic reply without model inference. Public hosted ntfy service interoperability, deployment-specific ACLs, model-mediated completion, and broader channel parity remain unverified.",
     },
     "a2a": {
         "module": "A2A inbound listener and owner-authorized outbound client",
