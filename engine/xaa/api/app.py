@@ -5895,7 +5895,6 @@ def create_app(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         if execution_state == "overlap_skipped" or run_id is None:
             raise HTTPException(status_code=409, detail="This job already has an active run.")
-        schedule_store.set_enabled(str(job["id"]), True)
         run = run_store.get_run(run_id)
         if run is None:
             raise HTTPException(status_code=500, detail="The queued job run is unavailable.")

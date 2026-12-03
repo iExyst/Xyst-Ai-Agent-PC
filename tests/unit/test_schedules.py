@@ -1255,6 +1255,17 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
                 "jobs"
             ]
         )
+        paused_run = client.post(
+            f"/api/jobs/{paused_job['id']}/run",
+            headers={**HEADERS, "Idempotency-Key": "paused-job-run-once"},
+        )
+        assert paused_run.status_code == 202, paused_run.text
+        paused_after_manual_run = client.get(
+            f"/api/jobs/{paused_job['id']}", headers=HEADERS
+        ).json()["job"]
+        assert paused_after_manual_run["enabled"] is False
+        assert paused_after_manual_run["state"] == "paused"
+        assert paused_after_manual_run["next_run_at"] == paused_job["next_run_at"]
         resumed_paused = client.post(f"/api/jobs/{paused_job['id']}/resume", headers=HEADERS)
         assert resumed_paused.status_code == 200
         assert resumed_paused.json()["job"]["enabled"] is True
