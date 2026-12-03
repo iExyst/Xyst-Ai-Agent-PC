@@ -62,6 +62,33 @@ def test_local_timezone_resolves_dst_gap_and_ambiguous_time() -> None:
     )
 
 
+def test_manual_schedule_trigger_is_idempotent_and_obeys_overlap_policy(
+    workspace_tmp_path: Path,
+) -> None:
+    runs = RunStore(workspace_tmp_path / "manual-schedule-trigger.sqlite3")
+    schedule = create_schedule(runs, start_at="2030-01-01T12:00")
+    schedules = ScheduleStore(runs)
+
+    first_run, first_state = schedules.trigger_now(schedule["id"], "manual-key-one")
+    retry_run, retry_state = schedules.trigger_now(schedule["id"], "manual-key-one")
+    overlap_run, overlap_state = schedules.trigger_now(schedule["id"], "manual-key-two")
+
+    assert first_run is not None
+    assert first_state == "queued"
+    assert (retry_run, retry_state) == (first_run, "queued")
+    assert overlap_run is None
+    assert overlap_state == "overlap_skipped"
+    with runs.connection() as connection:
+        executions = connection.execute(
+            "SELECT state,run_id FROM schedule_executions WHERE schedule_id=? "
+            "ORDER BY created_at,id",
+            (schedule["id"],),
+        ).fetchall()
+    assert [row["state"] for row in executions] == ["queued", "overlap_skipped"]
+    assert executions[0]["run_id"] == first_run
+    assert executions[1]["run_id"] is None
+
+
 def test_dispatch_failure_does_not_drop_other_durable_schedule_occurrences(
     workspace_tmp_path: Path,
 ) -> None:
