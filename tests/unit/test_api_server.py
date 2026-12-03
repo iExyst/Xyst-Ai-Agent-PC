@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncGenerator
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
-from xaa.api.app import create_app
+from xaa.api.app import create_app, iter_run_text_deltas
 from xaa.providers.lm_studio import LMStudioProvider, ModelInfo
 from xaa.storage.runs import RunStore
 
@@ -18,8 +19,17 @@ class FixtureProvider(LMStudioProvider):
     async def models(self) -> list[ModelInfo]:
         return [ModelInfo(id="fixture/model")]
 
-    async def stream(self, *, model: str, messages: list[dict[str, Any]]) -> AsyncGenerator[str]:
-        del model, messages
+    async def stream(
+        self,
+        *,
+        model: str,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        max_output_tokens: int | None = None,
+        on_admission: Any = None,
+        require_exact_context: bool = False,
+    ) -> AsyncGenerator[str]:
+        del model, messages, tools, max_output_tokens, on_admission, require_exact_context
         yield '{"choices":[{"delta":{"content":"hello"}}]}'
         yield '{"choices":[{"delta":{"content":" world"}}]}'
 
@@ -45,6 +55,29 @@ class FixtureProvider(LMStudioProvider):
             ],
             "usage": {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5},
         }
+
+    async def chat_streamed(
+        self,
+        *,
+        model: str,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        max_output_tokens: int | None = None,
+        on_admission: Any = None,
+        on_content: Any = None,
+        require_exact_context: bool = False,
+    ) -> dict[str, Any]:
+        if on_content is not None:
+            on_content("hello")
+            on_content(" world")
+        return await self.chat(
+            model=model,
+            messages=messages,
+            tools=tools,
+            max_output_tokens=max_output_tokens,
+            on_admission=on_admission,
+            require_exact_context=require_exact_context,
+        )
 
     async def close(self) -> None:
         return None
@@ -89,6 +122,7 @@ def test_openai_chat_completion_stream_is_valid_sse(workspace_tmp_path: Path) ->
         FixtureProvider(),
         SecretStr(TOKEN),
         store=RunStore(workspace_tmp_path / "api-server-stream.sqlite3"),
+        stream_responses=True,
     )
     with TestClient(app) as client:
         response = client.post(
@@ -103,7 +137,8 @@ def test_openai_chat_completion_stream_is_valid_sse(workspace_tmp_path: Path) ->
         assert response.status_code == 200, response.text
         assert response.headers["content-type"].startswith("text/event-stream")
         assert response.headers["x-xaa-run-id"]
-        assert '"content": "hello world"' in response.text
+        assert '"content": "hello"' in response.text
+        assert '"content": " world"' in response.text
         assert '"finish_reason": "stop"' in response.text
         assert '"candidate_requires_owner_review": true' in response.text
         assert "data: [DONE]" in response.text
@@ -355,6 +390,7 @@ def test_openai_responses_stream_uses_response_event_framing(
         FixtureProvider(),
         SecretStr(TOKEN),
         store=RunStore(workspace_tmp_path / "api-server-responses-stream.sqlite3"),
+        stream_responses=True,
     )
     with TestClient(app) as client:
         response = client.post(
@@ -370,9 +406,36 @@ def test_openai_responses_stream_uses_response_event_framing(
         assert response.headers["content-type"].startswith("text/event-stream")
         assert "event: response.created" in response.text
         assert '"type": "response.output_text.delta"' in response.text
-        assert '"delta": "hello world"' in response.text
+        assert '"delta": "hello"' in response.text
+        assert '"delta": " world"' in response.text
         assert "event: response.completed" in response.text
         assert '"candidate_requires_owner_review": true' in response.text
+
+
+def test_run_text_delta_iterator_yields_before_coordinator_completion() -> None:
+    class EventStore:
+        def list_events(self, run_id: str, *, after_sequence: int = 0) -> list[dict[str, Any]]:
+            del run_id, after_sequence
+            return [
+                {
+                    "sequence": 1,
+                    "event_type": "model.delta",
+                    "payload": {"inference_id": "inference-1", "text": "hello"},
+                }
+            ]
+
+    async def check_incremental_yield() -> None:
+        completion = asyncio.create_task(asyncio.Event().wait())
+        iterator = iter_run_text_deltas(cast(RunStore, EventStore()), "run-1", completion)
+        try:
+            assert await anext(iterator) == "hello"
+            assert not completion.done()
+        finally:
+            await iterator.aclose()
+            completion.cancel()
+            await asyncio.gather(completion, return_exceptions=True)
+
+    asyncio.run(check_incremental_yield())
 
 
 def test_openai_responses_rejects_unsupported_tools_and_input_types(
