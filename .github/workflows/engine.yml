@@ -20,7 +20,7 @@ on:
   workflow_dispatch:
     inputs:
       acceptance:
-        description: Run all acceptances, source verification, or one focused Windows migration/package, Docker, WSL, or credential check
+        description: Run all acceptances, source verification, or one focused Windows migration/package, Docker, WSL, ntfy, or credential check
         type: choice
         options:
           - all
@@ -34,6 +34,7 @@ on:
           - wsl-specialist-profile
           - wsl-procedure-credentials
           - wsl-specialist-credentials
+          - wsl-ntfy-service
         default: all
         required: true
 
@@ -912,7 +913,7 @@ jobs:
           retention-days: 90
 
   wsl-procedure-acceptance:
-    if: github.event_name == 'workflow_dispatch' && (inputs.acceptance == 'wsl-workspace-slice' || inputs.acceptance == 'wsl-node' || inputs.acceptance == 'wsl-python' || inputs.acceptance == 'wsl-specialist-profile' || inputs.acceptance == 'wsl-procedure-credentials' || inputs.acceptance == 'wsl-specialist-credentials')
+    if: github.event_name == 'workflow_dispatch' && (inputs.acceptance == 'wsl-workspace-slice' || inputs.acceptance == 'wsl-node' || inputs.acceptance == 'wsl-python' || inputs.acceptance == 'wsl-specialist-profile' || inputs.acceptance == 'wsl-procedure-credentials' || inputs.acceptance == 'wsl-specialist-credentials' || inputs.acceptance == 'wsl-ntfy-service')
     runs-on: windows-latest
     timeout-minutes: 35
     env:
@@ -968,6 +969,18 @@ jobs:
         if: inputs.acceptance == 'wsl-workspace-slice'
         run: uv run python scripts/workspace_vertical_slice_diagnostic.py --backend wsl-bubblewrap-v1 --distribution Ubuntu-24.04 --root .acceptance/workspace-vertical-slice-${{ github.run_id }}
         timeout-minutes: 8
+      - name: Verify protected ntfy service interoperability through WSL
+        if: inputs.acceptance == 'wsl-ntfy-service'
+        run: uv run python scripts/ntfy_live_service_acceptance.py --distribution Ubuntu-24.04 --report .acceptance/ntfy-live-service-${{ github.run_id }}/report.json
+        timeout-minutes: 12
+      - uses: actions/upload-artifact@v4
+        if: always() && inputs.acceptance == 'wsl-ntfy-service'
+        with:
+          name: ntfy-live-service-${{ github.run_id }}
+          path: .acceptance/ntfy-live-service-${{ github.run_id }}/report.json
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 90
       - uses: actions/upload-artifact@v4
         if: always() && inputs.acceptance == 'wsl-workspace-slice'
         with:
