@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import smtplib
 import socketserver
 import ssl
 import threading
@@ -192,8 +193,12 @@ def test_scheduled_email_revokes_removed_authorization_and_recovers_crash_as_unk
     assert state == "unknown"
 
 
-def test_email_service_cycle_claims_scheduled_delivery_once(
-    workspace_tmp_path, monkeypatch
+@pytest.mark.parametrize(
+    ("transport_result", "expected_state"),
+    [("sent", "sent"), ("refused", "failed"), ("ambiguous", "unknown")],
+)
+def test_email_service_cycle_classifies_scheduled_delivery_once(
+    workspace_tmp_path, monkeypatch, transport_result: str, expected_state: str
 ) -> None:
     from xaa.scheduler.service import ScheduleService
     from xaa.storage.schedules import ScheduleStore
@@ -263,6 +268,10 @@ def test_email_service_cycle_claims_scheduled_delivery_once(
 
     def send(_config: EmailConfig, delivery: dict[str, str]) -> str:
         sent.append(delivery)
+        if transport_result == "refused":
+            raise smtplib.SMTPRecipientsRefused({})
+        if transport_result == "ambiguous":
+            raise OSError("connection closed after message submission")
         return "<fixture-scheduled@example.test>"
 
     monkeypatch.setattr(service, "_send", send)
@@ -280,7 +289,7 @@ def test_email_service_cycle_claims_scheduled_delivery_once(
     assert sent[0]["body"] == "Scheduled report complete."
     with runs.connection() as connection:
         state = connection.execute("SELECT state FROM schedule_deliveries").fetchone()[0]
-    assert state == "sent"
+    assert state == expected_state
 
 
 def message_bytes(
