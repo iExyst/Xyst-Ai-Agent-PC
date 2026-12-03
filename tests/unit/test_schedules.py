@@ -1,3 +1,4 @@
+import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -1322,6 +1323,33 @@ def test_hermes_job_selected_skill_is_snapshotted_into_each_run(
         )
         assert selected[0]["payload"]["purpose"] == "active_use"
         assert submitted == [run.json()["run_id"]]
+        with store.connection() as connection:
+            connection.execute(
+                "UPDATE runs SET state='completed' WHERE id=?", (run.json()["run_id"],)
+            )
+
+        scheduled = ScheduleStore(store).get_by_job_id(job_id)
+        assert scheduled is not None
+        scheduled["recurrence"]["next_at"] = "2030-01-02T09:00"
+        with store.connection() as connection:
+            connection.execute(
+                "UPDATE schedules SET recurrence=? WHERE id=?",
+                (json.dumps(scheduled["recurrence"]), scheduled["id"]),
+            )
+        automatic_runs = ScheduleService(store, submitted.append).tick(
+            datetime(2030, 1, 2, 9, 0, tzinfo=UTC)
+        )
+        assert len(automatic_runs) == 1
+        automatic_events = client.get(f"/runs/{automatic_runs[0]}/events", headers=headers).json()
+        automatic_selected = [
+            event for event in automatic_events if event["event_type"] == "procedure.selected"
+        ]
+        assert len(automatic_selected) == 1
+        assert automatic_selected[0]["payload"]["skill_id"] == skill["id"]
+        assert automatic_selected[0]["payload"]["content"] == (
+            "Use concise bullets and include the evidence date."
+        )
+        assert submitted == [run.json()["run_id"], automatic_runs[0]]
 
         cleared = client.patch(f"/api/jobs/{job_id}", headers=headers, json={"skills": []})
         assert cleared.status_code == 200, cleared.text
@@ -1402,11 +1430,18 @@ def test_hermes_job_telegram_delivery_uses_only_a_linked_configured_recipient(
         assert saved is not None
         assert saved["delivery_destination"] == "telegram:42:123"
         assert saved["failure_notification_destination"] == "telegram:42:123"
-        triggered = client.post(
-            f"/api/jobs/{job['id']}/run",
-            headers={**HEADERS, "Idempotency-Key": "telegram-job-run-1"},
+        scheduled = ScheduleStore(store).get_by_job_id(job["id"])
+        assert scheduled is not None
+        scheduled["recurrence"]["next_at"] = "2030-01-02T09:00"
+        with store.connection() as connection:
+            connection.execute(
+                "UPDATE schedules SET recurrence=? WHERE id=?",
+                (json.dumps(scheduled["recurrence"]), scheduled["id"]),
+            )
+        automatic_runs = ScheduleService(store, lambda _run_id: None).tick(
+            datetime(2030, 1, 2, 9, 0, tzinfo=UTC)
         )
-        assert triggered.status_code == 202
+        assert len(automatic_runs) == 1
         delivered_run = ScheduleStore(store).get_by_job_id(job["id"])
         assert delivered_run is not None
         assert delivered_run["executions"][0]["delivery_evidence"] == "pending"
