@@ -192,6 +192,97 @@ def test_scheduled_email_revokes_removed_authorization_and_recovers_crash_as_unk
     assert state == "unknown"
 
 
+def test_email_service_cycle_claims_scheduled_delivery_once(
+    workspace_tmp_path, monkeypatch
+) -> None:
+    from xaa.scheduler.service import ScheduleService
+    from xaa.storage.schedules import ScheduleStore
+
+    runs = RunStore(workspace_tmp_path / "scheduled-email-cycle.sqlite3")
+    store = EmailStore(runs)
+    config = EmailConfig(
+        address="agent@example.test",
+        password="fixture-password",
+        imap_host="imap.example.test",
+        smtp_host="smtp.example.test",
+        allowed_senders=frozenset({"owner@example.test"}),
+        authserv_id="mx.example.test",
+    )
+    mailbox_id = store.save_config(config)
+    with runs.connection() as connection:
+        connection.execute(
+            "INSERT INTO channel_bindings(id,channel,account_id,external_identity,session_id,identity_link_id,authorized,created_at) VALUES('email-owner','email',?,?,NULL,NULL,1,?)",
+            (mailbox_id, "owner@example.test", utc_now()),
+        )
+    scheduled_at = datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=2)
+    ScheduleStore(runs).create(
+        objective="Produce a scheduled report",
+        acceptance_criteria=[],
+        workspace=None,
+        model="fixture/model",
+        start_at=scheduled_at,
+        frequency="once",
+        timezone="UTC",
+        missed_run_policy="run_once",
+        max_iterations=2,
+        max_seconds=60,
+        delivery_destination="email:agent@example.test:owner@example.test",
+        failure_notification_destination="email:agent@example.test:owner@example.test",
+    )
+    submitted: list[str] = []
+    ScheduleService(runs, submitted.append).tick(scheduled_at.replace(tzinfo=UTC))
+    assert len(submitted) == 1
+    run_id = submitted[0]
+    with runs.connection() as connection:
+        connection.execute(
+            "UPDATE runs SET state='completed',updated_at=? WHERE id=?", (utc_now(), run_id)
+        )
+        RunStore.record_event(
+            connection,
+            run_id,
+            "model.message",
+            {"message": {"role": "assistant", "content": "Scheduled report complete."}},
+        )
+    credentials = MemoryCredentials()
+    credentials.set(
+        json.dumps(
+            {
+                "address": config.address,
+                "imap_host": config.imap_host,
+                "smtp_host": config.smtp_host,
+                "allowed_senders": "owner@example.test",
+                "authserv_id": config.authserv_id,
+            }
+        ),
+        "email-mailbox-config",
+    )
+    credentials.set(config.password, "email-mailbox-password")
+    service = EmailService(runs, credentials, lambda _: None)
+    monkeypatch.setattr(service, "_fetch", lambda *_: [])
+    sent: list[dict[str, str]] = []
+
+    def send(_config: EmailConfig, delivery: dict[str, str]) -> str:
+        sent.append(delivery)
+        return "<fixture-scheduled@example.test>"
+
+    monkeypatch.setattr(service, "_send", send)
+
+    async def scenario() -> None:
+        await service.cycle()
+        restarted_service = EmailService(runs, credentials, lambda _: None)
+        monkeypatch.setattr(restarted_service, "_fetch", lambda *_: [])
+        monkeypatch.setattr(restarted_service, "_send", send)
+        await restarted_service.cycle()
+
+    asyncio.run(scenario())
+    assert len(sent) == 1
+    assert sent[0]["sender"] == "owner@example.test"
+    assert sent[0]["body"] == "Scheduled report complete."
+    with runs.connection() as connection:
+        state = connection.execute("SELECT state FROM schedule_deliveries").fetchone()[0]
+    assert state == "sent"
+
+
 def message_bytes(
     sender: str, body: str, *, automated: bool = False, authenticated: bool = True
 ) -> tuple[bytes, str]:
