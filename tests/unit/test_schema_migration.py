@@ -1404,7 +1404,7 @@ def test_process_exit_during_migration_rolls_back_and_allows_retry(workspace_tmp
         connection.execute("DROP TABLE a2a_push_configs")
         connection.execute("PRAGMA user_version=47")
 
-    crash_script = """
+    crash_script = f"""
 import os
 import sqlite3
 import sys
@@ -1416,7 +1416,7 @@ connect = sqlite3.connect
 class CrashBeforeCommit(sqlite3.Connection):
     def execute(self, statement, parameters=(), /):
         cursor = super().execute(statement, parameters)
-        if statement.replace(' ', '').casefold() == 'pragmauser_version=49':
+        if statement.replace(' ', '').casefold() == 'pragmauser_version={DATABASE_SCHEMA_VERSION}':
             os._exit(73)
         return cursor
 
