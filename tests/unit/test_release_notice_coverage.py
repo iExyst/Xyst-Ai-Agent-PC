@@ -218,6 +218,8 @@ def test_python_notice_source_check_rejects_changed_pillow_license_text(
                 "playwright",
                 "agent-client-protocol",
                 "PyYAML",
+                "croniter",
+                "python-dateutil",
                 "uritemplate",
                 "tzdata",
                 "packaging",
