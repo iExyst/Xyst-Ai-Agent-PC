@@ -59,6 +59,33 @@ BUILTINS = {
         "Vercel SDK plus configured token/project/team, or supported development OIDC authentication; explicit runtime/image.",
     ),
 }
+XAA_BACKEND_STATUS = {
+    "docker": {
+        "status": "implemented",
+        "evidence_level": "bounded local Docker Engine transport implemented; live Docker 28.0.4 acceptance passed 21 integration tests",
+        "xaa_module": "engine/xaa/runtime/docker_local_transport.py, docker_execution_policy.py, docker_resource_budget.py, storage/docker_sessions.py",
+    },
+    "modal": {
+        "status": "blocked",
+        "evidence_level": "not implemented; provider account and credentials are unavailable",
+        "xaa_module": "not implemented",
+    },
+    "managed_modal": {
+        "status": "blocked",
+        "evidence_level": "not implemented; configured provider gateway and user token are unavailable",
+        "xaa_module": "not implemented",
+    },
+    "daytona": {
+        "status": "blocked",
+        "evidence_level": "not implemented; provider account and API credentials are unavailable",
+        "xaa_module": "not implemented",
+    },
+    "vercel_sandbox": {
+        "status": "blocked",
+        "evidence_level": "not implemented; provider project and credentials are unavailable",
+        "xaa_module": "not implemented",
+    },
+}
 EXTERNAL = {
     "bubblewrap": "Linux bwrap/prlimit; profile-specific network and filesystem policy must be verified.",
     "cua-spaces": "Configured Cua SDK and local/cloud/host Space; created Spaces may be disposable, existing Spaces are user-owned, and network/isolation/resource controls require runtime verification.",
@@ -261,9 +288,16 @@ def inventory() -> dict[str, Any]:
                 "line": node.lineno,
                 "sha256": digest(source),
                 "phase": phase,
-                "status": "planned",
-                "evidence_level": "registry/factory/class declarations and selected lifecycle code inspected; runtime not verified",
-                "xaa_module": "engine/xaa/runtime/execution (not implemented)",
+                "status": XAA_BACKEND_STATUS.get(name, {}).get("status", "planned"),
+                "evidence_level": XAA_BACKEND_STATUS.get(
+                    name,
+                    {
+                        "evidence_level": "registry/factory/class declarations and selected lifecycle code inspected; runtime not verified"
+                    },
+                )["evidence_level"],
+                "xaa_module": XAA_BACKEND_STATUS.get(
+                    name, {"xaa_module": "engine/xaa/runtime/execution (not implemented)"}
+                )["xaa_module"],
                 "dependencies": dependency,
                 "acceptance": f"EXEC-{name.upper()} plus EXEC-COMMON-1 through EXEC-COMMON-8",
             }
