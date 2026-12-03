@@ -5573,18 +5573,14 @@ def create_app(
         return schedule_store.list()
 
     @app.get("/schedules/{schedule_id}", response_model=ScheduleRecord)
-    def get_schedule(
-        schedule_id: str, _: None = Depends(authenticate)
-    ) -> dict[str, Any]:
+    def get_schedule(schedule_id: str, _: None = Depends(authenticate)) -> dict[str, Any]:
         result = schedule_store.get(schedule_id)
         if result is None:
             raise HTTPException(status_code=404, detail="Schedule not found.")
         return result
 
     @app.delete("/schedules/{schedule_id}")
-    def delete_schedule(
-        schedule_id: str, _: None = Depends(authenticate)
-    ) -> dict[str, Any]:
+    def delete_schedule(schedule_id: str, _: None = Depends(authenticate)) -> dict[str, Any]:
         if not schedule_store.delete(schedule_id):
             raise HTTPException(status_code=404, detail="Schedule not found.")
         return {"id": schedule_id, "deleted": True}
