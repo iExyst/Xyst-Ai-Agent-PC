@@ -11853,6 +11853,8 @@ export interface operations {
                     max_output_tokens?: number | null;
                     /** Model */
                     model: string;
+                    /** Previous Response Id */
+                    previous_response_id?: string | null;
                     /**
                      * Stream
                      * @default false

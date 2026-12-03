@@ -74,6 +74,7 @@ class ResponsesRequest(BaseModel):
     instructions: str | None = Field(default=None, max_length=32_000)
     stream: bool = False
     max_output_tokens: int | None = Field(default=None, gt=0, le=1_000_000)
+    previous_response_id: str | None = Field(default=None, min_length=1, max_length=128)
 
     @field_validator("model")
     @classmethod

@@ -7804,7 +7804,49 @@ def create_app(
             )
         try:
             parsed = parse_responses_request(json.loads(raw))
-            objective = parsed.to_chat_request().coordinator_objective()
+            new_messages = parsed.to_chat_request().messages
+            raw_input_messages = (
+                parsed.input
+                if isinstance(parsed.input, list)
+                else [ChatMessage(role="user", content=parsed.input)]
+            )
+            response_messages = list(new_messages)
+            persistent_turn = (
+                len(raw_input_messages) == 1 and raw_input_messages[0].role == "user"
+            )
+            response_session_id: str | None = None
+            if parsed.previous_response_id is not None:
+                if not persistent_turn:
+                    raise ValueError(
+                        "previous_response_id requires exactly one new user text message."
+                    )
+                match = re.fullmatch(
+                    r"resp-([0-9a-f]{32})-([0-9a-f-]{36})", parsed.previous_response_id
+                )
+                if match is None:
+                    raise ValueError("previous_response_id is invalid or no longer available.")
+                candidate_session_id = match.group(1) or ""
+                response_session_id = candidate_session_id
+                previous_run_id = match.group(2)
+                saved_session = cli_chat_store.get(candidate_session_id)
+                if (
+                    saved_session is None
+                    or saved_session["model"] != parsed.model
+                    or saved_session["workspace"] is not None
+                    or saved_session["mode"] != "observe"
+                    or not saved_session["messages"]
+                    or saved_session["messages"][-1]["role"] != "assistant"
+                    or saved_session["messages"][-1]["run_id"] != previous_run_id
+                ):
+                    raise ValueError("previous_response_id is invalid or no longer available.")
+                history = [
+                    ChatMessage(role=item["role"], content=item["content"])
+                    for item in saved_session["messages"]
+                ]
+                response_messages = [*history, *response_messages]
+            objective = parsed.to_chat_request().model_copy(
+                update={"messages": response_messages}
+            ).coordinator_objective()
         except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as exc:
             return JSONResponse(
                 openai_error(str(exc) or "Invalid Responses API request.", "invalid_request"),
@@ -7862,8 +7904,32 @@ def create_app(
 
         run_id = str(created_run["id"])
         created_at = int(time.time())
-        response_id = f"resp-{run_id}"
+        if persistent_turn:
+            response_session_id = response_session_id or hashlib.sha256(
+                ("responses:" + run_id).encode("utf-8")
+            ).hexdigest()[:32]
+            response_id = f"resp-{response_session_id}-{run_id}"
+        else:
+            response_id = f"resp-{run_id}"
         message_id = f"msg-{run_id}"
+
+        def persist_responses_turn(content: str) -> None:
+            if response_session_id is None or not persistent_turn:
+                return
+            existing = cli_chat_store.get(response_session_id)
+            if existing is not None and any(
+                item["run_id"] == run_id for item in existing["messages"]
+            ):
+                return
+            cli_chat_store.append_turn(
+                response_session_id,
+                run_id=run_id,
+                model=parsed.model,
+                workspace=None,
+                mode="observe",
+                user_message=response_messages[-1].content,
+                assistant_message=content,
+            )
 
         def responses_body(content: str, run_status: str, *, status_value: str) -> dict[str, Any]:
             usage = run_store.token_usage(run_id)
@@ -7932,6 +7998,7 @@ def create_app(
                     ),
                     502,
                 )
+            persist_responses_turn(content)
             response = JSONResponse(
                 responses_body(content, str(run["state"]), status_value="completed")
             )
@@ -7980,6 +8047,7 @@ def create_app(
                 }
                 yield event_frame("response.failed", {"response": failure})
                 return
+            persist_responses_turn(content)
             item_id = message_id
             item: dict[str, Any] = {
                 "id": item_id,

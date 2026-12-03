@@ -216,6 +216,72 @@ def test_openai_responses_runs_through_coordinator_and_requires_review(
         assert "Keep the answer short." in objective
 
 
+def test_openai_responses_chains_retained_text_turns(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-responses-chain.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    with TestClient(app) as client:
+        first = client.post(
+            "/v1/responses",
+            headers=HEADERS,
+            json={"model": "fixture/model", "input": "Remember the code word: amber."},
+        )
+        assert first.status_code == 200, first.text
+        first_payload = first.json()
+        assert len(first_payload["id"].split("-")) >= 3
+
+        second = client.post(
+            "/v1/responses",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "previous_response_id": first_payload["id"],
+                "input": "What was the code word?",
+            },
+        )
+        assert second.status_code == 200, second.text
+        second_run_id = second.json()["xaa"]["run_id"]
+        with store.connection() as connection:
+            objective = connection.execute(
+                "SELECT objective FROM runs WHERE id=?", (second_run_id,)
+            ).fetchone()["objective"]
+            messages = connection.execute(
+                "SELECT role,content FROM messages ORDER BY sequence"
+            ).fetchall()
+        assert "Remember the code word: amber." in objective
+        assert "hello world" in objective
+        assert "What was the code word?" in objective
+        assert [item["role"] for item in messages] == [
+            "user",
+            "assistant",
+            "user",
+            "assistant",
+        ]
+
+
+def test_openai_responses_rejects_expired_or_wrong_scope_chain(
+    workspace_tmp_path: Path,
+) -> None:
+    app = create_app(
+        FixtureProvider(),
+        SecretStr(TOKEN),
+        store=RunStore(workspace_tmp_path / "api-server-responses-chain-validation.sqlite3"),
+    )
+    with TestClient(app) as client:
+        missing = client.post(
+            "/v1/responses",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "previous_response_id": "resp-00000000000000000000000000000000-00000000-0000-0000-0000-000000000000",
+                "input": "Continue.",
+            },
+        )
+        assert missing.status_code == 400
+        assert missing.json()["error"]["code"] == "invalid_request"
+
+
 def test_openai_responses_stream_uses_response_event_framing(
     workspace_tmp_path: Path,
 ) -> None:
