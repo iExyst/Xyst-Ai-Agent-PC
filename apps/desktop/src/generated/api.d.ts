@@ -3411,11 +3411,13 @@ export interface components {
         CreateScheduleRequest: {
             /** Acceptance Criteria */
             acceptance_criteria?: string[];
+            /** Cron Expression */
+            cron_expression?: string | null;
             /**
              * Frequency
              * @enum {string}
              */
-            frequency: "once" | "daily" | "weekly";
+            frequency: "once" | "daily" | "weekly" | "cron";
             /**
              * Max Iterations
              * @default 8

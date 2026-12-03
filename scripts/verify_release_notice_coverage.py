@@ -433,6 +433,8 @@ def python_notice_source_errors(root: Path) -> list[str]:
         ("playwright", "LICENSE"),
         ("agent-client-protocol", "LICENSE"),
         ("PyYAML", "LICENSE"),
+        ("croniter", "LICENSE"),
+        ("python-dateutil", "LICENSE"),
         ("uritemplate", "LICENSE"),
         ("tzdata", "LICENSE"),
         ("tzdata", "LICENSE_APACHE"),

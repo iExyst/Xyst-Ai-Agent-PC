@@ -791,7 +791,8 @@ class CreateScheduleRequest(BaseModel):
     mode: Literal["observe", "authorized_automation"] = "observe"
     model: str = Field(min_length=1, max_length=256)
     start_at: str = Field(min_length=16, max_length=16)
-    frequency: Literal["once", "daily", "weekly"]
+    frequency: Literal["once", "daily", "weekly", "cron"]
+    cron_expression: str | None = Field(default=None, max_length=128)
     timezone: str = Field(min_length=1, max_length=128)
     missed_run_policy: Literal["skip", "run_once"] = "skip"
     quiet_hours: str | None = Field(default=None, max_length=11)
@@ -5675,6 +5676,7 @@ def create_app(
                 model=payload.model,
                 start_at=start_at,
                 frequency=payload.frequency,
+                cron_expression=payload.cron_expression,
                 timezone=payload.timezone,
                 missed_run_policy=payload.missed_run_policy,
                 max_iterations=payload.max_iterations,

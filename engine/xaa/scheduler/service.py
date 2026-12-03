@@ -10,6 +10,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from croniter import croniter
+
 from xaa.storage.runs import RunStore
 from xaa.storage.schedules import (
     OccurrenceOutcome,
@@ -44,6 +46,20 @@ def due_occurrence(
     zone = ZoneInfo(timezone)
     local_now = now.astimezone(zone).replace(tzinfo=None, second=0, microsecond=0)
     current_instant = now.astimezone(UTC)
+    if frequency == "cron":
+        expression = recurrence.get("cron_expression")
+        if not isinstance(expression, str) or (
+            len(expression.split()) != 5 and not expression.startswith("@")
+        ):
+            raise ValueError("Unsupported saved cron expression.")
+        latest = croniter(
+            expression, local_now + timedelta(minutes=1), max_years_between_matches=50
+        ).get_prev(datetime)
+        if latest < start:
+            return None
+        previous = croniter(expression, latest, max_years_between_matches=50).get_prev(datetime)
+        count = 2 if previous >= start else 1
+        return latest, local_instant(latest, timezone), count
     if start > local_now:
         if start.date() != local_now.date():
             return None
@@ -116,7 +132,19 @@ class ScheduleService:
                     # A spring-forward gap can be the newest due wall time after
                     # downtime. Under run_once, still catch up one recent valid
                     # occurrence, then let the next poll record the gap as skipped.
-                    if policy == "run_once" and count > 1:
+                    if policy == "run_once" and frequency == "cron":
+                        expression = str(recurrence["cron_expression"])
+                        start = parse_local_time(str(recurrence["next_at"]))
+                        iterator = croniter(expression, occurrence, max_years_between_matches=50)
+                        for _ in range(MAX_DST_CATCHUP_LOOKBACK):
+                            candidate = iterator.get_prev(datetime)
+                            if candidate < start:
+                                break
+                            candidate_instant = local_instant(candidate, str(schedule["timezone"]))
+                            if candidate_instant is not None:
+                                occurrence, instant = candidate, candidate_instant
+                                break
+                    elif policy == "run_once" and count > 1:
                         start = parse_local_time(str(recurrence["next_at"]))
                         earliest = max(0, count - 1 - MAX_DST_CATCHUP_LOOKBACK)
                         for index in range(count - 2, earliest - 1, -1):
@@ -139,7 +167,15 @@ class ScheduleService:
                         if policy == "skip" and (late_by > MISSED_GRACE or count > 1)
                         else "run"
                     )
-                next_at = advance_local(occurrence, frequency) if frequency != "once" else None
+                next_at = (
+                    advance_local(
+                        occurrence,
+                        frequency,
+                        str(recurrence["cron_expression"]) if frequency == "cron" else None,
+                    )
+                    if frequency != "once"
+                    else None
+                )
                 occurrence_id = f"{schedule['id']}:{occurrence.isoformat(timespec='minutes')}"
                 run_id = self.schedules.claim_occurrence(
                     connection,

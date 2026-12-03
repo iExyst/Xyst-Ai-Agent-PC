@@ -11,10 +11,12 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
+from croniter import croniter
+
 from xaa.runtime.states import RunState
 from xaa.storage.runs import RunStore, utc_now
 
-ScheduleFrequency = Literal["once", "daily", "weekly"]
+ScheduleFrequency = Literal["once", "daily", "weekly", "cron"]
 OccurrenceOutcome = Literal["run", "missed", "overlap_skipped", "dst_skipped"]
 MAX_SCHEDULE_DELIVERY_ATTEMPTS = 3
 _QUIET_HOURS = re.compile(r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]-(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
@@ -68,7 +70,9 @@ def local_instant(value: datetime, timezone: str) -> datetime | None:
     return candidate.astimezone(UTC) if roundtrip == value else None
 
 
-def advance_local(value: datetime, frequency: ScheduleFrequency) -> datetime:
+def advance_local(
+    value: datetime, frequency: ScheduleFrequency, cron_expression: str | None = None
+) -> datetime:
     if frequency == "daily":
         from datetime import timedelta
 
@@ -77,6 +81,10 @@ def advance_local(value: datetime, frequency: ScheduleFrequency) -> datetime:
         from datetime import timedelta
 
         return value + timedelta(weeks=1)
+    if frequency == "cron":
+        if cron_expression is None:
+            raise ValueError("Cron recurrence is missing its expression.")
+        return croniter(cron_expression, value, max_years_between_matches=50).get_next(datetime)
     return value
 
 
@@ -93,6 +101,7 @@ class ScheduleStore:
         model: str,
         start_at: datetime,
         frequency: ScheduleFrequency,
+        cron_expression: str | None = None,
         timezone: str,
         missed_run_policy: Literal["skip", "run_once"],
         max_iterations: int,
@@ -105,6 +114,19 @@ class ScheduleStore:
         idempotency_payload_digest: str | None = None,
     ) -> dict[str, Any]:
         ZoneInfo(timezone)
+        if frequency == "cron":
+            if (
+                cron_expression is None
+                or len(cron_expression) > 128
+                or (len(cron_expression.split()) != 5 and not cron_expression.startswith("@"))
+                or not croniter.is_valid(cron_expression)
+                or not croniter.match(cron_expression, start_at)
+            ):
+                raise ValueError(
+                    "Cron recurrence requires a valid five-field expression matching start_at."
+                )
+        elif cron_expression is not None:
+            raise ValueError("A cron expression is valid only for cron recurrence.")
         if mode == "authorized_automation" and not workspace:
             raise ValueError("Authorized automation requires an explicitly selected workspace.")
         quiet_hours = validate_quiet_hours(quiet_hours)
@@ -123,6 +145,7 @@ class ScheduleStore:
             "model": model,
             "start_at": start_at.isoformat(timespec="minutes"),
             "frequency": frequency,
+            "cron_expression": cron_expression,
             "timezone": timezone,
             "missed_run_policy": missed_run_policy,
             "max_iterations": max_iterations,
@@ -163,6 +186,8 @@ class ScheduleStore:
             "max_iterations": max_iterations,
             "max_seconds": max_seconds,
         }
+        if cron_expression is not None:
+            recurrence["cron_expression"] = cron_expression
         with self.runs.connection() as connection:
             if idempotency_key is not None:
                 connection.execute("BEGIN IMMEDIATE")

@@ -62,6 +62,101 @@ def test_local_timezone_resolves_dst_gap_and_ambiguous_time() -> None:
     )
 
 
+def test_cron_due_occurrence_uses_latest_local_minute_and_named_timezone() -> None:
+    recurrence = {
+        "next_at": "2030-01-02T12:00",
+        "frequency": "cron",
+        "cron_expression": "*/15 * * * *",
+    }
+    due = due_occurrence(recurrence, "America/New_York", datetime(2030, 1, 2, 17, 37, tzinfo=UTC))
+    assert due == (
+        datetime(2030, 1, 2, 12, 30),
+        datetime(2030, 1, 2, 17, 30, tzinfo=UTC),
+        2,
+    )
+
+
+def test_cron_macro_is_accepted_and_scheduled_on_local_midnight() -> None:
+    recurrence = {
+        "next_at": "2030-01-02T00:00",
+        "frequency": "cron",
+        "cron_expression": "@daily",
+    }
+    assert due_occurrence(recurrence, "UTC", datetime(2030, 1, 2, 12, tzinfo=UTC)) == (
+        datetime(2030, 1, 2, 0),
+        datetime(2030, 1, 2, 0, tzinfo=UTC),
+        1,
+    )
+
+
+def test_cron_schedule_dispatch_advances_from_each_durable_occurrence(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "cron-schedule.sqlite3")
+    schedules = ScheduleStore(store)
+    schedule = schedules.create(
+        objective="Inspect the workspace",
+        acceptance_criteria=["Report evidence"],
+        workspace=None,
+        model="fixture/model",
+        start_at=parse_local_time("2030-01-02T12:00"),
+        frequency="cron",
+        cron_expression="*/15 * * * *",
+        timezone="UTC",
+        missed_run_policy="run_once",
+        max_iterations=4,
+        max_seconds=60,
+    )
+    submitted: list[str] = []
+    service = ScheduleService(store, submitted.append)
+    first = service.tick(datetime(2030, 1, 2, 12, 0, tzinfo=UTC))
+    assert len(first) == 1
+    saved = schedules.get(schedule["id"])
+    assert saved is not None
+    assert saved["recurrence"]["next_at"] == "2030-01-02T12:15"
+    with store.connection() as connection:
+        connection.execute("UPDATE runs SET state='completed' WHERE id=?", (first[0],))
+    second = service.tick(datetime(2030, 1, 2, 12, 15, tzinfo=UTC))
+    assert len(second) == 1
+    assert submitted == first + second
+
+
+def test_cron_schedule_skips_nonexistent_local_time_during_dst_gap() -> None:
+    recurrence = {
+        "next_at": "2025-03-08T02:30",
+        "frequency": "cron",
+        "cron_expression": "30 2 * * *",
+    }
+    due = due_occurrence(recurrence, "America/New_York", datetime(2025, 3, 9, 7, tzinfo=UTC))
+    assert due == (datetime(2025, 3, 9, 2, 30), None, 2)
+
+
+def test_cron_schedule_records_dst_gap_and_advances_after_catchup(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "cron-dst.sqlite3")
+    schedule = ScheduleStore(store).create(
+        objective="Inspect the workspace",
+        acceptance_criteria=[],
+        workspace=None,
+        model="fixture/model",
+        start_at=parse_local_time("2025-03-08T02:30"),
+        frequency="cron",
+        cron_expression="30 2 * * *",
+        timezone="America/New_York",
+        missed_run_policy="skip",
+        max_iterations=4,
+        max_seconds=60,
+    )
+    service = ScheduleService(store, lambda _run_id: None)
+    now = datetime(2025, 3, 9, 7, tzinfo=UTC)
+    assert service.tick(now) == []
+    saved = ScheduleStore(store).get(schedule["id"])
+    assert saved is not None
+    assert saved["executions"][0]["state"] == "dst_skipped"
+    assert saved["recurrence"]["next_at"] == "2025-03-10T02:30"
+
+
 def test_manual_schedule_trigger_is_idempotent_and_obeys_overlap_policy(
     workspace_tmp_path: Path,
 ) -> None:
@@ -759,6 +854,23 @@ def test_schedule_api_auth_model_selection_workspace_and_pause(
         created = client.post("/schedules", headers=HEADERS, json=payload)
         assert created.status_code == 201, created.text
         record = created.json()
+        cron_schedule = client.post(
+            "/schedules",
+            headers=HEADERS,
+            json={
+                **payload,
+                "frequency": "cron",
+                "cron_expression": "0 12 * * *",
+            },
+        )
+        assert cron_schedule.status_code == 201, cron_schedule.text
+        assert cron_schedule.json()["recurrence"]["cron_expression"] == "0 12 * * *"
+        invalid_cron = client.post(
+            "/schedules",
+            headers=HEADERS,
+            json={**payload, "frequency": "cron", "cron_expression": "invalid cron"},
+        )
+        assert invalid_cron.status_code == 422
         retrieved = client.get(f"/schedules/{record['id']}", headers=HEADERS)
         assert retrieved.status_code == 200
         assert retrieved.json()["id"] == record["id"]

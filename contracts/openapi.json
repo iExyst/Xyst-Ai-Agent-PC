@@ -1626,11 +1626,24 @@
             "title": "Acceptance Criteria",
             "type": "array"
           },
+          "cron_expression": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cron Expression"
+          },
           "frequency": {
             "enum": [
               "once",
               "daily",
-              "weekly"
+              "weekly",
+              "cron"
             ],
             "title": "Frequency",
             "type": "string"
