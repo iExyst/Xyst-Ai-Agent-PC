@@ -377,7 +377,7 @@ class ScheduleStore:
     def update_job(self, job_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
         if not updates:
             raise ValueError("At least one supported job field must be updated.")
-        allowed = {"name", "prompt", "schedule", "enabled", "repeat", "model"}
+        allowed = {"name", "prompt", "schedule", "timezone", "enabled", "repeat", "model"}
         if set(updates) - allowed:
             raise ValueError("The job update contains unsupported fields.")
         changed = 0
@@ -411,15 +411,27 @@ class ScheduleStore:
                 recurrence["model"] = model.strip()
                 assignments.append("recurrence=?")
                 values.append(json.dumps(recurrence))
-            if "schedule" in updates:
-                expression = updates["schedule"]
+            schedule_timezone = str(current["timezone"])
+            if "timezone" in updates:
+                timezone = updates["timezone"]
+                if not isinstance(timezone, str) or not timezone.strip() or len(timezone) > 128:
+                    raise ValueError("Job timezone must be a valid IANA timezone.")
+                schedule_timezone = timezone.strip()
+                try:
+                    ZoneInfo(schedule_timezone)
+                except (ValueError, KeyError) as exc:
+                    raise ValueError("Job timezone must be a valid IANA timezone.") from exc
+                assignments.append("timezone=?")
+                values.append(schedule_timezone)
+            if "schedule" in updates or "timezone" in updates:
+                expression = updates.get("schedule", recurrence.get("cron_expression"))
                 if (
                     not isinstance(expression, str)
                     or len(expression) > 128
                     or not croniter.is_valid(expression)
                 ):
                     raise ValueError("Job schedule must be a valid five-field cron expression.")
-                zone = ZoneInfo(str(current["timezone"]))
+                zone = ZoneInfo(schedule_timezone)
                 now = datetime.now(zone).replace(second=0, microsecond=0, tzinfo=None)
                 next_at = croniter(expression, now, max_years_between_matches=50).get_next(datetime)
                 recurrence["frequency"] = "cron"

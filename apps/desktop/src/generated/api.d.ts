@@ -3819,6 +3819,8 @@ export interface components {
             skill?: string | null;
             /** Skills */
             skills?: string[] | null;
+            /** Timezone */
+            timezone?: string | null;
         };
         /** InstalledDistribution */
         InstalledDistribution: {

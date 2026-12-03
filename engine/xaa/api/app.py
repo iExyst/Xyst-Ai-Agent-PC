@@ -869,6 +869,7 @@ class HermesJobPatchRequest(BaseModel):
     schedule: str | None = Field(default=None, min_length=1, max_length=128)
     prompt: str | None = Field(default=None, min_length=1, max_length=5_000)
     model: str | None = Field(default=None, min_length=1, max_length=256)
+    timezone: str | None = Field(default=None, min_length=1, max_length=128)
     deliver: str | None = Field(default=None, min_length=1, max_length=200)
     repeat: int | None = Field(default=None, ge=1)
     skills: list[str] | None = Field(default=None, max_length=50)
@@ -5609,6 +5610,7 @@ def create_app(
             "schedule": recurrence["cron_expression"],
             "prompt": schedule["objective"],
             "model": recurrence["model"],
+            "timezone": schedule["timezone"],
             "deliver": "local",
             "enabled": schedule["enabled"],
             "state": "scheduled" if schedule["enabled"] else "paused",

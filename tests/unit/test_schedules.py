@@ -1183,6 +1183,7 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
                 "prompt": "Check the current status.",
                 "schedule": "0 */2 * * *",
                 "model": "fixture/alternate",
+                "timezone": "America/Chicago",
             },
         )
         assert patched.status_code == 200, patched.text
@@ -1190,6 +1191,13 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
         assert patched.json()["job"]["prompt"] == "Check the current status."
         assert patched.json()["job"]["schedule"] == "0 */2 * * *"
         assert patched.json()["job"]["model"] == "fixture/alternate"
+        assert patched.json()["job"]["timezone"] == "America/Chicago"
+        assert (
+            client.patch(
+                f"/api/jobs/{job_id}", headers=HEADERS, json={"timezone": "Mars/Olympus"}
+            ).status_code
+            == 422
+        )
         patched_repeat = client.patch(f"/api/jobs/{job_id}", headers=HEADERS, json={"repeat": 3})
         assert patched_repeat.status_code == 200
         assert patched_repeat.json()["job"]["repeat"] == {"times": 3, "completed": 0}
