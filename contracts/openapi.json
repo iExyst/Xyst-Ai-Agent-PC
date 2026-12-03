@@ -9182,6 +9182,24 @@
               ],
               "title": "Authorization"
             }
+          },
+          {
+            "in": "header",
+            "name": "X-Hermes-Session-Id",
+            "required": false,
+            "schema": {
+              "maxLength": 256,
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 256,
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -18007,6 +18025,231 @@
           }
         ],
         "summary": "System Resources"
+      }
+    },
+    "/v1/chat/completions": {
+      "post": {
+        "operationId": "openai_compatible_chat_completion_v1_chat_completions_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$defs": {
+                  "ChatMessage": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "content": {
+                        "maxLength": 32000,
+                        "minLength": 1,
+                        "title": "Content",
+                        "type": "string"
+                      },
+                      "role": {
+                        "enum": [
+                          "system",
+                          "developer",
+                          "user",
+                          "assistant"
+                        ],
+                        "title": "Role",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "role",
+                      "content"
+                    ],
+                    "title": "ChatMessage",
+                    "type": "object"
+                  }
+                },
+                "additionalProperties": false,
+                "properties": {
+                  "max_completion_tokens": {
+                    "anyOf": [
+                      {
+                        "exclusiveMinimum": 0.0,
+                        "maximum": 1000000.0,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Max Completion Tokens"
+                  },
+                  "max_tokens": {
+                    "anyOf": [
+                      {
+                        "exclusiveMinimum": 0.0,
+                        "maximum": 1000000.0,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Max Tokens"
+                  },
+                  "messages": {
+                    "items": {
+                      "$ref": "#/$defs/ChatMessage"
+                    },
+                    "maxItems": 100,
+                    "minItems": 1,
+                    "title": "Messages",
+                    "type": "array"
+                  },
+                  "model": {
+                    "maxLength": 256,
+                    "minLength": 1,
+                    "title": "Model",
+                    "type": "string"
+                  },
+                  "stream": {
+                    "default": false,
+                    "title": "Stream",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "model",
+                  "messages"
+                ],
+                "title": "ChatCompletionRequest",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Openai Compatible Chat Completion"
+      }
+    },
+    "/v1/models": {
+      "get": {
+        "operationId": "openai_compatible_models_v1_models_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Openai Compatible Models"
+      }
+    },
+    "/v1/runs/{run_id}": {
+      "delete": {
+        "operationId": "cancel_compat_run_v1_runs__run_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Cancel Compat Run V1 Runs  Run Id  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Cancel Compat Run"
+      },
+      "get": {
+        "operationId": "get_compat_run_v1_runs__run_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Compat Run V1 Runs  Run Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Compat Run"
       }
     },
     "/webhooks/inbound": {

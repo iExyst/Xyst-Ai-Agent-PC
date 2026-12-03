@@ -109,6 +109,68 @@ def test_openai_chat_completion_stream_is_valid_sse(workspace_tmp_path: Path) ->
         assert "data: [DONE]" in response.text
 
 
+def test_openai_chat_completion_restores_hashed_hermes_session_history(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-session.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    with TestClient(app) as client:
+        headers = {**HEADERS, "X-Hermes-Session-Id": "external-session-123"}
+        first = client.post(
+            "/v1/chat/completions",
+            headers=headers,
+            json={
+                "model": "fixture/model",
+                "messages": [{"role": "user", "content": "Remember this first question."}],
+            },
+        )
+        assert first.status_code == 200, first.text
+        assert first.headers["x-hermes-session-id"] == "external-session-123"
+        second = client.post(
+            "/v1/chat/completions",
+            headers=headers,
+            json={
+                "model": "fixture/model",
+                "messages": [{"role": "user", "content": "Now answer a follow-up."}],
+            },
+        )
+        assert second.status_code == 200, second.text
+        second_run_id = second.json()["id"].removeprefix("chatcmpl-")
+        with store.connection() as connection:
+            history = connection.execute(
+                "SELECT role,content FROM messages ORDER BY sequence"
+            ).fetchall()
+            objective = connection.execute(
+                "SELECT objective FROM runs WHERE id=?", (second_run_id,)
+            ).fetchone()["objective"]
+            session_rows = connection.execute("SELECT id FROM sessions").fetchall()
+        assert [row["role"] for row in history] == ["user", "assistant", "user", "assistant"]
+        assert "Remember this first question." in objective
+        assert "hello world" in objective
+        assert "external-session-123" not in session_rows[0]["id"]
+
+
+def test_openai_chat_completion_rejects_invalid_hermes_session_id(
+    workspace_tmp_path: Path,
+) -> None:
+    app = create_app(
+        FixtureProvider(),
+        SecretStr(TOKEN),
+        store=RunStore(workspace_tmp_path / "api-server-session-validation.sqlite3"),
+    )
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/chat/completions",
+            headers={**HEADERS, "X-Hermes-Session-Id": "bad identifier"},
+            json={
+                "model": "fixture/model",
+                "messages": [{"role": "user", "content": "Hi."}],
+            },
+        )
+        assert response.status_code == 400
+        assert response.json()["error"]["code"] == "invalid_request"
+
+
 def test_openai_models_and_chat_routes_require_authentication(workspace_tmp_path: Path) -> None:
     app = create_app(
         FixtureProvider(),
@@ -125,11 +187,8 @@ def test_openai_models_and_chat_routes_require_authentication(workspace_tmp_path
 def test_openai_request_rejects_unsupported_tools_and_wrong_model(
     workspace_tmp_path: Path,
 ) -> None:
-    app = create_app(
-        FixtureProvider(),
-        SecretStr(TOKEN),
-        store=RunStore(workspace_tmp_path / "api-server-validation.sqlite3"),
-    )
+    store = RunStore(workspace_tmp_path / "api-server-validation.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
     with TestClient(app) as client:
         base = {"model": "fixture/model", "messages": [{"role": "user", "content": "Hi"}]}
         unsupported = client.post(
@@ -140,10 +199,12 @@ def test_openai_request_rejects_unsupported_tools_and_wrong_model(
         assert unsupported.status_code == 400
         wrong_model = client.post(
             "/v1/chat/completions",
-            headers=HEADERS,
+            headers={**HEADERS, "X-Hermes-Session-Id": "unknown-model-session"},
             json={**base, "model": "missing/model"},
         )
         assert wrong_model.status_code == 404
+        with store.connection() as connection:
+            assert connection.execute("SELECT count(*) FROM sessions").fetchone()[0] == 0
 
 
 def test_openai_request_rejects_conversation_larger_than_run_contract(

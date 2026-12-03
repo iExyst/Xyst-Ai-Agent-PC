@@ -80,6 +80,7 @@ from xaa.channels.a2a_outbound import (
 from xaa.channels.a2a_push import A2APushService
 from xaa.channels.api_server import (
     ChatCompletionRequest,
+    ChatMessage,
     final_assistant_text,
     parse_chat_completion,
     stream_text_for_inference,
@@ -4747,6 +4748,20 @@ def create_app(
     @app.post(
         "/a2a",
         openapi_extra={
+            "parameters": [
+                {
+                    "name": "X-Hermes-Session-Id",
+                    "in": "header",
+                    "required": False,
+                    "schema": {"type": "string", "maxLength": 256},
+                },
+                {
+                    "name": "Idempotency-Key",
+                    "in": "header",
+                    "required": False,
+                    "schema": {"type": "string", "maxLength": 256},
+                },
+            ],
             "requestBody": {
                 "required": True,
                 "content": {
@@ -4767,7 +4782,7 @@ def create_app(
                         }
                     }
                 },
-            }
+            },
         },
     )
     async def a2a_jsonrpc(
@@ -7504,7 +7519,54 @@ def create_app(
                 ),
                 404,
             )
-
+        external_session_id = request.headers.get("X-Hermes-Session-Id")
+        api_session_id: str | None = None
+        session_user_message = parsed.messages[-1].content
+        if external_session_id is not None:
+            if not 1 <= len(external_session_id) <= 256 or any(
+                ord(char) < 33 or ord(char) > 126 for char in external_session_id
+            ):
+                return JSONResponse(
+                    openai_error("X-Hermes-Session-Id is invalid.", "invalid_request"), 400
+                )
+            api_session_id = (
+                "api-" + hashlib.sha256(external_session_id.encode("ascii")).hexdigest()[:60]
+            )
+            if len(session_user_message.encode("utf-8")) > MAX_SHARED_CHAT_MESSAGE_BYTES:
+                return JSONResponse(
+                    openai_error(
+                        "The final user message exceeds the 8,192-byte session limit.",
+                        "invalid_request",
+                    ),
+                    400,
+                )
+            try:
+                session = cli_chat_store.ensure_session(
+                    api_session_id, model=parsed.model, workspace=None, mode="observe"
+                )
+            except ValueError as exc:
+                return JSONResponse(openai_error(str(exc), "session_conflict"), 409)
+            # When callers send only a new turn, recover the bounded saved transcript.
+            # Clients that send their own transcript retain that explicit context.
+            if len(parsed.messages) == 1:
+                saved_messages = [
+                    {"role": item["role"], "content": item["content"]}
+                    for item in session["messages"]
+                    if item["role"] in {"user", "assistant"}
+                ]
+                try:
+                    parsed = parsed.model_copy(
+                        update={
+                            "messages": [
+                                *(ChatMessage.model_validate(item) for item in saved_messages),
+                                parsed.messages[-1],
+                            ]
+                        }
+                    )
+                    # Re-run aggregate/objective limits after restoring saved context.
+                    parsed.coordinator_objective()
+                except ValueError as exc:
+                    return JSONResponse(openai_error(str(exc), "invalid_request"), 400)
         idempotency_key = request.headers.get("Idempotency-Key")
         request_id: str | None = None
         if idempotency_key is not None:
@@ -7542,6 +7604,25 @@ def create_app(
         ]:
             run, events = await wait_for_compat_run(run_id)
             content, inference_id = final_assistant_text(events)
+            if (
+                api_session_id is not None
+                and run["state"] in {RunState.COMPLETED.value, RunState.VERIFYING.value}
+                and content is not None
+                and len(content) <= 16_000
+            ):
+                existing = cli_chat_store.get(api_session_id)
+                if existing is not None and not any(
+                    item.get("run_id") == run_id for item in existing["messages"]
+                ):
+                    cli_chat_store.append_turn(
+                        api_session_id,
+                        run_id=run_id,
+                        model=parsed.model,
+                        workspace=None,
+                        mode="observe",
+                        user_message=session_user_message,
+                        assistant_message=content,
+                    )
             return run, events, content, inference_id
 
         if not parsed.stream:
@@ -7558,9 +7639,12 @@ def create_app(
                     ),
                     502,
                 )
-            return JSONResponse(
+            response = JSONResponse(
                 completion_body(run_id, parsed.model, created_at, content, str(run["state"]))
             )
+            if external_session_id is not None:
+                response.headers["X-Hermes-Session-Id"] = external_session_id
+            return response
 
         async def stream_completion() -> AsyncIterator[str]:
             completion_id = f"chatcmpl-{run_id}"
@@ -7648,11 +7732,14 @@ def create_app(
             yield "data: " + json.dumps(finish_chunk, ensure_ascii=False) + "\n\n"
             yield "data: [DONE]\n\n"
 
-        return StreamingResponse(
+        response = StreamingResponse(
             stream_completion(),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-XAA-Run-Id": run_id},
         )
+        if external_session_id is not None:
+            response.headers["X-Hermes-Session-Id"] = external_session_id
+        return response
 
     @app.get("/v1/runs/{run_id}")
     async def get_compat_run(run_id: str, _: None = Depends(authenticate)) -> dict[str, Any]:
