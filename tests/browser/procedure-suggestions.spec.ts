@@ -18,6 +18,7 @@ test('suggests an active procedure but waits for explicit selection',async({page
     if(path==='/runs')return route.fulfill({json:{items:[],next_cursor:null},headers});
     if(path==='/skills'&&request.method()==='GET')return route.fulfill({json:[active,candidate],headers});
     if(path===`/skills/${active.id}/versions/2`)return route.fulfill({json:versions[0],headers});
+    if(path===`/skills/${active.id}/versions/2/credentials`)return route.fulfill({json:{skill_id:active.id,version:2,credential_store_available:true,credentials:[]},headers});
     if(path===`/skills/${active.id}/lifecycle`)return route.fulfill({json:[],headers});
     if(path.endsWith('/python-dependency-locks')||path.endsWith('/npm-dependency-locks'))return route.fulfill({json:{locks:[]},headers});
     if(path.startsWith('/memory'))return route.fulfill({json:[],headers});
