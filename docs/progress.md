@@ -4,7 +4,7 @@ Implemented `previous_response_id` for text-only `/v1/responses` by reusing the 
 
 ## Refresh the generated API parity scope (2026-12-03)
 
-Updated the channel inventory generator and regenerated `channel-inventory.json` so its API-server scope records bounded Responses `previous_response_id` continuity instead of claiming it is unsupported. The generated inventory drift check, Ruff, format check, Pyright, and `git diff --check` pass locally. Hosted source verification is pending; this metadata-only change does not alter the packaged application. Other API-server parity gaps and release gates remain open.
+Updated the channel inventory generator and regenerated `channel-inventory.json` so its API-server scope records bounded Responses `previous_response_id` continuity instead of claiming it is unsupported. The generated inventory drift check, Ruff, format check, Pyright, and `git diff --check` pass locally. Exact-source Windows run [47043084491](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47043084491) passed with **2,015 tests passed, 51 skipped**, including the pinned channel inventory check. This metadata-only change does not alter the packaged application. Other API-server parity gaps and release gates remain open.
 
 ## Add text-only OpenAI Responses support (2026-12-03)
 
