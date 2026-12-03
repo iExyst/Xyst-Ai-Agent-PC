@@ -501,8 +501,8 @@ def test_schema_twenty_seven_preserves_existing_schedule_delivery_target(workspa
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
 
 
-def test_schema_fifty_one_adds_durable_schedule_names(workspace_tmp_path):
-    database = workspace_tmp_path / "schema-fifty-schedule-name.sqlite3"
+def test_schema_fifty_two_adds_durable_schedule_job_identity(workspace_tmp_path):
+    database = workspace_tmp_path / "schema-fifty-one-schedule-job-id.sqlite3"
     store = RunStore(database)
     schedule = ScheduleStore(store).create(
         objective="Keep the existing schedule label",
@@ -518,13 +518,41 @@ def test_schema_fifty_one_adds_durable_schedule_names(workspace_tmp_path):
     )
     assert schedule["name"] == "Keep the existing schedule label"
     with store.connection() as connection:
-        connection.execute("ALTER TABLE schedules DROP COLUMN name")
-        connection.execute("PRAGMA user_version=50")
+        connection.execute("DROP TABLE schedules")
+        connection.execute(
+            "CREATE TABLE schedules ("
+            "id TEXT PRIMARY KEY,name TEXT NOT NULL DEFAULT '',objective TEXT NOT NULL,"
+            "recurrence TEXT NOT NULL,mode TEXT NOT NULL DEFAULT 'observe',timezone TEXT NOT NULL,"
+            "missed_run_policy TEXT NOT NULL,overlap_policy TEXT NOT NULL,quiet_hours TEXT,"
+            "delivery_destination TEXT,failure_notification_destination TEXT,"
+            "enabled INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL)"
+        )
+        connection.execute(
+            "INSERT INTO schedules VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                schedule["id"],
+                schedule["name"],
+                schedule["objective"],
+                json.dumps(schedule["recurrence"]),
+                schedule["mode"],
+                schedule["timezone"],
+                schedule["missed_run_policy"],
+                schedule["overlap_policy"],
+                schedule["quiet_hours"],
+                schedule["delivery_destination"],
+                schedule["failure_notification_destination"],
+                int(schedule["enabled"]),
+                schedule["created_at"],
+                schedule["updated_at"],
+            ),
+        )
+        connection.execute("PRAGMA user_version=51")
 
     migrated = RunStore(database)
     result = ScheduleStore(migrated).get(schedule["id"])
     assert result is not None
     assert result["name"] == "Keep the existing schedule label"
+    assert result["job_id"] is None
     assert result["objective"] == schedule["objective"]
 
 

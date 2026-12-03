@@ -1088,3 +1088,90 @@ def test_daily_occurrence_is_not_repeated_after_forward_backward_clock_jump_and_
     ]
     assert len({item["occurrence_id"] for item in saved["executions"]}) == 2
     assert submitted == first + second
+
+
+def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monkeypatch) -> None:
+    store = RunStore(workspace_tmp_path / "hermes-jobs-api.sqlite3")
+    app = create_app(ScheduleProvider(), SecretStr(TOKEN), store=store)
+    with store.connection() as connection:
+        connection.execute(
+            "UPDATE provider_profiles SET selected_model='fixture/model' WHERE id='lm-studio'"
+        )
+    submitted: list[str] = []
+    monkeypatch.setattr(
+        "xaa.api.app.RunSupervisor.submit", lambda _self, run_id: submitted.append(run_id)
+    )
+    with TestClient(app) as client:
+        assert client.get("/api/jobs").status_code == 401
+        created = client.post(
+            "/api/jobs",
+            headers=HEADERS,
+            json={
+                "name": "Morning status",
+                "schedule": "*/15 * * * *",
+                "prompt": "Summarize current project status.",
+            },
+        )
+        assert created.status_code == 201, created.text
+        job = created.json()["job"]
+        job_id = job["id"]
+        assert len(job_id) == 12 and all(char in "0123456789abcdef" for char in job_id)
+        assert job["schedule"] == "*/15 * * * *"
+        assert job["deliver"] == "local"
+        assert job["enabled"] is True
+        assert client.get("/api/jobs", headers=HEADERS).json() == {"jobs": [job]}
+        assert client.get(f"/api/jobs/{job_id}", headers=HEADERS).json() == {"job": job}
+        assert client.get("/api/jobs/not-a-job-id", headers=HEADERS).status_code == 422
+
+        unsupported = client.post(
+            "/api/jobs",
+            headers=HEADERS,
+            json={
+                "name": "Finite status",
+                "schedule": "0 9 * * *",
+                "prompt": "Summarize once.",
+                "repeat": 1,
+            },
+        )
+        assert unsupported.status_code == 501
+
+        patched = client.patch(
+            f"/api/jobs/{job_id}",
+            headers=HEADERS,
+            json={
+                "name": "Updated status",
+                "prompt": "Check the current status.",
+                "schedule": "0 */2 * * *",
+            },
+        )
+        assert patched.status_code == 200, patched.text
+        assert patched.json()["job"]["name"] == "Updated status"
+        assert patched.json()["job"]["prompt"] == "Check the current status."
+        assert patched.json()["job"]["schedule"] == "0 */2 * * *"
+        next_run_before_manual = patched.json()["job"]["next_run_at"]
+
+        paused = client.post(f"/api/jobs/{job_id}/pause", headers=HEADERS)
+        assert paused.status_code == 200 and paused.json()["job"]["enabled"] is False
+        assert client.get("/api/jobs", headers=HEADERS).json() == {"jobs": []}
+        assert (
+            len(client.get("/api/jobs?include_disabled=true", headers=HEADERS).json()["jobs"]) == 1
+        )
+        resumed = client.post(f"/api/jobs/{job_id}/resume", headers=HEADERS)
+        assert resumed.status_code == 200 and resumed.json()["job"]["enabled"] is True
+
+        assert client.post(f"/api/jobs/{job_id}/run", headers=HEADERS).status_code == 422
+        run_headers = {**HEADERS, "Idempotency-Key": "hermes-job-run-1"}
+        first = client.post(f"/api/jobs/{job_id}/run", headers=run_headers)
+        replay = client.post(f"/api/jobs/{job_id}/run", headers=run_headers)
+        assert first.status_code == replay.status_code == 202
+        assert first.json()["run_id"] == replay.json()["run_id"]
+        assert submitted == [first.json()["run_id"]]
+        assert (
+            client.get(f"/api/jobs/{job_id}", headers=HEADERS).json()["job"]["next_run_at"]
+            == next_run_before_manual
+        )
+
+        deleted = client.delete(f"/api/jobs/{job_id}", headers=HEADERS)
+        assert deleted.status_code == 200 and deleted.json() == {"ok": True}
+        assert client.get("/api/jobs", headers=HEADERS).json() == {"jobs": []}
+        assert client.get(f"/api/jobs/{job_id}", headers=HEADERS).status_code == 200

@@ -26,6 +26,7 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import httpx
+from croniter import croniter
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
 from fastapi import Path as PathParameter
 from fastapi.responses import JSONResponse, Response, StreamingResponse
@@ -827,6 +828,7 @@ class ScheduleRecord(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: str
     name: str
+    job_id: str | None
     objective: str
     recurrence: dict[str, Any]
     mode: Literal["observe", "authorized_automation"]
@@ -845,6 +847,31 @@ class ScheduleRecord(BaseModel):
 class ScheduleEnabledRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     enabled: bool = Field(strict=True)
+
+
+class HermesJobCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=200)
+    schedule: str = Field(min_length=1, max_length=128)
+    prompt: str = Field(min_length=1, max_length=5_000)
+    deliver: str = Field(default="local", min_length=1, max_length=200)
+    timezone: str = Field(default="UTC", min_length=1, max_length=128)
+    repeat: int | None = Field(default=None, ge=1)
+    skills: list[str] | None = Field(default=None, max_length=50)
+    skill: str | None = Field(default=None, max_length=200)
+    paused: bool = False
+
+
+class HermesJobPatchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    schedule: str | None = Field(default=None, min_length=1, max_length=128)
+    prompt: str | None = Field(default=None, min_length=1, max_length=5_000)
+    deliver: str | None = Field(default=None, min_length=1, max_length=200)
+    repeat: int | None = Field(default=None, ge=1)
+    skills: list[str] | None = Field(default=None, max_length=50)
+    skill: str | None = Field(default=None, max_length=200)
+    enabled: bool | None = None
 
 
 class ScheduleDeliveryDestinationsRequest(BaseModel):
@@ -5571,6 +5598,191 @@ def create_app(
             "status": "verified",
         }
 
+    def hermes_job_record(schedule: dict[str, Any]) -> dict[str, Any]:
+        recurrence = schedule["recurrence"]
+        with run_store.connection() as connection:
+            completed = int(
+                connection.execute(
+                    "SELECT COUNT(*) FROM schedule_executions WHERE schedule_id=? AND run_id IS NOT NULL",
+                    (schedule["id"],),
+                ).fetchone()[0]
+            )
+        return {
+            "id": schedule["job_id"],
+            "name": schedule["name"],
+            "schedule": recurrence["cron_expression"],
+            "prompt": schedule["objective"],
+            "deliver": "local",
+            "enabled": schedule["enabled"],
+            "state": "scheduled" if schedule["enabled"] else "paused",
+            "repeat": {"times": None, "completed": completed},
+            "created_at": schedule["created_at"],
+            "next_run_at": recurrence["next_at"],
+        }
+
+    @app.get("/api/jobs")
+    def list_hermes_jobs(
+        include_disabled: bool = Query(default=False),
+        _: None = Depends(authenticate),
+    ) -> dict[str, Any]:
+        return {
+            "jobs": [
+                hermes_job_record(schedule)
+                for schedule in schedule_store.list_jobs(include_disabled=include_disabled)
+            ]
+        }
+
+    @app.post("/api/jobs", status_code=status.HTTP_201_CREATED)
+    def create_hermes_job(
+        payload: HermesJobCreateRequest,
+        _: None = Depends(authenticate),
+    ) -> dict[str, Any]:
+        if payload.deliver != "local":
+            raise HTTPException(
+                status_code=501,
+                detail="Only local job delivery is supported by this X.A.A. API slice.",
+            )
+        if payload.repeat is not None or payload.skills or payload.skill or payload.paused:
+            raise HTTPException(
+                status_code=501,
+                detail="Finite repeats, skill assignment, and create-paused jobs are not implemented.",
+            )
+        if not croniter.is_valid(payload.schedule):
+            raise HTTPException(status_code=422, detail="Provide a valid five-field cron schedule.")
+        if not payload.name.strip() or not payload.prompt.strip():
+            raise HTTPException(status_code=422, detail="Job name and prompt cannot be blank.")
+        try:
+            zone = ZoneInfo(payload.timezone)
+            local_now = datetime.now(zone).replace(tzinfo=None, second=0, microsecond=0)
+            first_run = croniter(
+                payload.schedule, local_now, max_years_between_matches=50
+            ).get_next(datetime)
+        except (ValueError, KeyError) as exc:
+            raise HTTPException(status_code=422, detail="Choose a valid IANA timezone.") from exc
+        with run_store.connection() as connection:
+            model_row = connection.execute(
+                "SELECT selected_model FROM provider_profiles "
+                "WHERE selected_model IS NOT NULL "
+                "ORDER BY CASE id WHEN 'lm-studio' THEN 0 ELSE 1 END LIMIT 1"
+            ).fetchone()
+        if model_row is None:
+            raise HTTPException(
+                status_code=409, detail="Select a provider model before creating an API job."
+            )
+        try:
+            schedule = schedule_store.create(
+                name=payload.name.strip(),
+                job_id=secrets.token_hex(6),
+                objective=payload.prompt.strip(),
+                acceptance_criteria=[],
+                workspace=None,
+                model=str(model_row["selected_model"]),
+                start_at=first_run,
+                frequency="cron",
+                cron_expression=payload.schedule,
+                timezone=payload.timezone,
+                missed_run_policy="skip",
+                max_iterations=8,
+                max_seconds=900,
+                mode="observe",
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {"job": hermes_job_record(schedule)}
+
+    def lookup_hermes_job(job_id: str) -> dict[str, Any]:
+        job = schedule_store.get_by_job_id(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Job not found.")
+        return job
+
+    @app.get("/api/jobs/{job_id}")
+    def get_hermes_job(
+        job_id: str = PathParameter(pattern=r"^[a-f0-9]{12}$"),
+        _: None = Depends(authenticate),
+    ) -> dict[str, Any]:
+        return {"job": hermes_job_record(lookup_hermes_job(job_id))}
+
+    @app.patch("/api/jobs/{job_id}")
+    def patch_hermes_job(
+        payload: HermesJobPatchRequest,
+        job_id: str = PathParameter(pattern=r"^[a-f0-9]{12}$"),
+        _: None = Depends(authenticate),
+    ) -> dict[str, Any]:
+        fields = payload.model_fields_set
+        unsupported = fields & {"deliver", "repeat", "skills", "skill"}
+        if unsupported:
+            raise HTTPException(
+                status_code=501,
+                detail="Delivery, repeat, and skill updates are not implemented.",
+            )
+        updates = {key: getattr(payload, key) for key in fields}
+        try:
+            job = schedule_store.update_job(job_id, updates)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if job is None:
+            raise HTTPException(status_code=404, detail="Job not found.")
+        return {"job": hermes_job_record(job)}
+
+    @app.delete("/api/jobs/{job_id}")
+    def delete_hermes_job(
+        job_id: str = PathParameter(pattern=r"^[a-f0-9]{12}$"),
+        _: None = Depends(authenticate),
+    ) -> dict[str, bool]:
+        job = lookup_hermes_job(job_id)
+        schedule_store.delete(str(job["id"]))
+        return {"ok": True}
+
+    @app.post("/api/jobs/{job_id}/pause")
+    def pause_hermes_job(
+        job_id: str = PathParameter(pattern=r"^[a-f0-9]{12}$"),
+        _: None = Depends(authenticate),
+    ) -> dict[str, Any]:
+        job = lookup_hermes_job(job_id)
+        schedule_store.set_enabled(str(job["id"]), False)
+        updated = schedule_store.get(str(job["id"]))
+        assert updated is not None
+        return {"job": hermes_job_record(updated)}
+
+    @app.post("/api/jobs/{job_id}/resume")
+    def resume_hermes_job(
+        job_id: str = PathParameter(pattern=r"^[a-f0-9]{12}$"),
+        _: None = Depends(authenticate),
+    ) -> dict[str, Any]:
+        job = lookup_hermes_job(job_id)
+        schedule_store.set_enabled(str(job["id"]), True)
+        updated = schedule_store.get(str(job["id"]))
+        assert updated is not None
+        return {"job": hermes_job_record(updated)}
+
+    @app.post("/api/jobs/{job_id}/run", status_code=status.HTTP_202_ACCEPTED)
+    async def run_hermes_job(
+        job_id: str = PathParameter(pattern=r"^[a-f0-9]{12}$"),
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+        _: None = Depends(authenticate),
+    ) -> dict[str, Any]:
+        job = lookup_hermes_job(job_id)
+        if idempotency_key is None:
+            raise HTTPException(
+                status_code=422, detail="Provide Idempotency-Key to safely run this job."
+            )
+        try:
+            run_id, execution_state, created = schedule_store.trigger_now_with_status(
+                str(job["id"]), idempotency_key, preserve_schedule=True
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if execution_state == "overlap_skipped" or run_id is None:
+            raise HTTPException(status_code=409, detail="This job already has an active run.")
+        schedule_store.set_enabled(str(job["id"]), True)
+        run = run_store.get_run(run_id)
+        if run is None:
+            raise HTTPException(status_code=500, detail="The queued job run is unavailable.")
+        if created and run["state"] == RunState.QUEUED.value and run["model"]:
+            supervisor.submit(run_id)
+        return {"job": hermes_job_record(lookup_hermes_job(job_id)), "run_id": run_id}
+
     @app.get("/schedules", response_model=list[ScheduleRecord])
     def schedules(_: None = Depends(authenticate)) -> list[dict[str, Any]]:
         return schedule_store.list()
@@ -5721,7 +5933,9 @@ def create_app(
                 detail="Provide an Idempotency-Key to safely trigger a manual schedule run.",
             )
         try:
-            run_id, execution_state = schedule_store.trigger_now(schedule_id, idempotency_key)
+            run_id, execution_state, created = schedule_store.trigger_now_with_status(
+                schedule_id, idempotency_key
+            )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         except KeyError as exc:
@@ -5734,7 +5948,7 @@ def create_app(
         record = run_store.get_run(run_id)
         if record is None:
             raise HTTPException(status_code=500, detail="The queued schedule run is unavailable.")
-        if record["state"] == RunState.QUEUED.value and record["model"]:
+        if created and record["state"] == RunState.QUEUED.value and record["model"]:
             supervisor.submit(run_id)
         return record
 

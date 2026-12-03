@@ -96,6 +96,7 @@ class ScheduleStore:
         self,
         *,
         name: str | None = None,
+        job_id: str | None = None,
         objective: str,
         acceptance_criteria: list[str],
         workspace: str | None,
@@ -117,6 +118,8 @@ class ScheduleStore:
         resolved_name = (name or objective[:200]).strip()
         if not resolved_name or len(resolved_name) > 200:
             raise ValueError("Schedule name must contain 1–200 characters.")
+        if job_id is not None and re.fullmatch(r"[a-f0-9]{12}", job_id) is None:
+            raise ValueError("Job ID must be 12 lowercase hexadecimal characters.")
         ZoneInfo(timezone)
         if frequency == "cron":
             if (
@@ -143,6 +146,7 @@ class ScheduleStore:
             raise ValueError("Idempotency key must contain 1–128 safe characters.")
         request_payload = {
             "name": resolved_name,
+            "job_id": job_id,
             "objective": objective,
             "acceptance_criteria": acceptance_criteria,
             "workspace": workspace,
@@ -208,10 +212,11 @@ class ScheduleStore:
                     identity = existing["schedule_id"]
                 else:
                     connection.execute(
-                        "INSERT INTO schedules (id,name,objective,recurrence,mode,timezone,missed_run_policy,overlap_policy,quiet_hours,delivery_destination,failure_notification_destination,enabled,created_at,updated_at) VALUES (?,?,?,?,?,?,?,'skip',?,?,?,1,?,?)",
+                        "INSERT INTO schedules (id,name,job_id,objective,recurrence,mode,timezone,missed_run_policy,overlap_policy,quiet_hours,delivery_destination,failure_notification_destination,enabled,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,'skip',?,?,?,1,?,?)",
                         (
                             identity,
                             resolved_name,
+                            job_id,
                             objective,
                             json.dumps(recurrence),
                             mode,
@@ -230,10 +235,11 @@ class ScheduleStore:
                     )
             else:
                 connection.execute(
-                    "INSERT INTO schedules (id,name,objective,recurrence,mode,timezone,missed_run_policy,overlap_policy,quiet_hours,delivery_destination,failure_notification_destination,enabled,created_at,updated_at) VALUES (?,?,?,?,?,?,?,'skip',?,?,?,1,?,?)",
+                    "INSERT INTO schedules (id,name,job_id,objective,recurrence,mode,timezone,missed_run_policy,overlap_policy,quiet_hours,delivery_destination,failure_notification_destination,enabled,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,'skip',?,?,?,1,?,?)",
                     (
                         identity,
                         resolved_name,
+                        job_id,
                         objective,
                         json.dumps(recurrence),
                         mode,
@@ -338,6 +344,83 @@ class ScheduleStore:
             ]
         return [schedule for identity in ids if (schedule := self.get(identity)) is not None]
 
+    def list_jobs(self, *, include_disabled: bool = False) -> list[dict[str, Any]]:
+        query = "SELECT id FROM schedules WHERE job_id IS NOT NULL"
+        if not include_disabled:
+            query += " AND enabled=1"
+        query += " ORDER BY created_at DESC"
+        with self.runs.connection() as connection:
+            ids = [str(row[0]) for row in connection.execute(query)]
+        return [job for identity in ids if (job := self.get(identity)) is not None]
+
+    def get_by_job_id(self, job_id: str) -> dict[str, Any] | None:
+        if re.fullmatch(r"[a-f0-9]{12}", job_id) is None:
+            return None
+        with self.runs.connection() as connection:
+            row = connection.execute(
+                "SELECT id FROM schedules WHERE job_id=?", (job_id,)
+            ).fetchone()
+        return self.get(str(row[0])) if row is not None else None
+
+    def update_job(self, job_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
+        if not updates:
+            raise ValueError("At least one supported job field must be updated.")
+        allowed = {"name", "prompt", "schedule", "enabled"}
+        if set(updates) - allowed:
+            raise ValueError("The job update contains unsupported fields.")
+        changed = 0
+        schedule_id = ""
+        with self.runs.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute("SELECT * FROM schedules WHERE job_id=?", (job_id,)).fetchone()
+            if row is None:
+                return None
+            current = dict(row)
+            schedule_id = str(current["id"])
+            recurrence = json.loads(current["recurrence"])
+            assignments: list[str] = []
+            values: list[Any] = []
+            if "name" in updates:
+                name = updates["name"]
+                if not isinstance(name, str) or not name.strip() or len(name.strip()) > 200:
+                    raise ValueError("Job name must contain 1–200 characters.")
+                assignments.append("name=?")
+                values.append(name.strip())
+            if "prompt" in updates:
+                prompt = updates["prompt"]
+                if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 5_000:
+                    raise ValueError("Job prompt must contain 1–5000 characters.")
+                assignments.append("objective=?")
+                values.append(prompt.strip())
+            if "schedule" in updates:
+                expression = updates["schedule"]
+                if (
+                    not isinstance(expression, str)
+                    or len(expression) > 128
+                    or not croniter.is_valid(expression)
+                ):
+                    raise ValueError("Job schedule must be a valid five-field cron expression.")
+                zone = ZoneInfo(str(current["timezone"]))
+                now = datetime.now(zone).replace(second=0, microsecond=0, tzinfo=None)
+                next_at = croniter(expression, now, max_years_between_matches=50).get_next(datetime)
+                recurrence["frequency"] = "cron"
+                recurrence["cron_expression"] = expression
+                recurrence["next_at"] = next_at.isoformat(timespec="minutes")
+                assignments.append("recurrence=?")
+                values.append(json.dumps(recurrence))
+            if "enabled" in updates:
+                if not isinstance(updates["enabled"], bool):
+                    raise ValueError("Job enabled must be a boolean.")
+                assignments.append("enabled=?")
+                values.append(int(updates["enabled"]))
+            assignments.append("updated_at=?")
+            values.append(utc_now())
+            values.append(schedule_id)
+            changed = connection.execute(
+                f"UPDATE schedules SET {','.join(assignments)} WHERE id=?", values
+            ).rowcount
+        return self.get(schedule_id) if changed else None
+
     def delete(self, schedule_id: str) -> bool:
         with self.runs.connection() as connection:
             cursor = connection.execute(
@@ -356,6 +439,17 @@ class ScheduleStore:
 
     def trigger_now(self, schedule_id: str, idempotency_key: str) -> tuple[str | None, str]:
         """Queue one immediate run, recording and deduplicating it atomically."""
+        run_id, state, _created = self.trigger_now_with_status(schedule_id, idempotency_key)
+        return run_id, state
+
+    def trigger_now_with_status(
+        self,
+        schedule_id: str,
+        idempotency_key: str,
+        *,
+        preserve_schedule: bool = False,
+    ) -> tuple[str | None, str, bool]:
+        """Queue an idempotent run and indicate whether this call created its execution."""
         if re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", idempotency_key) is None:
             raise ValueError("Idempotency key must contain 1–128 safe characters.")
         key_digest = hashlib.sha256(idempotency_key.encode()).hexdigest()
@@ -368,7 +462,11 @@ class ScheduleStore:
             ).fetchone()
             if existing is not None:
                 run_id = existing["run_id"]
-                return (str(run_id) if run_id is not None else None, str(existing["state"]))
+                return (
+                    str(run_id) if run_id is not None else None,
+                    str(existing["state"]),
+                    False,
+                )
             schedule = connection.execute(
                 "SELECT * FROM schedules WHERE id=?", (schedule_id,)
             ).fetchone()
@@ -383,6 +481,7 @@ class ScheduleStore:
                 occurrence_id=occurrence_id,
                 outcome="run",
                 next_at=next_at,
+                advance_schedule=not preserve_schedule,
             )
             execution = connection.execute(
                 "SELECT state FROM schedule_executions WHERE occurrence_id=?",
@@ -390,7 +489,7 @@ class ScheduleStore:
             ).fetchone()
             if execution is None:
                 raise RuntimeError("Manual schedule execution was not durably recorded.")
-            return run_id, str(execution["state"])
+            return run_id, str(execution["state"]), True
 
     def set_delivery_destinations(
         self,
@@ -445,6 +544,7 @@ class ScheduleStore:
         occurrence_id: str,
         outcome: OccurrenceOutcome,
         next_at: datetime | None,
+        advance_schedule: bool = True,
     ) -> str | None:
         """Persist one unique occurrence and any resulting queued run atomically."""
         existing = connection.execute(
@@ -540,7 +640,9 @@ class ScheduleStore:
                 "UPDATE schedule_executions SET delivery_evidence='pending' WHERE id=?",
                 (execution_id,),
             )
-        if next_at is None:
+        if not advance_schedule:
+            pass
+        elif next_at is None:
             connection.execute(
                 "UPDATE schedules SET enabled=0,updated_at=? WHERE id=?",
                 (utc_now(), schedule["id"]),
