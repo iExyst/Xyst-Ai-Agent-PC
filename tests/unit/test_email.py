@@ -99,9 +99,12 @@ def test_scheduled_email_uses_allowlisted_binding_and_unknown_requires_reconcili
             "model.message",
             {"message": {"role": "assistant", "content": "Scheduled report complete."}},
         )
-    assert email.claim_schedule_delivery(
-        mailbox_id, config.allowed_senders, now=datetime(2030, 1, 2, 12, tzinfo=UTC)
-    ) is None
+    assert (
+        email.claim_schedule_delivery(
+            mailbox_id, config.allowed_senders, now=datetime(2030, 1, 2, 12, tzinfo=UTC)
+        )
+        is None
+    )
     delivery = email.claim_schedule_delivery(
         mailbox_id, config.allowed_senders, now=datetime(2030, 1, 2, 14, tzinfo=UTC)
     )
@@ -122,9 +125,12 @@ def test_scheduled_email_uses_allowlisted_binding_and_unknown_requires_reconcili
         )
         == "resolved"
     )
-    assert email.claim_schedule_delivery(
-        mailbox_id, config.allowed_senders, now=datetime(2030, 1, 2, 14, tzinfo=UTC)
-    ) is not None
+    assert (
+        email.claim_schedule_delivery(
+            mailbox_id, config.allowed_senders, now=datetime(2030, 1, 2, 14, tzinfo=UTC)
+        )
+        is not None
+    )
 
 
 def test_scheduled_email_revokes_removed_authorization_and_recovers_crash_as_unknown(
