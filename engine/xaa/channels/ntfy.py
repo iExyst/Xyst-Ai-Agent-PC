@@ -417,7 +417,7 @@ class NtfyService:
         ) as response:
             response.raise_for_status()
             buffer = bytearray()
-            async for chunk in response.aiter_bytes(chunk_size=4096):
+            async for chunk in response.aiter_bytes():
                 buffer.extend(chunk)
                 while b"\n" in buffer:
                     line, _, remaining = buffer.partition(b"\n")

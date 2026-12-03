@@ -1,3 +1,4 @@
+import asyncio
 import json
 from datetime import UTC
 from pathlib import Path
@@ -220,6 +221,56 @@ async def test_ntfy_subscription_authenticates_and_deduplicates_streamed_topic_e
     run = runs.get_run(submitted[0])
     assert run is not None and run["mode"] == "observe" and run["state"] == "queued"
     assert service.store.status(service.store.account_id(config)) == {"pending": 1}
+
+
+@pytest.mark.asyncio
+async def test_ntfy_stream_processes_small_live_chunks_before_stream_closes(
+    workspace_tmp_path: Path,
+):
+    runs = RunStore(workspace_tmp_path / "ntfy-live-chunks.sqlite3")
+    config = NtfyConfig.parse("https://ntfy.example", "private-topic")
+    with runs.connection() as connection:
+        connection.execute(
+            "INSERT INTO provider_profiles(id,adapter,endpoint,selected_model,created_at,updated_at) "
+            "VALUES('lm-studio','lm-studio','http://127.0.0.1:1234','fixture/model','now','now')"
+        )
+
+    class OpenEndedStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b'{"event":"open","topic":"private-topic"}\n'
+            yield (
+                b'{"event":"message","id":"Live1234","topic":"private-topic",'
+                b'"message":"Arrived before stream closed"}\n'
+            )
+            await asyncio.Event().wait()
+
+        async def aclose(self) -> None:
+            return None
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.params["poll"] == "false"
+        assert request.headers["Authorization"] == "Bearer read-token"
+        return httpx.Response(200, stream=OpenEndedStream(), request=request)
+
+    submitted: list[str] = []
+    received = asyncio.Event()
+
+    def submit(run_id: str) -> None:
+        submitted.append(run_id)
+        received.set()
+
+    service = NtfyService(runs, NtfyTestCredentials({}), submit)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler), trust_env=False) as client:
+        task = asyncio.create_task(service.subscribe_stream(client, config, "read-token"))
+        try:
+            await asyncio.wait_for(received.wait(), timeout=1)
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    assert len(submitted) == 1
+    run = runs.get_run(submitted[0])
+    assert run is not None and run["objective"] == "Arrived before stream closed"
 
 
 @pytest.mark.asyncio
