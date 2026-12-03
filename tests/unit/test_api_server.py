@@ -1,0 +1,269 @@
+from __future__ import annotations
+
+from collections.abc import AsyncGenerator
+from pathlib import Path
+from typing import Any
+
+from fastapi.testclient import TestClient
+from pydantic import SecretStr
+from xaa.api.app import create_app
+from xaa.providers.lm_studio import LMStudioProvider, ModelInfo
+from xaa.storage.runs import RunStore
+
+TOKEN = "api-server-test-token-is-long-enough-to-pass-validation"
+HEADERS = {"Authorization": f"Bearer {TOKEN}"}
+
+
+class FixtureProvider(LMStudioProvider):
+    async def models(self) -> list[ModelInfo]:
+        return [ModelInfo(id="fixture/model")]
+
+    async def stream(self, *, model: str, messages: list[dict[str, Any]]) -> AsyncGenerator[str]:
+        del model, messages
+        yield '{"choices":[{"delta":{"content":"hello"}}]}'
+        yield '{"choices":[{"delta":{"content":" world"}}]}'
+
+    async def chat(
+        self,
+        *,
+        model: str,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        max_output_tokens: int | None = None,
+        reasoning_effort: Any = None,
+        on_admission: Any = None,
+        require_exact_context: bool = False,
+    ) -> dict[str, Any]:
+        del model, messages, tools, max_output_tokens, reasoning_effort, on_admission
+        del require_exact_context
+        return {
+            "choices": [
+                {
+                    "message": {"role": "assistant", "content": "hello world"},
+                    "finish_reason": "stop",
+                }
+            ],
+            "usage": {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5},
+        }
+
+    async def close(self) -> None:
+        return None
+
+
+def test_openai_chat_completion_runs_through_durable_coordinator(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "api-server.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/chat/completions",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "messages": [{"role": "user", "content": "Say hello."}],
+            },
+        )
+        assert response.status_code == 200, response.text
+        payload = response.json()
+        assert payload["object"] == "chat.completion"
+        assert payload["choices"][0]["message"] == {
+            "role": "assistant",
+            "content": "hello world",
+        }
+        assert payload["choices"][0]["finish_reason"] == "stop"
+        run_id = payload["id"].removeprefix("chatcmpl-")
+        run = store.get_run(run_id)
+        assert run is not None
+        assert run["mode"] == "observe"
+        assert run["state"] == "verifying"
+        assert payload["xaa"] == {
+            "run_id": run_id,
+            "status": "verifying",
+            "candidate_requires_owner_review": True,
+        }
+
+
+def test_openai_chat_completion_stream_is_valid_sse(workspace_tmp_path: Path) -> None:
+    app = create_app(
+        FixtureProvider(),
+        SecretStr(TOKEN),
+        store=RunStore(workspace_tmp_path / "api-server-stream.sqlite3"),
+    )
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/chat/completions",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "stream": True,
+                "messages": [{"role": "user", "content": "Say hello."}],
+            },
+        )
+        assert response.status_code == 200, response.text
+        assert response.headers["content-type"].startswith("text/event-stream")
+        assert response.headers["x-xaa-run-id"]
+        assert '"content": "hello world"' in response.text
+        assert '"finish_reason": "stop"' in response.text
+        assert '"candidate_requires_owner_review": true' in response.text
+        assert "data: [DONE]" in response.text
+
+
+def test_openai_models_and_chat_routes_require_authentication(workspace_tmp_path: Path) -> None:
+    app = create_app(
+        FixtureProvider(),
+        SecretStr(TOKEN),
+        store=RunStore(workspace_tmp_path / "api-server-auth.sqlite3"),
+    )
+    with TestClient(app) as client:
+        assert client.get("/v1/models").status_code == 401
+        assert client.post("/v1/chat/completions", json={}).status_code == 401
+        response = client.get("/v1/models", headers=HEADERS)
+        assert response.json()["data"][0]["id"] == "fixture/model"
+
+
+def test_openai_request_rejects_unsupported_tools_and_wrong_model(
+    workspace_tmp_path: Path,
+) -> None:
+    app = create_app(
+        FixtureProvider(),
+        SecretStr(TOKEN),
+        store=RunStore(workspace_tmp_path / "api-server-validation.sqlite3"),
+    )
+    with TestClient(app) as client:
+        base = {"model": "fixture/model", "messages": [{"role": "user", "content": "Hi"}]}
+        unsupported = client.post(
+            "/v1/chat/completions",
+            headers=HEADERS,
+            json={**base, "tools": [{"type": "function"}]},
+        )
+        assert unsupported.status_code == 400
+        wrong_model = client.post(
+            "/v1/chat/completions",
+            headers=HEADERS,
+            json={**base, "model": "missing/model"},
+        )
+        assert wrong_model.status_code == 404
+
+
+def test_openai_request_rejects_conversation_larger_than_run_contract(
+    workspace_tmp_path: Path,
+) -> None:
+    app = create_app(
+        FixtureProvider(),
+        SecretStr(TOKEN),
+        store=RunStore(workspace_tmp_path / "api-server-objective-limit.sqlite3"),
+    )
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/chat/completions",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "messages": [{"role": "user", "content": "x" * 9_800}],
+            },
+        )
+        assert response.status_code == 400
+        assert response.json()["error"]["code"] == "invalid_request"
+
+
+def test_openai_idempotency_key_reuses_the_same_coordinator_run(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-idempotency.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    with TestClient(app) as client:
+        headers = {**HEADERS, "Idempotency-Key": "same-request-01"}
+        body = {
+            "model": "fixture/model",
+            "messages": [{"role": "user", "content": "Say hello."}],
+        }
+        first = client.post("/v1/chat/completions", headers=headers, json=body)
+        retry = client.post("/v1/chat/completions", headers=headers, json=body)
+        assert first.status_code == retry.status_code == 200
+        assert first.json()["id"] == retry.json()["id"]
+        with store.connection() as connection:
+            count = connection.execute("SELECT COUNT(*) FROM runs").fetchone()[0]
+        assert count == 1
+
+
+def test_openai_idempotency_key_rejects_changed_request(workspace_tmp_path: Path) -> None:
+    app = create_app(
+        FixtureProvider(),
+        SecretStr(TOKEN),
+        store=RunStore(workspace_tmp_path / "api-server-idempotency-conflict.sqlite3"),
+    )
+    with TestClient(app) as client:
+        headers = {**HEADERS, "Idempotency-Key": "same-key-different-body"}
+        first = client.post(
+            "/v1/chat/completions",
+            headers=headers,
+            json={"model": "fixture/model", "messages": [{"role": "user", "content": "first"}]},
+        )
+        second = client.post(
+            "/v1/chat/completions",
+            headers=headers,
+            json={"model": "fixture/model", "messages": [{"role": "user", "content": "second"}]},
+        )
+        assert first.status_code == 200
+        assert second.status_code == 409
+
+
+def test_v1_run_status_and_delete_cancellation_are_authenticated(workspace_tmp_path: Path) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-run-control.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    run = store.create_run(
+        objective="Keep queued for API cancellation",
+        acceptance_criteria=[],
+        workspace=None,
+        mode="observe",
+        model=None,
+    )
+    run_id = str(run["id"])
+    with TestClient(app) as client:
+        assert client.get(f"/v1/runs/{run_id}").status_code == 401
+        status = client.get(f"/v1/runs/{run_id}", headers=HEADERS)
+        assert status.json()["status"] == "queued"
+        cancelled = client.delete(f"/v1/runs/{run_id}", headers=HEADERS)
+        assert cancelled.status_code == 200
+        assert cancelled.json()["status"] == "cancelled"
+
+
+def test_v1_cors_allows_configured_desktop_origin_only(workspace_tmp_path: Path) -> None:
+    app = create_app(
+        FixtureProvider(),
+        SecretStr(TOKEN),
+        store=RunStore(workspace_tmp_path / "api-server-cors.sqlite3"),
+    )
+    with TestClient(app) as client:
+        allowed = client.options(
+            "/v1/models",
+            headers={"Origin": "https://tauri.localhost", "Access-Control-Request-Method": "GET"},
+        )
+        denied = client.options(
+            "/v1/models",
+            headers={"Origin": "https://untrusted.example", "Access-Control-Request-Method": "GET"},
+        )
+        assert allowed.status_code == 200
+        assert allowed.headers["access-control-allow-origin"] == "https://tauri.localhost"
+        assert denied.status_code == 400
+        assert "access-control-allow-origin" not in denied.headers
+
+
+def test_chat_completion_request_schema_is_published_in_openapi(workspace_tmp_path: Path) -> None:
+    app = create_app(
+        FixtureProvider(),
+        SecretStr(TOKEN),
+        store=RunStore(workspace_tmp_path / "api-server-openapi.sqlite3"),
+    )
+    with TestClient(app) as client:
+        operation = client.get("/openapi.json").json()["paths"]["/v1/chat/completions"]["post"]
+        schema = operation["requestBody"]["content"]["application/json"]["schema"]
+        assert set(schema["required"]) == {"model", "messages"}
+        assert set(schema["properties"]) == {
+            "model",
+            "messages",
+            "stream",
+            "max_tokens",
+            "max_completion_tokens",
+        }

@@ -1,0 +1,27 @@
+# OpenAI-compatible local API
+
+X.A.A. exposes a small OpenAI-compatible surface on the authenticated local FastAPI service. It is an agent interface backed by the durable run coordinator, not a direct model proxy. It uses the same bearer token, loopback listener, and trusted-origin CORS policy as the desktop API.
+
+## Model catalog
+
+`GET /v1/models` returns the IDs discovered from the currently configured model providers. Send the local API bearer token:
+
+```http
+Authorization: Bearer <XAA_API_TOKEN>
+```
+
+Use an ID returned by this endpoint as the request's `model` value.
+
+## Chat completions
+
+`POST /v1/chat/completions` accepts text messages with roles `system`, `developer`, `user`, and `assistant`. The last message must be a user message. Requests may set `stream`, `max_tokens`, or `max_completion_tokens`; the two token-limit fields cannot be combined. The streamed request body is capped at 128 KiB, each message at 32,000 characters, combined message text at 96,000 UTF-8 bytes, and the serialized coordinator objective at 9,900 characters.
+
+Each request creates an Observe-mode coordinator run with no workspace or caller-supplied tools. System and earlier conversation messages are included as caller-provided context inside the run objective. They do not grant permissions. OpenAI function tools, images, audio, files, arbitrary model sampling options, and `X-Hermes-Session-Id` continuity are not supported; unknown request fields are rejected instead of silently ignored. Clients can provide `Idempotency-Key`; exact retries reuse the durable run and changed payloads are rejected.
+
+Non-streaming requests return the final persisted assistant text. With `stream: true`, the API returns OpenAI `chat.completion.chunk` SSE frames and periodic keepalives. Completion text is buffered until the coordinator has produced a candidate; it does not yet stream tokens as inference happens. `X-XAA-Run-Id` identifies the durable run.
+
+When a candidate is awaiting independent owner review, the response includes `xaa.status: "verifying"` and `xaa.candidate_requires_owner_review: true`. This is not an accepted or verified result. `GET /v1/runs/{run_id}` reports the current coordinator state, and `DELETE /v1/runs/{run_id}` requests cancellation. Both routes require the same bearer token.
+
+## Parity limits
+
+This interface is partial Hermes `api_server` coverage. It does not implement `/v1/responses`, profile-scoped credentials, gateway session history, background job listing, OpenAI tool calling, multimodal inputs, or incremental token delivery. The authenticated X.A.A. run/session APIs remain available for the rest of the desktop workflow. See [the Hermes channel acceptance requirements](parity/channel-requirements.md#channel-specific-acceptance).

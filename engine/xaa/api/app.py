@@ -28,7 +28,7 @@ from zoneinfo import ZoneInfo
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
 from fastapi import Path as PathParameter
-from fastapi.responses import Response, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from keyring.errors import KeyringError
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
@@ -78,6 +78,12 @@ from xaa.channels.a2a_outbound import (
     validate_agent_card_url,
 )
 from xaa.channels.a2a_push import A2APushService
+from xaa.channels.api_server import (
+    ChatCompletionRequest,
+    final_assistant_text,
+    parse_chat_completion,
+    stream_text_for_inference,
+)
 from xaa.channels.email import EmailConfig, EmailService, EmailStore
 from xaa.channels.ntfy import NtfyConfig, NtfyService, NtfyStore
 from xaa.channels.telegram import TelegramApiError, TelegramBotApi, TelegramService, TelegramStore
@@ -6422,7 +6428,9 @@ def create_app(
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ProviderError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
-        if record["model"]:
+        # An exact idempotent retry returns the original durable run. Do not
+        # resubmit it after it has already reached any state beyond admission.
+        if record["model"] and record["state"] == RunState.QUEUED.value:
             supervisor.submit(record["id"])
         return record
 
@@ -7349,5 +7357,313 @@ def create_app(
         if record["state"] not in {RunState.CANCELLED.value, RunState.COMPLETED.value}:
             record = transition_run(run_id, RunState.CANCELLED, "user_requested")
         return record
+
+    @app.get("/v1/models", response_model=None)
+    async def openai_compatible_models(
+        _: None = Depends(authenticate),
+    ) -> dict[str, Any] | Response:
+        try:
+            models = await provider.models()
+        except (ProviderError, httpx.HTTPError):
+            return JSONResponse(
+                openai_error(
+                    "Configured model catalog is unavailable.", "model_catalog_unavailable"
+                ),
+                503,
+            )
+        return {
+            "object": "list",
+            "data": [
+                {"id": item.id, "object": "model", "created": 0, "owned_by": "xaa"}
+                for item in models
+            ],
+        }
+
+    async def wait_for_compat_run(run_id: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        observed: list[dict[str, Any]] = []
+        sequence = 0
+        while True:
+            record = run_store.get_run(run_id)
+            if record is None:
+                raise HTTPException(status_code=404, detail="Run not found.")
+            batch = run_store.public_events(run_id, sequence)
+            if batch:
+                observed.extend(batch)
+                sequence = batch[-1]["sequence"]
+            if record["state"] in {
+                RunState.COMPLETED.value,
+                RunState.VERIFYING.value,
+                RunState.FAILED.value,
+                RunState.CANCELLED.value,
+                RunState.BLOCKED.value,
+                RunState.PAUSED.value,
+                RunState.WAITING_FOR_APPROVAL.value,
+            }:
+                return record, observed
+            await asyncio.sleep(0.1)
+
+    def openai_error(message: str, code: str, *, run_id: str | None = None) -> dict[str, Any]:
+        error: dict[str, Any] = {"message": message, "type": "server_error", "code": code}
+        if run_id is not None:
+            error["run_id"] = run_id
+        return {"error": error}
+
+    def completion_body(
+        run_id: str,
+        model: str,
+        created: int,
+        content: str,
+        run_status: str,
+        finish_reason: str = "stop",
+    ) -> dict[str, Any]:
+        usage = run_store.token_usage(run_id)
+        response: dict[str, Any] = {
+            "id": f"chatcmpl-{run_id}",
+            "object": "chat.completion",
+            "created": created,
+            "model": model,
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {"role": "assistant", "content": content},
+                    "finish_reason": finish_reason,
+                }
+            ],
+        }
+        if usage["unmeasured_calls"] == 0:
+            response["usage"] = {
+                "prompt_tokens": usage["prompt_tokens"],
+                "completion_tokens": usage["completion_tokens"],
+                "total_tokens": usage["total_tokens"],
+            }
+        else:
+            response["xaa"] = {
+                "usage_complete": False,
+                "unmeasured_calls": usage["unmeasured_calls"],
+            }
+        if run_status == RunState.VERIFYING.value:
+            xaa_value = response.get("xaa")
+            if not isinstance(xaa_value, dict):
+                xaa_value = {}
+                response["xaa"] = xaa_value
+            xaa_data = cast(dict[str, Any], xaa_value)
+            xaa_data.update(
+                {
+                    "run_id": run_id,
+                    "status": run_status,
+                    "candidate_requires_owner_review": True,
+                }
+            )
+        return response
+
+    @app.post(
+        "/v1/chat/completions",
+        openapi_extra={
+            "requestBody": {
+                "required": True,
+                "content": {
+                    "application/json": {"schema": ChatCompletionRequest.model_json_schema()}
+                },
+            }
+        },
+    )
+    async def openai_compatible_chat_completion(
+        request: Request, _: None = Depends(authenticate)
+    ) -> Response:
+        try:
+            raw = bytearray()
+            async for chunk in request.stream():
+                raw.extend(chunk)
+                if len(raw) > 128 * 1024:
+                    return JSONResponse(
+                        openai_error("Request body exceeds 128 KiB.", "body_too_large"), 413
+                    )
+        except (OSError, RuntimeError):
+            return JSONResponse(
+                openai_error("Could not read request body.", "invalid_request"), 400
+            )
+        try:
+            parsed = parse_chat_completion(json.loads(raw))
+        except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as exc:
+            return JSONResponse(
+                openai_error(str(exc) or "Invalid JSON body.", "invalid_request"), 400
+            )
+        try:
+            models = await provider.models()
+        except (ProviderError, httpx.HTTPError):
+            return JSONResponse(
+                openai_error(
+                    "Configured model catalog is unavailable.", "model_catalog_unavailable"
+                ),
+                503,
+            )
+        if not any(item.id == parsed.model for item in models):
+            return JSONResponse(
+                openai_error(
+                    "Requested model is not in the configured model catalog.", "model_not_found"
+                ),
+                404,
+            )
+
+        idempotency_key = request.headers.get("Idempotency-Key")
+        request_id: str | None = None
+        if idempotency_key is not None:
+            if not 1 <= len(idempotency_key) <= 256 or any(
+                ord(char) < 33 for char in idempotency_key
+            ):
+                return JSONResponse(
+                    openai_error("Idempotency-Key is invalid.", "invalid_request"), 400
+                )
+            request_id = "openai:" + hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()
+        try:
+            payload = CreateRunRequest(
+                objective=parsed.coordinator_objective(),
+                model=parsed.model,
+                mode="observe",
+                max_output_tokens=parsed.output_limit,
+                client_request_id=request_id,
+            )
+        except ValueError as exc:
+            return JSONResponse(openai_error(str(exc), "invalid_request"), 400)
+        try:
+            created_run = await create_run(payload, None)
+        except HTTPException as exc:
+            return JSONResponse(
+                openai_error(str(exc.detail), "run_rejected"), status_code=exc.status_code
+            )
+        except (ProviderError, ValueError) as exc:
+            return JSONResponse(openai_error(str(exc), "run_rejected"), 422)
+
+        run_id = str(created_run["id"])
+        created_at = int(time.time())
+
+        async def final_result() -> tuple[
+            dict[str, Any], list[dict[str, Any]], str | None, str | None
+        ]:
+            run, events = await wait_for_compat_run(run_id)
+            content, inference_id = final_assistant_text(events)
+            return run, events, content, inference_id
+
+        if not parsed.stream:
+            run, _events, content, _inference_id = await final_result()
+            if (
+                run["state"] not in {RunState.COMPLETED.value, RunState.VERIFYING.value}
+                or content is None
+            ):
+                return JSONResponse(
+                    openai_error(
+                        "Coordinator run did not produce a text candidate.",
+                        str(run["state"]),
+                        run_id=run_id,
+                    ),
+                    502,
+                )
+            return JSONResponse(
+                completion_body(run_id, parsed.model, created_at, content, str(run["state"]))
+            )
+
+        async def stream_completion() -> AsyncIterator[str]:
+            completion_id = f"chatcmpl-{run_id}"
+            yield (
+                "data: "
+                + json.dumps(
+                    {
+                        "id": completion_id,
+                        "object": "chat.completion.chunk",
+                        "created": created_at,
+                        "model": parsed.model,
+                        "choices": [
+                            {"index": 0, "delta": {"role": "assistant"}, "finish_reason": None}
+                        ],
+                    },
+                    ensure_ascii=False,
+                )
+                + "\n\n"
+            )
+            task = asyncio.create_task(final_result())
+            while True:
+                try:
+                    result = await asyncio.wait_for(asyncio.shield(task), timeout=10)
+                except TimeoutError:
+                    yield ": keepalive\n\n"
+                    continue
+                break
+            run, events, content, inference_id = result
+            if (
+                run["state"] not in {RunState.COMPLETED.value, RunState.VERIFYING.value}
+                or content is None
+            ):
+                error_chunk: dict[str, Any] = {
+                    "id": completion_id,
+                    "object": "chat.completion.chunk",
+                    "created": created_at,
+                    "model": parsed.model,
+                    "choices": [
+                        {
+                            "index": 0,
+                            "delta": {},
+                            "finish_reason": "error",
+                        }
+                    ],
+                    "error": openai_error(
+                        "Coordinator run did not produce a text candidate.",
+                        str(run["state"]),
+                        run_id=run_id,
+                    )["error"],
+                }
+                yield "data: " + json.dumps(error_chunk, ensure_ascii=False) + "\n\n"
+                yield "data: [DONE]\n\n"
+                return
+            for chunk in stream_text_for_inference(events, inference_id, content):
+                if chunk:
+                    yield (
+                        "data: "
+                        + json.dumps(
+                            {
+                                "id": completion_id,
+                                "object": "chat.completion.chunk",
+                                "created": created_at,
+                                "model": parsed.model,
+                                "choices": [
+                                    {"index": 0, "delta": {"content": chunk}, "finish_reason": None}
+                                ],
+                            },
+                            ensure_ascii=False,
+                        )
+                        + "\n\n"
+                    )
+            finish_chunk: dict[str, Any] = {
+                "id": completion_id,
+                "object": "chat.completion.chunk",
+                "created": created_at,
+                "model": parsed.model,
+                "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+            }
+            if run["state"] == RunState.VERIFYING.value:
+                finish_chunk["xaa"] = {
+                    "run_id": run_id,
+                    "status": run["state"],
+                    "candidate_requires_owner_review": True,
+                }
+            yield "data: " + json.dumps(finish_chunk, ensure_ascii=False) + "\n\n"
+            yield "data: [DONE]\n\n"
+
+        return StreamingResponse(
+            stream_completion(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-XAA-Run-Id": run_id},
+        )
+
+    @app.get("/v1/runs/{run_id}")
+    async def get_compat_run(run_id: str, _: None = Depends(authenticate)) -> dict[str, Any]:
+        record = run_store.get_run(run_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="Run not found.")
+        return {"id": run_id, "object": "agent.run", "status": record["state"]}
+
+    @app.delete("/v1/runs/{run_id}")
+    async def cancel_compat_run(run_id: str, _: None = Depends(authenticate)) -> dict[str, Any]:
+        record = await cancel_run(run_id, None)
+        return {"id": run_id, "object": "agent.run", "status": record["state"]}
 
     return app

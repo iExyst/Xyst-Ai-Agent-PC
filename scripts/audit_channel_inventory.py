@@ -41,10 +41,15 @@ XAA_CHANNEL_SLICES: dict[str, XaaChannelSlice] = {
         "scope": "Signed bounded text ingress with event deduplication into Observe-mode runs; ingress only, no outbound messaging.",
     },
     "api_server": {
-        "module": "Authenticated local coordinator REST API",
-        "modules": ["engine/xaa/api/app.py", "engine/xaa/api/contracts.py", "engine/xaa/storage/cli_chat.py"],
+        "module": "Authenticated local API and coordinator-backed OpenAI Chat Completions adapter",
+        "modules": [
+            "engine/xaa/channels/api_server.py",
+            "engine/xaa/api/app.py",
+            "engine/xaa/api/contracts.py",
+            "engine/xaa/storage/cli_chat.py",
+        ],
         "status": "implemented_partial",
-        "scope": "The local API provides bearer-authenticated, origin-restricted run/session routes, durable sequenced event streaming, pause/resume/cancel, and coordinator-backed session storage. It does not expose Hermes' OpenAI-compatible /v1/chat/completions or /v1/responses routes, nor its gateway-specific profile/session/job contract; no drop-in API-server compatibility is claimed.",
+        "scope": "In addition to the authenticated local run/session API, X.A.A. exposes GET /v1/models, text-only POST /v1/chat/completions, and GET/DELETE /v1/runs/{id}. Requests use discovered model IDs, are bounded to 128 KiB, become Observe-mode runs in the shared coordinator, and support durable Idempotency-Key replay/conflict detection. Chat Completions JSON and SSE return only the final persisted text candidate; SSE chunks are buffered until the candidate is available. A verifying run is explicitly marked xaa.status=verifying and xaa.candidate_requires_owner_review=true, never auto-accepted. OpenAI function tools, multimodal content, X-Hermes-Session-Id continuity, per-profile isolation, incremental token delivery, /v1/responses, and Hermes gateway session/job semantics remain unsupported; no drop-in API-server compatibility is claimed.",
     },
     "ntfy": {
         "module": "engine/xaa/channels/ntfy.py plus authenticated API and desktop settings",

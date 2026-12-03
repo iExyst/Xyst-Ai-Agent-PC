@@ -71,6 +71,10 @@ In **Memory preferences**, save, edit, search, export or delete preferences that
 
 These integrations require their own credentials or local services. A fixture test does not prove compatibility with a real third-party server or account.
 
+## Local OpenAI-compatible API
+
+The local engine exposes a partial OpenAI Chat Completions interface for compatible clients. It requires the same bearer token as the desktop API and submits requests through the shared Observe-mode coordinator. See [API routes, request limits, and current compatibility gaps](api-server.md).
+
 ## Command-line use
 
 Set `XAA_API_TOKEN` for the CLI and start the local engine before issuing authenticated commands. Useful commands include:
