@@ -971,7 +971,7 @@ jobs:
         timeout-minutes: 8
       - name: Verify protected ntfy service interoperability through WSL
         if: inputs.acceptance == 'wsl-ntfy-service'
-        run: uv run python scripts/ntfy_live_service_acceptance.py --distribution Ubuntu-24.04 --report .acceptance/ntfy-live-service-${{ github.run_id }}/report.json
+        run: uv run python scripts/ntfy_live_service_acceptance.py --distro Ubuntu-24.04 --report .acceptance/ntfy-live-service-${{ github.run_id }}/report.json
         timeout-minutes: 12
       - uses: actions/upload-artifact@v4
         if: always() && inputs.acceptance == 'wsl-ntfy-service'
