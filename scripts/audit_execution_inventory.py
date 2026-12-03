@@ -60,10 +60,20 @@ BUILTINS = {
     ),
 }
 XAA_BACKEND_STATUS = {
+    "local": {
+        "status": "implemented",
+        "evidence_level": "restricted Windows AppContainer and WSL/Bubblewrap execution paths implemented and accepted; unrestricted host-shell execution is not exposed",
+        "xaa_module": "engine/xaa/runtime/windows_local_transport.py, wsl_transport.py, execution_readiness.py, command_controller.py",
+    },
     "docker": {
         "status": "implemented",
         "evidence_level": "bounded local Docker Engine transport implemented; live Docker 28.0.4 acceptance passed 21 integration tests",
         "xaa_module": "engine/xaa/runtime/docker_local_transport.py, docker_execution_policy.py, docker_resource_budget.py, storage/docker_sessions.py",
+    },
+    "ssh": {
+        "status": "implemented",
+        "evidence_level": "Windows OpenSSH transport attests a pinned X.A.A. manager; product and native restart acceptance passed against a loopback Ubuntu 24.04 WSL fixture; independent-host acceptance remains open",
+        "xaa_module": "engine/xaa/runtime/ssh_transport.py, command_transport_factory.py, command_controller.py, execution_readiness.py",
     },
     "modal": {
         "status": "blocked",
