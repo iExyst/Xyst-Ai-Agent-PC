@@ -1,3 +1,7 @@
+## Verify scheduled email failure outcomes (2026-12-03)
+
+The EmailService cycle regression distinguishes explicit SMTP recipient rejection (`failed`) from a socket error with an ambiguous external outcome (`unknown`). It verifies neither outcome is automatically retried after service restart, while the success case is sent once. Exact-head Windows workflow [47184220128](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47184220128) passed **2,039 tests, 51 skipped**, together with browser/desktop, static, API contract, A2A SDK and recovery checks. This establishes deterministic error-state handling, not public mailbox interoperability; Email remains `implemented_partial`.
+
 ## Verify scheduled EmailService outbox delivery (2026-12-03)
 
 The service-cycle regression creates a due completed schedule, routes its saved result through the authorized email outbox, checks one transport invocation and durable `sent` state, then restarts the service and confirms no duplicate claim. The injected send is local and deterministic. The separate loopback TLS SMTP fixture verifies the transport protocol, but a live mailbox send remains unverified. Exact-head Windows CI [47180587513](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47180587513) passed **2,037 tests, 51 skipped**, together with browser/desktop, static, API contract, A2A SDK, and process recovery checks. Email and scheduled delivery remain `implemented_partial`; live mailbox interoperability and broader Hermes behavior remain open.
