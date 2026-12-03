@@ -322,6 +322,44 @@ class ScheduleStore:
             )
         return cursor.rowcount == 1
 
+    def trigger_now(self, schedule_id: str, idempotency_key: str) -> tuple[str | None, str]:
+        """Queue one immediate run, recording and deduplicating it atomically."""
+        if re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", idempotency_key) is None:
+            raise ValueError("Idempotency key must contain 1–128 safe characters.")
+        key_digest = hashlib.sha256(idempotency_key.encode()).hexdigest()
+        occurrence_id = f"{schedule_id}:manual:{key_digest}"
+        with self.runs.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            existing = connection.execute(
+                "SELECT run_id,state FROM schedule_executions WHERE occurrence_id=?",
+                (occurrence_id,),
+            ).fetchone()
+            if existing is not None:
+                run_id = existing["run_id"]
+                return (str(run_id) if run_id is not None else None, str(existing["state"]))
+            schedule = connection.execute(
+                "SELECT * FROM schedules WHERE id=?", (schedule_id,)
+            ).fetchone()
+            if schedule is None:
+                raise KeyError(schedule_id)
+            recurrence = json.loads(schedule["recurrence"])
+            next_at = parse_local_time(str(recurrence["next_at"]))
+            run_id = self.claim_occurrence(
+                connection,
+                schedule=schedule,
+                recurrence=recurrence,
+                occurrence_id=occurrence_id,
+                outcome="run",
+                next_at=next_at,
+            )
+            execution = connection.execute(
+                "SELECT state FROM schedule_executions WHERE occurrence_id=?",
+                (occurrence_id,),
+            ).fetchone()
+            if execution is None:
+                raise RuntimeError("Manual schedule execution was not durably recorded.")
+            return run_id, str(execution["state"])
+
     def set_delivery_destinations(
         self,
         schedule_id: str,

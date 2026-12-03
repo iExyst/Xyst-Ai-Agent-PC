@@ -5700,6 +5700,39 @@ def create_app(
         assert result is not None
         return result
 
+    @app.post(
+        "/schedules/{schedule_id}/run",
+        status_code=status.HTTP_202_ACCEPTED,
+        response_model=RunRecord,
+    )
+    async def trigger_schedule_now(
+        schedule_id: str,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+        _: None = Depends(authenticate),
+    ) -> dict[str, Any]:
+        if idempotency_key is None:
+            raise HTTPException(
+                status_code=422,
+                detail="Provide an Idempotency-Key to safely trigger a manual schedule run.",
+            )
+        try:
+            run_id, execution_state = schedule_store.trigger_now(schedule_id, idempotency_key)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Schedule not found.") from exc
+        if execution_state == "overlap_skipped" or run_id is None:
+            raise HTTPException(
+                status_code=409,
+                detail="This schedule already has an active run; no additional run was queued.",
+            )
+        record = run_store.get_run(run_id)
+        if record is None:
+            raise HTTPException(status_code=500, detail="The queued schedule run is unavailable.")
+        if record["state"] == RunState.QUEUED.value and record["model"]:
+            supervisor.submit(run_id)
+        return record
+
     @app.put("/schedules/{schedule_id}/delivery", response_model=ScheduleRecord)
     def set_schedule_delivery_destinations(
         schedule_id: str,

@@ -736,6 +736,21 @@ def test_schedule_api_auth_model_selection_workspace_and_pause(
         assert retrieved.status_code == 200
         assert retrieved.json()["id"] == record["id"]
         assert client.get("/schedules/missing", headers=HEADERS).status_code == 404
+        missing_key = client.post(f"/schedules/{record['id']}/run", headers=HEADERS)
+        assert missing_key.status_code == 422
+        run_headers = {**HEADERS, "Idempotency-Key": "manual-schedule-run-1"}
+        manual_run = client.post(f"/schedules/{record['id']}/run", headers=run_headers)
+        assert manual_run.status_code == 202, manual_run.text
+        retried_run = client.post(f"/schedules/{record['id']}/run", headers=run_headers)
+        assert retried_run.status_code == 202, retried_run.text
+        assert retried_run.json()["id"] == manual_run.json()["id"]
+        with store.connection() as connection:
+            manual_execution_count = connection.execute(
+                "SELECT COUNT(*) FROM schedule_executions "
+                "WHERE schedule_id=? AND occurrence_id LIKE '%:manual:%'",
+                (record["id"],),
+            ).fetchone()[0]
+        assert manual_execution_count == 1
         idempotent_headers = {**HEADERS, "Idempotency-Key": "schedule-retry-1"}
         first_idempotent = client.post("/schedules", headers=idempotent_headers, json=payload)
         retried_idempotent = client.post("/schedules", headers=idempotent_headers, json=payload)
