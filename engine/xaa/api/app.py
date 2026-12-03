@@ -5600,13 +5600,7 @@ def create_app(
 
     def hermes_job_record(schedule: dict[str, Any]) -> dict[str, Any]:
         recurrence = schedule["recurrence"]
-        with run_store.connection() as connection:
-            completed = int(
-                connection.execute(
-                    "SELECT COUNT(*) FROM schedule_executions WHERE schedule_id=? AND run_id IS NOT NULL",
-                    (schedule["id"],),
-                ).fetchone()[0]
-            )
+        repeat = recurrence.get("repeat", {"times": None, "completed": 0})
         return {
             "id": schedule["job_id"],
             "name": schedule["name"],
@@ -5615,7 +5609,7 @@ def create_app(
             "deliver": "local",
             "enabled": schedule["enabled"],
             "state": "scheduled" if schedule["enabled"] else "paused",
-            "repeat": {"times": None, "completed": completed},
+            "repeat": {"times": repeat.get("times"), "completed": int(repeat.get("completed", 0))},
             "created_at": schedule["created_at"],
             "next_run_at": recurrence["next_at"],
         }
@@ -5642,10 +5636,10 @@ def create_app(
                 status_code=501,
                 detail="Only local job delivery is supported by this X.A.A. API slice.",
             )
-        if payload.repeat is not None or payload.skills or payload.skill or payload.paused:
+        if payload.skills or payload.skill or payload.paused:
             raise HTTPException(
                 status_code=501,
-                detail="Finite repeats, skill assignment, and create-paused jobs are not implemented.",
+                detail="Skill assignment and create-paused jobs are not implemented.",
             )
         if not croniter.is_valid(payload.schedule):
             raise HTTPException(status_code=422, detail="Provide a valid five-field cron schedule.")
@@ -5673,6 +5667,7 @@ def create_app(
             schedule = schedule_store.create(
                 name=payload.name.strip(),
                 job_id=secrets.token_hex(6),
+                repeat_limit=payload.repeat,
                 objective=payload.prompt.strip(),
                 acceptance_criteria=[],
                 workspace=None,
@@ -5710,11 +5705,11 @@ def create_app(
         _: None = Depends(authenticate),
     ) -> dict[str, Any]:
         fields = payload.model_fields_set
-        unsupported = fields & {"deliver", "repeat", "skills", "skill"}
+        unsupported = fields & {"deliver", "skills", "skill"}
         if unsupported:
             raise HTTPException(
                 status_code=501,
-                detail="Delivery, repeat, and skill updates are not implemented.",
+                detail="Delivery and skill updates are not implemented.",
             )
         updates = {key: getattr(payload, key) for key in fields}
         try:
@@ -5751,7 +5746,8 @@ def create_app(
         _: None = Depends(authenticate),
     ) -> dict[str, Any]:
         job = lookup_hermes_job(job_id)
-        schedule_store.set_enabled(str(job["id"]), True)
+        if not schedule_store.set_enabled(str(job["id"]), True):
+            raise HTTPException(status_code=409, detail="Job has reached its configured repeat limit.")
         updated = schedule_store.get(str(job["id"]))
         assert updated is not None
         return {"job": hermes_job_record(updated)}

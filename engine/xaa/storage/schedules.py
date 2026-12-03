@@ -8,7 +8,7 @@ import re
 import sqlite3
 import uuid
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Any, Literal, cast
 from zoneinfo import ZoneInfo
 
 from croniter import croniter
@@ -97,6 +97,7 @@ class ScheduleStore:
         *,
         name: str | None = None,
         job_id: str | None = None,
+        repeat_limit: int | None = None,
         objective: str,
         acceptance_criteria: list[str],
         workspace: str | None,
@@ -120,6 +121,8 @@ class ScheduleStore:
             raise ValueError("Schedule name must contain 1–200 characters.")
         if job_id is not None and re.fullmatch(r"[a-f0-9]{12}", job_id) is None:
             raise ValueError("Job ID must be 12 lowercase hexadecimal characters.")
+        if repeat_limit is not None and repeat_limit < 1:
+            raise ValueError("Repeat limit must be at least one.")
         ZoneInfo(timezone)
         if frequency == "cron":
             if (
@@ -163,6 +166,8 @@ class ScheduleStore:
             "failure_notification_destination": failure_notification_destination,
             "quiet_hours": quiet_hours,
         }
+        if repeat_limit is not None:
+            request_payload["repeat_limit"] = repeat_limit
         request_digest = (
             idempotency_payload_digest
             or hashlib.sha256(
@@ -186,7 +191,7 @@ class ScheduleStore:
                 return result
         identity = str(uuid.uuid4())
         now = utc_now()
-        recurrence = {
+        recurrence: dict[str, Any] = {
             "frequency": frequency,
             "next_at": start_at.isoformat(timespec="minutes"),
             "acceptance_criteria": acceptance_criteria,
@@ -195,6 +200,8 @@ class ScheduleStore:
             "max_iterations": max_iterations,
             "max_seconds": max_seconds,
         }
+        if job_id is not None or repeat_limit is not None:
+            recurrence["repeat"] = {"times": repeat_limit, "completed": 0}
         if cron_expression is not None:
             recurrence["cron_expression"] = cron_expression
         with self.runs.connection() as connection:
@@ -365,7 +372,7 @@ class ScheduleStore:
     def update_job(self, job_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
         if not updates:
             raise ValueError("At least one supported job field must be updated.")
-        allowed = {"name", "prompt", "schedule", "enabled"}
+        allowed = {"name", "prompt", "schedule", "enabled", "repeat"}
         if set(updates) - allowed:
             raise ValueError("The job update contains unsupported fields.")
         changed = 0
@@ -411,8 +418,23 @@ class ScheduleStore:
             if "enabled" in updates:
                 if not isinstance(updates["enabled"], bool):
                     raise ValueError("Job enabled must be a boolean.")
+                repeat = recurrence.get("repeat", {"times": None, "completed": 0})
+                if updates["enabled"] and repeat.get("times") is not None and int(repeat.get("completed", 0)) >= int(repeat["times"]):
+                    raise ValueError("Job has reached its configured repeat limit.")
                 assignments.append("enabled=?")
                 values.append(int(updates["enabled"]))
+            if "repeat" in updates:
+                repeat_limit = updates["repeat"]
+                if repeat_limit is not None and (
+                    not isinstance(repeat_limit, int) or repeat_limit < 1
+                ):
+                    raise ValueError("Job repeat must be a positive integer or null.")
+                completed = int(recurrence.get("repeat", {}).get("completed", 0))
+                if repeat_limit is not None and repeat_limit < completed:
+                    raise ValueError("Job repeat cannot be lower than its existing run count.")
+                recurrence["repeat"] = {"times": repeat_limit, "completed": completed}
+                assignments.append("recurrence=?")
+                values.append(json.dumps(recurrence))
             assignments.append("updated_at=?")
             values.append(utc_now())
             values.append(schedule_id)
@@ -431,6 +453,18 @@ class ScheduleStore:
 
     def set_enabled(self, schedule_id: str, enabled: bool) -> bool:
         with self.runs.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT recurrence FROM schedules WHERE id=?", (schedule_id,)
+            ).fetchone()
+            if row is None:
+                return False
+            recurrence = json.loads(row["recurrence"])
+            repeat = recurrence.get("repeat", {})
+            if enabled and repeat.get("times") is not None and int(
+                repeat.get("completed", 0)
+            ) >= int(repeat["times"]):
+                return False
             cursor = connection.execute(
                 "UPDATE schedules SET enabled=?,updated_at=? WHERE id=?",
                 (int(enabled), utc_now(), schedule_id),
@@ -557,6 +591,14 @@ class ScheduleStore:
         run_id: str | None = None
         state = "queued" if outcome == "run" else outcome
         if outcome == "run":
+            repeat_value = recurrence.get("repeat")
+            if isinstance(repeat_value, dict):
+                repeat = cast(dict[str, Any], repeat_value)
+                times = repeat.get("times")
+                completed = int(repeat.get("completed", 0))
+                if times is not None and completed >= int(times):
+                    raise ValueError("Job has reached its configured repeat limit.")
+                repeat["completed"] = completed + 1
             run_id = str(uuid.uuid4())
             now = utc_now()
             connection.execute(
@@ -640,7 +682,19 @@ class ScheduleStore:
                 "UPDATE schedule_executions SET delivery_evidence='pending' WHERE id=?",
                 (execution_id,),
             )
-        if not advance_schedule:
+        repeat_value = recurrence.get("repeat")
+        repeat = cast(dict[str, Any], repeat_value) if isinstance(repeat_value, dict) else None
+        if (
+            outcome == "run"
+            and repeat is not None
+            and repeat.get("times") is not None
+            and int(repeat["completed"]) >= int(repeat["times"])
+        ):
+            connection.execute(
+                "UPDATE schedules SET recurrence=?,enabled=0,updated_at=? WHERE id=?",
+                (json.dumps(recurrence), utc_now(), schedule["id"]),
+            )
+        elif not advance_schedule:
             pass
         elif next_at is None:
             connection.execute(
