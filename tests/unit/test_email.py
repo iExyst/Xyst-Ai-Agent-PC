@@ -19,7 +19,14 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 from pydantic import SecretStr
 from starlette.testclient import TestClient
-from xaa.channels.email import EmailConfig, EmailService, EmailStore, _automated, _plain_body
+from xaa.channels.email import (
+    MAX_EMAIL_BYTES,
+    EmailConfig,
+    EmailService,
+    EmailStore,
+    _automated,
+    _plain_body,
+)
 from xaa.storage.runs import RunStore, utc_now
 
 
@@ -758,6 +765,135 @@ def test_email_imap_ssl_fetches_message_over_verified_local_socket(
         "LOGOUT",
     ]
     assert store.poll_cursor(mailbox_id, "77") == 0
+
+
+def test_email_imap_retries_from_first_transient_fetch_gap(workspace_tmp_path) -> None:
+    runs = RunStore(workspace_tmp_path / "email-fetch-gap.sqlite3")
+    store = EmailStore(runs)
+    config = EmailConfig.parse(
+        {
+            "address": "agent@example.test",
+            "password": "secret",
+            "imap_host": "imap.example.test",
+            "smtp_host": "smtp.example.test",
+            "allowed_senders": "owner@example.test",
+            "authserv_id": "mx.example.test",
+        }
+    )
+    mailbox_id = store.save_config(config)
+    first, _ = message_bytes("owner@example.test", "First message.")
+    second, _ = message_bytes("owner@example.test", "Second message.")
+    calls: list[str] = []
+    recovered = False
+
+    class FakeIMAP:
+        def __init__(self, *_args, **_kwargs) -> None:
+            pass
+
+        def login(self, *_args) -> None:
+            pass
+
+        def select(self, *_args, **_kwargs):
+            return "OK", [b"2"]
+
+        def response(self, _key):
+            return b"UIDVALIDITY", [b"77"]
+
+        def uid(self, command, *args):
+            nonlocal recovered
+            if command == "search":
+                return "OK", [b"1 2"]
+            uid = str(args[0])
+            calls.append(uid)
+            if uid == "1" and not recovered:
+                recovered = True
+                return "NO", []
+            raw = first if uid == "1" else second
+            return "OK", [(b"fetch response", raw)]
+
+        def logout(self) -> None:
+            pass
+
+    service = EmailService(runs, MemoryCredentials(), lambda _: None, imap_factory=FakeIMAP)
+    assert service._fetch(config, mailbox_id) == []
+    assert store.poll_cursor(mailbox_id, "77") == 0
+
+    received = service._fetch(config, mailbox_id)
+    assert received == [("77", "1", first), ("77", "2", second)]
+    assert calls == ["1", "1", "2"]
+
+
+def test_email_cycle_records_oversized_uid_and_advances_mailbox_cursor(
+    workspace_tmp_path,
+) -> None:
+    runs = RunStore(workspace_tmp_path / "email-oversized-uid.sqlite3")
+    store = EmailStore(runs)
+    config = EmailConfig.parse(
+        {
+            "address": "agent@example.test",
+            "password": "secret",
+            "imap_host": "imap.example.test",
+            "smtp_host": "smtp.example.test",
+            "allowed_senders": "owner@example.test",
+            "authserv_id": "mx.example.test",
+        }
+    )
+    mailbox_id = store.save_config(config)
+    credentials = MemoryCredentials()
+    credentials.set(
+        json.dumps(
+            {
+                "address": config.address,
+                "imap_host": config.imap_host,
+                "imap_port": str(config.imap_port),
+                "smtp_host": config.smtp_host,
+                "smtp_port": str(config.smtp_port),
+                "smtp_security": config.smtp_security,
+                "allowed_senders": "owner@example.test",
+                "authserv_id": config.authserv_id,
+            }
+        ),
+        "email-mailbox-config",
+    )
+    credentials.set(config.password, "email-mailbox-password")
+    valid, _ = message_bytes("owner@example.test", "A later message.")
+
+    class FakeIMAP:
+        def __init__(self, *_args, **_kwargs) -> None:
+            pass
+
+        def login(self, *_args) -> None:
+            pass
+
+        def select(self, *_args, **_kwargs):
+            return "OK", [b"2"]
+
+        def response(self, _key):
+            return b"UIDVALIDITY", [b"77"]
+
+        def uid(self, command, *args):
+            if command == "search":
+                return "OK", [b"1 2"]
+            raw = b"x" * (MAX_EMAIL_BYTES + 1) if str(args[0]) == "1" else valid
+            return "OK", [(b"fetch response", raw)]
+
+        def logout(self) -> None:
+            pass
+
+    service = EmailService(runs, credentials, lambda _: None, imap_factory=FakeIMAP)
+
+    asyncio.run(service.cycle())
+
+    assert store.poll_cursor(mailbox_id, "77") == 2
+    with runs.connection() as connection:
+        rows = connection.execute(
+            "SELECT uid,state FROM email_messages WHERE mailbox_id=? ORDER BY CAST(uid AS INTEGER)",
+            (mailbox_id,),
+        ).fetchall()
+    assert [(row["uid"], row["state"]) for row in rows] == [
+        ("1", "rejected_oversize"),
+        ("2", "ignored"),
+    ]
 
 
 def test_email_shutdown_waits_for_ambiguous_smtp_call_and_reconciles_unknown(

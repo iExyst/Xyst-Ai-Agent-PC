@@ -379,6 +379,17 @@ class EmailStore:
                 (int(uid), utc_now(), mailbox_id, uid_validity),
             )
 
+    def record_oversized_message(self, mailbox_id: str, uid_validity: str, uid: str) -> None:
+        """Persist a bounded rejection so one oversized UID cannot stall mailbox polling."""
+        now = utc_now()
+        with self.runs.connection() as connection:
+            connection.execute(
+                "INSERT OR IGNORE INTO email_messages "
+                "(mailbox_id,uid_validity,uid,message_id,sender,state,created_at,updated_at) "
+                "VALUES(?,?,?,NULL,NULL,'rejected_oversize',?,?)",
+                (mailbox_id, uid_validity, uid, now, now),
+            )
+
     def status(self, address: str | None) -> dict[str, Any]:
         if address is None:
             return {
@@ -716,9 +727,12 @@ class EmailService:
             model = str(row[0]) if row and row[0] else None
         received = await asyncio.to_thread(self._fetch, config, mailbox_id)
         for validity, uid, raw in received:
-            run_id = self.store.accept_message(mailbox_id, validity, uid, raw, model)
-            if run_id:
-                self.submit(run_id)
+            if raw is None:
+                self.store.record_oversized_message(mailbox_id, validity, uid)
+            else:
+                run_id = self.store.accept_message(mailbox_id, validity, uid, raw, model)
+                if run_id:
+                    self.submit(run_id)
             self.store.advance_cursor(mailbox_id, validity, uid)
         while delivery := self.store.claim_delivery(mailbox_id):
             try:
@@ -745,7 +759,7 @@ class EmailService:
             else:
                 self.store.finish_delivery(mailbox_id, delivery, "sent", sent_id)
 
-    def _fetch(self, config: EmailConfig, mailbox_id: str) -> list[tuple[str, str, bytes]]:
+    def _fetch(self, config: EmailConfig, mailbox_id: str) -> list[tuple[str, str, bytes | None]]:
         client: Any = self.imap_factory(
             config.imap_host, config.imap_port, ssl_context=ssl.create_default_context(), timeout=15
         )
@@ -766,17 +780,18 @@ class EmailService:
             status, data = client.uid("search", None, f"UID {last_uid + 1}:*")
             if status != "OK" or not data or not data[0]:
                 return []
-            results: list[tuple[str, str, bytes]] = []
+            results: list[tuple[str, str, bytes | None]] = []
             for raw_uid in bytes(data[0]).split()[:20]:
                 uid = raw_uid.decode("ascii", errors="strict")
                 fetch_status, fetched = client.uid(
                     "fetch", uid, f"(BODY.PEEK[]<0.{MAX_EMAIL_BYTES + 1}>)"
                 )
                 if fetch_status != "OK" or not fetched or not isinstance(fetched[0], tuple):
-                    continue
+                    # Preserve the cursor at the first unresolved UID. Advancing past it
+                    # would permanently lose a message after a transient server error.
+                    break
                 raw = bytes(fetched[0][1])
-                if len(raw) <= MAX_EMAIL_BYTES:
-                    results.append((validity, uid, raw))
+                results.append((validity, uid, raw if len(raw) <= MAX_EMAIL_BYTES else None))
             return results
         finally:
             try:
