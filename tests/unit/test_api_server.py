@@ -308,6 +308,46 @@ def test_openai_responses_retrieval_requires_auth_and_a_response_id(
         assert missing.json()["error"]["code"] == "response_not_found"
 
 
+def test_openai_responses_deletion_revokes_retrieval_and_chaining(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-responses-delete.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    with TestClient(app) as client:
+        created = client.post(
+            "/v1/responses",
+            headers=HEADERS,
+            json={"model": "fixture/model", "input": "Keep this response."},
+        )
+        assert created.status_code == 200, created.text
+        response_id = created.json()["id"]
+
+        unauthorized = client.delete(f"/v1/responses/{response_id}")
+        assert unauthorized.status_code == 401
+        deleted = client.delete(f"/v1/responses/{response_id}", headers=HEADERS)
+        assert deleted.status_code == 200, deleted.text
+        assert deleted.json() == {
+            "id": response_id,
+            "object": "response.deleted",
+            "deleted": True,
+        }
+        assert client.get(f"/v1/responses/{response_id}", headers=HEADERS).status_code == 404
+        chained = client.post(
+            "/v1/responses",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "previous_response_id": response_id,
+                "input": "Continue.",
+            },
+        )
+        assert chained.status_code == 400
+        unknown = client.delete(
+            "/v1/responses/resp-00000000-0000-0000-0000-000000000000", headers=HEADERS
+        )
+        assert unknown.status_code == 404
+
+
 def test_openai_responses_stream_uses_response_event_framing(
     workspace_tmp_path: Path,
 ) -> None:

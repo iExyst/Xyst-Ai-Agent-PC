@@ -7884,9 +7884,15 @@ def create_app(
                 candidate_session_id = match.group(1) or ""
                 response_session_id = candidate_session_id
                 previous_run_id = match.group(2)
+                with run_store.connection() as connection:
+                    deleted = connection.execute(
+                        "SELECT 1 FROM deleted_api_responses WHERE response_id=?",
+                        (parsed.previous_response_id,),
+                    ).fetchone()
                 saved_session = cli_chat_store.get(candidate_session_id)
                 if (
-                    saved_session is None
+                    deleted is not None
+                    or saved_session is None
                     or saved_session["model"] != parsed.model
                     or saved_session["workspace"] is not None
                     or saved_session["mode"] != "observe"
@@ -8152,6 +8158,12 @@ def create_app(
 
     @app.get("/v1/responses/{response_id}", response_model=None)
     async def get_compat_response(response_id: str, _: None = Depends(authenticate)) -> Response:
+        with run_store.connection() as connection:
+            deleted = connection.execute(
+                "SELECT 1 FROM deleted_api_responses WHERE response_id=?", (response_id,)
+            ).fetchone()
+        if deleted is not None:
+            return JSONResponse(openai_error("Response not found.", "response_not_found"), 404)
         match = re.fullmatch(r"resp-([0-9a-f]{32})-([0-9a-f-]{36})", response_id)
         if match is None:
             legacy_match = re.fullmatch(r"resp-([0-9a-f-]{36})", response_id)
@@ -8195,6 +8207,27 @@ def create_app(
                 "message": "Coordinator run did not produce a text candidate.",
             }
         return JSONResponse(payload)
+
+    @app.delete("/v1/responses/{response_id}", response_model=None)
+    async def delete_compat_response(response_id: str, _: None = Depends(authenticate)) -> Response:
+        match = re.fullmatch(r"resp-([0-9a-f]{32})-([0-9a-f-]{36})", response_id)
+        if match is None:
+            legacy_match = re.fullmatch(r"resp-([0-9a-f-]{36})", response_id)
+            if legacy_match is None:
+                return JSONResponse(openai_error("Response not found.", "response_not_found"), 404)
+            run_id = legacy_match.group(1)
+        else:
+            run_id = match.group(2)
+        run = run_store.get_run(run_id)
+        if run is None or run["mode"] != "observe":
+            return JSONResponse(openai_error("Response not found.", "response_not_found"), 404)
+        with run_store.connection() as connection:
+            connection.execute(
+                "INSERT OR IGNORE INTO deleted_api_responses(response_id,run_id,deleted_at) "
+                "VALUES(?,?,?)",
+                (response_id, run_id, utc_now()),
+            )
+        return JSONResponse({"id": response_id, "object": "response.deleted", "deleted": True})
 
     @app.get("/v1/runs/{run_id}")
     async def get_compat_run(run_id: str, _: None = Depends(authenticate)) -> dict[str, Any]:

@@ -23,7 +23,7 @@ from xaa.runtime.states import ALLOWED_TRANSITIONS, RunState
 from xaa.storage.artifact_names import safe_upload_filename
 from xaa.storage.conversation_index import install_index
 
-DATABASE_SCHEMA_VERSION = 49
+DATABASE_SCHEMA_VERSION = 50
 
 
 def _is_normalized_relative_workspace_path(path: str) -> bool:
@@ -405,6 +405,11 @@ class RunStore:
                     payload TEXT NOT NULL,
                     created_at TEXT NOT NULL,
                     PRIMARY KEY (run_id, sequence)
+                );
+                CREATE TABLE IF NOT EXISTS deleted_api_responses (
+                    response_id TEXT PRIMARY KEY,
+                    run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+                    deleted_at TEXT NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS sessions (
                     id TEXT PRIMARY KEY,

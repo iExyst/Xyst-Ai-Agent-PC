@@ -18298,6 +18298,46 @@
       }
     },
     "/v1/responses/{response_id}": {
+      "delete": {
+        "operationId": "delete_compat_response_v1_responses__response_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "response_id",
+            "required": true,
+            "schema": {
+              "title": "Response Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Compat Response"
+      },
       "get": {
         "operationId": "get_compat_response_v1_responses__response_id__get",
         "parameters": [

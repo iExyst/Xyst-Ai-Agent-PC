@@ -26,8 +26,10 @@ Non-streaming requests return the final persisted assistant text. With `stream: 
 
 `GET /v1/responses/{response_id}` retrieves the run represented by a returned Responses ID. While the coordinator is active it reports `in_progress`; after completion it returns the same text candidate and owner-review marker as the original response. Failed and cancelled runs preserve their terminal state. The route requires the same bearer token.
 
+`DELETE /v1/responses/{response_id}` requires the same bearer token and revokes that response ID: subsequent retrieval and `previous_response_id` chaining return not found. The local coordinator run and its audit events remain in the database; deleting the API response ID does not erase run history.
+
 When a candidate is awaiting independent owner review, the response includes `xaa.status: "verifying"` and `xaa.candidate_requires_owner_review: true`. This is not an accepted or verified result. `GET /v1/runs/{run_id}` reports the current coordinator state, and `DELETE /v1/runs/{run_id}` requests cancellation. Both routes require the same bearer token.
 
 ## Parity limits
 
-This interface is partial Hermes `api_server` coverage. It does not implement profile-scoped credentials, background job listing, OpenAI tool calling, multimodal inputs, incremental token delivery, or response deletion. Responses chaining is limited to retained local text turns as described above. The authenticated X.A.A. run/session APIs remain available for the rest of the desktop workflow. See [the Hermes channel acceptance requirements](parity/channel-requirements.md#channel-specific-acceptance).
+This interface is partial Hermes `api_server` coverage. It does not implement profile-scoped credentials, background job listing, OpenAI tool calling, multimodal inputs, or incremental token delivery. Responses chaining is limited to retained local text turns as described above. Response deletion revokes API access but retains local audit history. The authenticated X.A.A. run/session APIs remain available for the rest of the desktop workflow. See [the Hermes channel acceptance requirements](parity/channel-requirements.md#channel-specific-acceptance).
