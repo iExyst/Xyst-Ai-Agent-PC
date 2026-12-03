@@ -111,6 +111,7 @@ class ScheduleStore:
         max_iterations: int,
         max_seconds: int,
         mode: Literal["observe", "authorized_automation"] = "observe",
+        procedure_trial: dict[str, Any] | None = None,
         delivery_destination: str | None = None,
         failure_notification_destination: str | None = None,
         quiet_hours: str | None = None,
@@ -148,7 +149,7 @@ class ScheduleStore:
             and re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", idempotency_key) is None
         ):
             raise ValueError("Idempotency key must contain 1–128 safe characters.")
-        request_payload = {
+        request_payload: dict[str, Any] = {
             "name": resolved_name,
             "job_id": job_id,
             "objective": objective,
@@ -167,6 +168,8 @@ class ScheduleStore:
             "failure_notification_destination": failure_notification_destination,
             "quiet_hours": quiet_hours,
         }
+        if procedure_trial is not None:
+            request_payload["procedure_trial"] = procedure_trial
         if repeat_limit is not None:
             request_payload["repeat_limit"] = repeat_limit
         if not enabled:
@@ -203,6 +206,8 @@ class ScheduleStore:
             "max_iterations": max_iterations,
             "max_seconds": max_seconds,
         }
+        if procedure_trial is not None:
+            recurrence["procedure_trial"] = procedure_trial
         if job_id is not None or repeat_limit is not None:
             recurrence["repeat"] = {"times": repeat_limit, "completed": 0}
         if cron_expression is not None:
@@ -377,7 +382,16 @@ class ScheduleStore:
     def update_job(self, job_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
         if not updates:
             raise ValueError("At least one supported job field must be updated.")
-        allowed = {"name", "prompt", "schedule", "timezone", "enabled", "repeat", "model"}
+        allowed = {
+            "name",
+            "prompt",
+            "schedule",
+            "timezone",
+            "enabled",
+            "repeat",
+            "model",
+            "procedure_trial",
+        }
         if set(updates) - allowed:
             raise ValueError("The job update contains unsupported fields.")
         changed = 0
@@ -409,6 +423,16 @@ class ScheduleStore:
                 if not isinstance(model, str) or not model.strip() or len(model) > 256:
                     raise ValueError("Job model must contain 1–256 characters.")
                 recurrence["model"] = model.strip()
+                assignments.append("recurrence=?")
+                values.append(json.dumps(recurrence))
+            if "procedure_trial" in updates:
+                procedure_trial = updates["procedure_trial"]
+                if procedure_trial is None:
+                    recurrence.pop("procedure_trial", None)
+                elif isinstance(procedure_trial, dict):
+                    recurrence["procedure_trial"] = cast(dict[str, Any], procedure_trial)
+                else:
+                    raise ValueError("Job procedure selection must be a saved snapshot or null.")
                 assignments.append("recurrence=?")
                 values.append(json.dumps(recurrence))
             schedule_timezone = str(current["timezone"])
@@ -655,6 +679,18 @@ class ScheduleStore:
                     "memory_scope": "local-user",
                 },
             )
+            procedure_trial = recurrence.get("procedure_trial")
+            if procedure_trial is not None:
+                from xaa.storage.skills import snapshot_digest
+
+                trial = cast(dict[str, Any], procedure_trial)
+                if (
+                    not isinstance(procedure_trial, dict)
+                    or trial.get("purpose") != "active_use"
+                    or trial.get("snapshot_sha256") != snapshot_digest(trial)
+                ):
+                    raise ValueError("Saved job procedure snapshot failed integrity verification.")
+                RunStore.record_event(connection, run_id, "procedure.selected", trial)
             connection.execute(
                 "INSERT INTO run_limits VALUES (?,?,?)",
                 (run_id, recurrence["max_iterations"], recurrence["max_seconds"]),

@@ -18,6 +18,7 @@ from xaa.storage.schedules import (
     quiet_hours_active,
     validate_quiet_hours,
 )
+from xaa.storage.skills import SkillDraft, SkillStore
 
 TOKEN = "a-test-token-that-is-long-enough-to-pass-validation"
 HEADERS = {"Authorization": f"Bearer {TOKEN}"}
@@ -1256,3 +1257,85 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
         resumed_paused = client.post(f"/api/jobs/{paused_job['id']}/resume", headers=HEADERS)
         assert resumed_paused.status_code == 200
         assert resumed_paused.json()["job"]["enabled"] is True
+
+
+def test_hermes_job_selected_skill_is_snapshotted_into_each_run(
+    workspace_tmp_path: Path, monkeypatch
+) -> None:
+    store = RunStore(workspace_tmp_path / "hermes-job-skill.sqlite3")
+    app = create_app(ScheduleProvider(), SecretStr(TOKEN), store=store)
+    with store.connection() as connection:
+        connection.execute(
+            "UPDATE provider_profiles SET selected_model='fixture/model' WHERE id='lm-studio'"
+        )
+    skill = SkillStore(store).create(
+        SkillDraft(
+            name="Status summary",
+            content="Use concise bullets and include the evidence date.",
+            required_tools=[],
+            required_permissions=[],
+        )
+    )
+    with store.connection() as connection:
+        connection.execute(
+            "UPDATE skills SET lifecycle_state='active',active_version=1 WHERE id=?", (skill["id"],)
+        )
+    submitted: list[str] = []
+    monkeypatch.setattr(
+        "xaa.api.app.RunSupervisor.submit", lambda _self, run_id: submitted.append(run_id)
+    )
+
+    with TestClient(app) as client:
+        headers = HEADERS
+        created = client.post(
+            "/api/jobs",
+            headers=headers,
+            json={
+                "name": "Scheduled summary",
+                "schedule": "0 9 * * *",
+                "prompt": "Summarize project status.",
+                "skills": ["status summary"],
+            },
+        )
+        assert created.status_code == 201, created.text
+        job = created.json()["job"]
+        assert job["skill"] == "Status summary"
+        assert job["skills"] == ["Status summary"]
+        job_id = job["id"]
+
+        updated = client.patch(f"/api/jobs/{job_id}", headers=headers, json={"skill": skill["id"]})
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["job"]["skill"] == "Status summary"
+        run = client.post(
+            f"/api/jobs/{job_id}/run",
+            headers={**headers, "Idempotency-Key": "job-skill-run-1"},
+        )
+        assert run.status_code == 202, run.text
+
+        events = client.get(f"/runs/{run.json()['run_id']}/events", headers=headers).json()
+        selected = [event for event in events if event["event_type"] == "procedure.selected"]
+        assert len(selected) == 1
+        assert selected[0]["payload"]["skill_id"] == skill["id"]
+        assert selected[0]["payload"]["version"] == 1
+        assert selected[0]["payload"]["content"] == (
+            "Use concise bullets and include the evidence date."
+        )
+        assert selected[0]["payload"]["purpose"] == "active_use"
+        assert submitted == [run.json()["run_id"]]
+
+        cleared = client.patch(f"/api/jobs/{job_id}", headers=headers, json={"skills": []})
+        assert cleared.status_code == 200, cleared.text
+        assert cleared.json()["job"]["skills"] == []
+        assert (
+            client.post(
+                "/api/jobs",
+                headers=headers,
+                json={
+                    "name": "Unsupported multiple skills",
+                    "schedule": "0 9 * * *",
+                    "prompt": "This should fail closed.",
+                    "skills": ["Status summary", "Another skill"],
+                },
+            ).status_code
+            == 422
+        )

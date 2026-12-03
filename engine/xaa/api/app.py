@@ -5604,6 +5604,10 @@ def create_app(
     def hermes_job_record(schedule: dict[str, Any]) -> dict[str, Any]:
         recurrence = schedule["recurrence"]
         repeat = recurrence.get("repeat", {"times": None, "completed": 0})
+        procedure_trial = recurrence.get("procedure_trial")
+        trial = cast(dict[str, Any], procedure_trial) if isinstance(procedure_trial, dict) else {}
+        skill_name = trial.get("name")
+        selected_skill: str | None = skill_name if isinstance(skill_name, str) else None
         return {
             "id": schedule["job_id"],
             "name": schedule["name"],
@@ -5615,9 +5619,54 @@ def create_app(
             "enabled": schedule["enabled"],
             "state": "scheduled" if schedule["enabled"] else "paused",
             "repeat": {"times": repeat.get("times"), "completed": int(repeat.get("completed", 0))},
+            "skill": selected_skill,
+            "skills": [selected_skill] if selected_skill else [],
             "created_at": schedule["created_at"],
             "next_run_at": recurrence["next_at"],
         }
+
+    def resolve_job_skill(skill_name: str | None) -> dict[str, Any] | None:
+        if skill_name is None:
+            return None
+        selected_name = skill_name.strip()
+        if not selected_name:
+            raise HTTPException(status_code=422, detail="Choose an active skill by name or ID.")
+        from xaa.storage.skills import SkillTrial, resolve_trial
+
+        with run_store.connection() as connection:
+            matches = connection.execute(
+                "SELECT id,active_version FROM skills WHERE lifecycle_state='active' "
+                "AND (id=? OR name=? COLLATE NOCASE) ORDER BY id LIMIT 2",
+                (selected_name, selected_name),
+            ).fetchall()
+            if not matches:
+                raise HTTPException(status_code=422, detail="Choose an active saved skill.")
+            if len(matches) > 1:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Skill name is ambiguous; select the skill by its ID.",
+                )
+            selection = SkillTrial(
+                skill_id=str(matches[0]["id"]),
+                version=int(matches[0]["active_version"]),
+                purpose="active_use",
+            )
+            try:
+                return resolve_trial(connection, selection, mode="observe", workspace=None)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    def job_skill_value(skill: str | None, skills: list[str] | None) -> str | None:
+        if skill is not None and skills is not None:
+            raise HTTPException(status_code=422, detail="Provide either skill or skills, not both.")
+        if skills is None:
+            return skill
+        if len(skills) > 1:
+            raise HTTPException(
+                status_code=422,
+                detail="A scheduled run currently supports one explicitly selected skill.",
+            )
+        return skills[0] if skills else None
 
     @app.get("/api/jobs")
     def list_hermes_jobs(
@@ -5641,11 +5690,7 @@ def create_app(
                 status_code=501,
                 detail="Only local job delivery is supported by this X.A.A. API slice.",
             )
-        if payload.skills or payload.skill:
-            raise HTTPException(
-                status_code=501,
-                detail="Skill assignment is not implemented.",
-            )
+        procedure_trial = resolve_job_skill(job_skill_value(payload.skill, payload.skills))
         if not croniter.is_valid(payload.schedule):
             raise HTTPException(status_code=422, detail="Provide a valid five-field cron schedule.")
         if not payload.name.strip() or not payload.prompt.strip():
@@ -5695,6 +5740,7 @@ def create_app(
                 max_iterations=8,
                 max_seconds=900,
                 mode="observe",
+                procedure_trial=procedure_trial,
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -5720,13 +5766,21 @@ def create_app(
         _: None = Depends(authenticate),
     ) -> dict[str, Any]:
         fields = payload.model_fields_set
-        unsupported = fields & {"deliver", "skills", "skill"}
+        unsupported = fields & {"deliver"}
         if unsupported:
             raise HTTPException(
                 status_code=501,
-                detail="Delivery and skill updates are not implemented.",
+                detail="Delivery updates are not implemented.",
             )
         updates = {key: getattr(payload, key) for key in fields}
+        if "skill" in fields or "skills" in fields:
+            updates.pop("skill", None)
+            updates.pop("skills", None)
+            selected = job_skill_value(
+                payload.skill if "skill" in fields else None,
+                payload.skills if "skills" in fields else None,
+            )
+            updates["procedure_trial"] = resolve_job_skill(selected)
         if "model" in fields:
             if payload.model is None:
                 raise HTTPException(status_code=422, detail="Job model cannot be cleared.")
