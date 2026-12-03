@@ -7811,9 +7811,7 @@ def create_app(
                 else [ChatMessage(role="user", content=parsed.input)]
             )
             response_messages = list(new_messages)
-            persistent_turn = (
-                len(raw_input_messages) == 1 and raw_input_messages[0].role == "user"
-            )
+            persistent_turn = len(raw_input_messages) == 1 and raw_input_messages[0].role == "user"
             response_session_id: str | None = None
             if parsed.previous_response_id is not None:
                 if not persistent_turn:
@@ -7844,9 +7842,11 @@ def create_app(
                     for item in saved_session["messages"]
                 ]
                 response_messages = [*history, *response_messages]
-            objective = parsed.to_chat_request().model_copy(
-                update={"messages": response_messages}
-            ).coordinator_objective()
+            objective = (
+                parsed.to_chat_request()
+                .model_copy(update={"messages": response_messages})
+                .coordinator_objective()
+            )
         except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as exc:
             return JSONResponse(
                 openai_error(str(exc) or "Invalid Responses API request.", "invalid_request"),
@@ -7905,9 +7905,10 @@ def create_app(
         run_id = str(created_run["id"])
         created_at = int(time.time())
         if persistent_turn:
-            response_session_id = response_session_id or hashlib.sha256(
-                ("responses:" + run_id).encode("utf-8")
-            ).hexdigest()[:32]
+            response_session_id = (
+                response_session_id
+                or hashlib.sha256(("responses:" + run_id).encode("utf-8")).hexdigest()[:32]
+            )
             response_id = f"resp-{response_session_id}-{run_id}"
         else:
             response_id = f"resp-{run_id}"
