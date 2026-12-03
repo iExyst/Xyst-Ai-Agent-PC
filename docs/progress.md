@@ -1,6 +1,6 @@
 # Preserve paused state on one-off job runs (2026-12-03)
 
-Calling `POST /api/jobs/{id}/run` on a paused job now creates only the requested immediate occurrence and leaves the recurring schedule paused. Previously the handler silently set `enabled=true`, resuming future runs. A regression first reproduced that behavior, then passed after removing the implicit re-enable. The full schedule suite passes (**31 tests**); Ruff, formatting, and strict Pyright pass on the changed files. No external message, live model, or microphone was used. Hosted exact-head CI has not yet run for this change; overall completion estimate is unchanged.
+Calling `POST /api/jobs/{id}/run` on a paused job now creates only the requested immediate occurrence and leaves the recurring schedule paused. Previously the handler silently set `enabled=true`, resuming future runs. A regression first reproduced that behavior, then passed after removing the implicit re-enable. The full local schedule suite passes (**31 tests**); Ruff, formatting, and strict Pyright pass on the changed files. Exact-head Windows workflow [47138355696](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47138355696) passed on `d2fbfff903719dcb7dcab40184ad543ee91abd00`: **2,028 passed, 51 skipped**. Installer, migration, WSL, and Docker jobs were skipped by path scope. No live model, microphone, or external message was used. Overall completion estimate is unchanged.
 
 # Add explicit Telegram delivery to scheduled jobs (2026-12-03)
 
