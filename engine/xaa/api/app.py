@@ -1129,37 +1129,6 @@ def _validated_a2a_tls_files(
     return resolved
 
 
-async def iter_run_text_deltas(
-    run_store: RunStore,
-    run_id: str,
-    completion: asyncio.Task[Any],
-) -> AsyncGenerator[str | None]:
-    """Forward persisted provider text deltas while a coordinator run is active.
-
-    ``None`` is a keepalive marker. Starting at sequence zero also replays any
-    chunks the coordinator persisted before the HTTP stream began.
-    """
-    sequence = 0
-    next_keepalive = time.monotonic() + 10
-    while True:
-        events = run_store.list_events(run_id, after_sequence=sequence)
-        for event in events:
-            sequence = int(event["sequence"])
-            if event["event_type"] != "model.delta":
-                continue
-            payload = cast(dict[str, Any], event["payload"])
-            delta = payload.get("text")
-            if isinstance(delta, str) and delta:
-                yield delta
-        if completion.done() and not events:
-            return
-        now = time.monotonic()
-        if not events and now >= next_keepalive:
-            yield None
-            next_keepalive = now + 10
-        await asyncio.sleep(0.05)
-
-
 def create_app(
     provider: LMStudioProvider | ProviderRouter,
     api_token: SecretStr,
@@ -5603,6 +5572,23 @@ def create_app(
     def schedules(_: None = Depends(authenticate)) -> list[dict[str, Any]]:
         return schedule_store.list()
 
+    @app.get("/schedules/{schedule_id}", response_model=ScheduleRecord)
+    def get_schedule(
+        schedule_id: str, _: None = Depends(authenticate)
+    ) -> dict[str, Any]:
+        result = schedule_store.get(schedule_id)
+        if result is None:
+            raise HTTPException(status_code=404, detail="Schedule not found.")
+        return result
+
+    @app.delete("/schedules/{schedule_id}")
+    def delete_schedule(
+        schedule_id: str, _: None = Depends(authenticate)
+    ) -> dict[str, Any]:
+        if not schedule_store.delete(schedule_id):
+            raise HTTPException(status_code=404, detail="Schedule not found.")
+        return {"id": schedule_id, "deleted": True}
+
     @app.post("/schedules", status_code=status.HTTP_201_CREATED, response_model=ScheduleRecord)
     def create_schedule(
         payload: CreateScheduleRequest,
@@ -7773,33 +7759,7 @@ def create_app(
                 )
                 + "\n\n"
             )
-            task = asyncio.create_task(final_result())
-            streamed_text = False
-            streamed_content = ""
-            async for delta in iter_run_text_deltas(run_store, run_id, task):
-                if delta is None:
-                    yield ": keepalive\n\n"
-                    continue
-                streamed_text = True
-                streamed_content += delta
-                yield (
-                    "data: "
-                    + json.dumps(
-                        {
-                            "id": completion_id,
-                            "object": "chat.completion.chunk",
-                            "created": created_at,
-                            "model": parsed.model,
-                            "choices": [
-                                {"index": 0, "delta": {"content": delta}, "finish_reason": None}
-                            ],
-                        },
-                        ensure_ascii=False,
-                    )
-                    + "\n\n"
-                )
-            result = await task
-            run, events, content, inference_id = result
+            run, events, content, inference_id = await final_result()
             if (
                 run["state"] not in {RunState.COMPLETED.value, RunState.VERIFYING.value}
                 or content is None
@@ -7825,42 +7785,25 @@ def create_app(
                 yield "data: " + json.dumps(error_chunk, ensure_ascii=False) + "\n\n"
                 yield "data: [DONE]\n\n"
                 return
-            if streamed_text and streamed_content != content:
-                error_chunk = {
-                    "id": completion_id,
-                    "object": "chat.completion.chunk",
-                    "created": created_at,
-                    "model": parsed.model,
-                    "choices": [{"index": 0, "delta": {}, "finish_reason": "error"}],
-                    "error": openai_error(
-                        "Streamed text did not match the persisted coordinator candidate.",
-                        "stream_mismatch",
-                        run_id=run_id,
-                    )["error"],
-                }
-                yield "data: " + json.dumps(error_chunk, ensure_ascii=False) + "\n\n"
-                yield "data: [DONE]\n\n"
-                return
-            if not streamed_text:
-                for chunk in stream_text_for_inference(events, inference_id, content):
-                    if not chunk:
-                        continue
-                    yield (
-                        "data: "
-                        + json.dumps(
-                            {
-                                "id": completion_id,
-                                "object": "chat.completion.chunk",
-                                "created": created_at,
-                                "model": parsed.model,
-                                "choices": [
-                                    {"index": 0, "delta": {"content": chunk}, "finish_reason": None}
-                                ],
-                            },
-                            ensure_ascii=False,
-                        )
-                        + "\n\n"
+            for chunk in stream_text_for_inference(events, inference_id, content):
+                if not chunk:
+                    continue
+                yield (
+                    "data: "
+                    + json.dumps(
+                        {
+                            "id": completion_id,
+                            "object": "chat.completion.chunk",
+                            "created": created_at,
+                            "model": parsed.model,
+                            "choices": [
+                                {"index": 0, "delta": {"content": chunk}, "finish_reason": None}
+                            ],
+                        },
+                        ensure_ascii=False,
                     )
+                    + "\n\n"
+                )
             finish_chunk: dict[str, Any] = {
                 "id": completion_id,
                 "object": "chat.completion.chunk",
@@ -8132,25 +8075,7 @@ def create_app(
                     "part": {"type": "output_text", "text": "", "annotations": []},
                 },
             )
-            task = asyncio.create_task(final_result())
-            streamed_text = False
-            streamed_content = ""
-            async for delta in iter_run_text_deltas(run_store, run_id, task):
-                if delta is None:
-                    yield ": keepalive\n\n"
-                    continue
-                streamed_text = True
-                streamed_content += delta
-                yield event_frame(
-                    "response.output_text.delta",
-                    {
-                        "item_id": item_id,
-                        "output_index": 0,
-                        "content_index": 0,
-                        "delta": delta,
-                    },
-                )
-            run, events, content, inference_id = await task
+            run, events, content, inference_id = await final_result()
             if (
                 run["state"] not in {RunState.COMPLETED.value, RunState.VERIFYING.value}
                 or content is None
@@ -8169,37 +8094,19 @@ def create_app(
                 }
                 yield event_frame("response.failed", {"response": failure})
                 return
-            if streamed_text and streamed_content != content:
-                failure = {
-                    "id": response_id,
-                    "object": "response",
-                    "created_at": created_at,
-                    "status": "failed",
-                    "model": parsed.model,
-                    "output": [],
-                    "error": {
-                        "code": "stream_mismatch",
-                        "message": (
-                            "Streamed text did not match the persisted coordinator candidate."
-                        ),
-                    },
-                }
-                yield event_frame("response.failed", {"response": failure})
-                return
             persist_responses_turn(content)
-            if not streamed_text:
-                for chunk in stream_text_for_inference(events, inference_id, content):
-                    if not chunk:
-                        continue
-                    yield event_frame(
-                        "response.output_text.delta",
-                        {
-                            "item_id": item_id,
-                            "output_index": 0,
-                            "content_index": 0,
-                            "delta": chunk,
-                        },
-                    )
+            for chunk in stream_text_for_inference(events, inference_id, content):
+                if not chunk:
+                    continue
+                yield event_frame(
+                    "response.output_text.delta",
+                    {
+                        "item_id": item_id,
+                        "output_index": 0,
+                        "content_index": 0,
+                        "delta": chunk,
+                    },
+                )
             part: dict[str, Any] = {
                 "type": "output_text",
                 "text": content,

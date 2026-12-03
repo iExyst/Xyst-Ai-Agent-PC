@@ -732,6 +732,10 @@ def test_schedule_api_auth_model_selection_workspace_and_pause(
         created = client.post("/schedules", headers=HEADERS, json=payload)
         assert created.status_code == 201, created.text
         record = created.json()
+        retrieved = client.get(f"/schedules/{record['id']}", headers=HEADERS)
+        assert retrieved.status_code == 200
+        assert retrieved.json()["id"] == record["id"]
+        assert client.get("/schedules/missing", headers=HEADERS).status_code == 404
         idempotent_headers = {**HEADERS, "Idempotency-Key": "schedule-retry-1"}
         first_idempotent = client.post("/schedules", headers=idempotent_headers, json=payload)
         retried_idempotent = client.post("/schedules", headers=idempotent_headers, json=payload)
@@ -822,6 +826,11 @@ def test_schedule_api_auth_model_selection_workspace_and_pause(
         assert record["id"] in {
             item["id"] for item in client.get("/schedules", headers=HEADERS).json()
         }
+        deleted = client.delete(f"/schedules/{record['id']}", headers=HEADERS)
+        assert deleted.status_code == 200
+        assert deleted.json() == {"id": record["id"], "deleted": True}
+        assert client.get(f"/schedules/{record['id']}", headers=HEADERS).json()["enabled"] is False
+        assert client.delete("/schedules/missing", headers=HEADERS).status_code == 404
         authorized = client.post(
             "/schedules",
             headers=HEADERS,

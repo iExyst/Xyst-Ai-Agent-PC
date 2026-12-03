@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-import asyncio
 from collections.abc import AsyncGenerator
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
-from xaa.api.app import create_app, iter_run_text_deltas
+from xaa.api.app import create_app
+from xaa.channels.api_server import stream_text_for_inference
 from xaa.providers.lm_studio import LMStudioProvider, ModelInfo
 from xaa.storage.runs import RunStore
 
@@ -412,30 +412,25 @@ def test_openai_responses_stream_uses_response_event_framing(
         assert '"candidate_requires_owner_review": true' in response.text
 
 
-def test_run_text_delta_iterator_yields_before_coordinator_completion() -> None:
-    class EventStore:
-        def list_events(self, run_id: str, *, after_sequence: int = 0) -> list[dict[str, Any]]:
-            del run_id, after_sequence
-            return [
-                {
-                    "sequence": 1,
-                    "event_type": "model.delta",
-                    "payload": {"inference_id": "inference-1", "text": "hello"},
-                }
-            ]
-
-    async def check_incremental_yield() -> None:
-        completion = asyncio.create_task(asyncio.Event().wait())
-        iterator = iter_run_text_deltas(cast(RunStore, EventStore()), "run-1", completion)
-        try:
-            assert await anext(iterator) == "hello"
-            assert not completion.done()
-        finally:
-            await iterator.aclose()
-            completion.cancel()
-            await asyncio.gather(completion, return_exceptions=True)
-
-    asyncio.run(check_incremental_yield())
+def test_api_sse_selects_only_final_inference_deltas() -> None:
+    events = [
+        {
+            "event_type": "model.delta",
+            "payload": {"inference_id": "draft", "text": "provisional "},
+        },
+        {
+            "event_type": "model.delta",
+            "payload": {"inference_id": "final", "text": "verified "},
+        },
+        {
+            "event_type": "model.delta",
+            "payload": {"inference_id": "final", "text": "candidate"},
+        },
+    ]
+    assert stream_text_for_inference(events, "final", "verified candidate") == [
+        "verified ",
+        "candidate",
+    ]
 
 
 def test_openai_responses_rejects_unsupported_tools_and_input_types(
