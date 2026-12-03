@@ -40,6 +40,12 @@ XAA_CHANNEL_SLICES: dict[str, XaaChannelSlice] = {
         "status": "implemented_partial",
         "scope": "Signed bounded text ingress with event deduplication into Observe-mode runs; ingress only, no outbound messaging.",
     },
+    "api_server": {
+        "module": "Authenticated local coordinator REST API",
+        "modules": ["engine/xaa/api/app.py", "engine/xaa/api/contracts.py", "engine/xaa/storage/cli_chat.py"],
+        "status": "implemented_partial",
+        "scope": "The local API provides bearer-authenticated, origin-restricted run/session routes, durable sequenced event streaming, pause/resume/cancel, and coordinator-backed session storage. It does not expose Hermes' OpenAI-compatible /v1/chat/completions or /v1/responses routes, nor its gateway-specific profile/session/job contract; no drop-in API-server compatibility is claimed.",
+    },
     "ntfy": {
         "module": "engine/xaa/channels/ntfy.py plus authenticated API and desktop settings",
         "modules": [

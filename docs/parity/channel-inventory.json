@@ -3615,10 +3615,14 @@
       "status": "planned",
       "full_parity_phase": 9,
       "phase_scope": "parity expansion",
-      "xaa_module": "engine/xaa/channels/api_server (not implemented)",
-      "xaa_modules": [],
-      "xaa_implementation_status": "not_implemented",
-      "xaa_implemented_scope": null,
+      "xaa_module": "Authenticated local coordinator REST API",
+      "xaa_modules": [
+        "engine/xaa/api/app.py",
+        "engine/xaa/api/contracts.py",
+        "engine/xaa/storage/cli_chat.py"
+      ],
+      "xaa_implementation_status": "implemented_partial",
+      "xaa_implemented_scope": "The local API provides bearer-authenticated, origin-restricted run/session routes, durable sequenced event streaming, pause/resume/cancel, and coordinator-backed session storage. It does not expose Hermes' OpenAI-compatible /v1/chat/completions or /v1/responses routes, nor its gateway-specific profile/session/job contract; no drop-in API-server compatibility is claimed.",
       "transport_observation": "aiohttp OpenAI-compatible API and session/job routes",
       "acceptance_id": "CHANNEL-API_SERVER",
       "acceptance": "Verify bearer authentication, allowed origins, profile/session isolation, streamed runs and cancellation across every claimed compatibility route.",
