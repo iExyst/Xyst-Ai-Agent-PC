@@ -83,6 +83,8 @@ from xaa.channels.api_server import (
     chat_completion_json_schema,
     final_assistant_text,
     parse_chat_completion,
+    parse_responses_request,
+    responses_json_schema,
     stream_text_for_inference,
 )
 from xaa.channels.email import EmailConfig, EmailService, EmailStore
@@ -7758,6 +7760,296 @@ def create_app(
         if external_session_id is not None:
             response.headers["X-Hermes-Session-Id"] = external_session_id
         return response
+
+    @app.post(
+        "/v1/responses",
+        response_model=None,
+        openapi_extra={
+            "parameters": [
+                {
+                    "name": "Idempotency-Key",
+                    "in": "header",
+                    "required": False,
+                    "schema": {"type": "string", "maxLength": 256},
+                }
+            ],
+            "requestBody": {
+                "required": True,
+                "content": {"application/json": {"schema": responses_json_schema()}},
+            },
+        },
+    )
+    async def openai_compatible_responses(
+        request: Request, _: None = Depends(authenticate)
+    ) -> Response:
+        if request.headers.get("X-Hermes-Session-Id") is not None:
+            return JSONResponse(
+                openai_error(
+                    "X-Hermes-Session-Id continuity is available on Chat Completions only.",
+                    "unsupported_session_mode",
+                ),
+                400,
+            )
+        try:
+            raw = bytearray()
+            async for chunk in request.stream():
+                raw.extend(chunk)
+                if len(raw) > 128 * 1024:
+                    return JSONResponse(
+                        openai_error("Request body exceeds 128 KiB.", "body_too_large"), 413
+                    )
+        except (OSError, RuntimeError):
+            return JSONResponse(
+                openai_error("Could not read request body.", "invalid_request"), 400
+            )
+        try:
+            parsed = parse_responses_request(json.loads(raw))
+            objective = parsed.to_chat_request().coordinator_objective()
+        except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as exc:
+            return JSONResponse(
+                openai_error(str(exc) or "Invalid Responses API request.", "invalid_request"),
+                400,
+            )
+        try:
+            models = await provider.models()
+        except (ProviderError, httpx.HTTPError):
+            return JSONResponse(
+                openai_error(
+                    "Configured model catalog is unavailable.", "model_catalog_unavailable"
+                ),
+                503,
+            )
+        if not any(item.id == parsed.model for item in models):
+            return JSONResponse(
+                openai_error(
+                    "Requested model is not in the configured model catalog.", "model_not_found"
+                ),
+                404,
+            )
+        idempotency_key = request.headers.get("Idempotency-Key")
+        request_id: str | None = None
+        if idempotency_key is not None:
+            if not 1 <= len(idempotency_key) <= 256 or any(
+                ord(char) < 33 for char in idempotency_key
+            ):
+                return JSONResponse(
+                    openai_error("Idempotency-Key is invalid.", "invalid_request"), 400
+                )
+            request_id = "openai:" + hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()
+        request_digest_override = hashlib.sha256(
+            json.dumps(parsed.model_dump(mode="json"), ensure_ascii=False, sort_keys=True).encode(
+                "utf-8"
+            )
+        ).hexdigest()
+        try:
+            payload = CreateRunRequest(
+                objective=objective,
+                model=parsed.model,
+                mode="observe",
+                max_output_tokens=parsed.max_output_tokens,
+                client_request_id=request_id,
+            )
+            created_run = await _create_run_impl(
+                payload,
+                request_digest_override=request_digest_override if request_id is not None else None,
+            )
+        except HTTPException as exc:
+            return JSONResponse(
+                openai_error(str(exc.detail), "run_rejected"), status_code=exc.status_code
+            )
+        except (ProviderError, ValueError) as exc:
+            return JSONResponse(openai_error(str(exc), "run_rejected"), 422)
+
+        run_id = str(created_run["id"])
+        created_at = int(time.time())
+        response_id = f"resp-{run_id}"
+        message_id = f"msg-{run_id}"
+
+        def responses_body(content: str, run_status: str, *, status_value: str) -> dict[str, Any]:
+            usage = run_store.token_usage(run_id)
+            result: dict[str, Any] = {
+                "id": response_id,
+                "object": "response",
+                "created_at": created_at,
+                "status": status_value,
+                "model": parsed.model,
+                "output": [
+                    {
+                        "id": message_id,
+                        "type": "message",
+                        "status": "completed",
+                        "role": "assistant",
+                        "content": [{"type": "output_text", "text": content, "annotations": []}],
+                    }
+                ],
+            }
+            if usage["unmeasured_calls"] == 0:
+                result["usage"] = {
+                    "input_tokens": usage["prompt_tokens"],
+                    "output_tokens": usage["completion_tokens"],
+                    "total_tokens": usage["total_tokens"],
+                    "input_tokens_details": {"cached_tokens": 0},
+                    "output_tokens_details": {"reasoning_tokens": 0},
+                }
+            else:
+                result["xaa"] = {
+                    "usage_complete": False,
+                    "unmeasured_calls": usage["unmeasured_calls"],
+                }
+            if run_status == RunState.VERIFYING.value:
+                xaa = result.get("xaa")
+                if not isinstance(xaa, dict):
+                    xaa = {}
+                    result["xaa"] = xaa
+                xaa = cast(dict[str, Any], xaa)
+                xaa.update(
+                    {
+                        "run_id": run_id,
+                        "status": run_status,
+                        "candidate_requires_owner_review": True,
+                    }
+                )
+            return result
+
+        async def final_result() -> tuple[
+            dict[str, Any], list[dict[str, Any]], str | None, str | None
+        ]:
+            run, events = await wait_for_compat_run(run_id)
+            content, inference_id = final_assistant_text(events)
+            return run, events, content, inference_id
+
+        if not parsed.stream:
+            run, _events, content, _inference_id = await final_result()
+            if (
+                run["state"] not in {RunState.COMPLETED.value, RunState.VERIFYING.value}
+                or content is None
+            ):
+                return JSONResponse(
+                    openai_error(
+                        "Coordinator run did not produce a text candidate.",
+                        str(run["state"]),
+                        run_id=run_id,
+                    ),
+                    502,
+                )
+            response = JSONResponse(
+                responses_body(content, str(run["state"]), status_value="completed")
+            )
+            response.headers["X-XAA-Run-Id"] = run_id
+            return response
+
+        def event_frame(name: str, payload_value: dict[str, Any]) -> str:
+            event_payload = {"type": name, **payload_value}
+            return f"event: {name}\ndata: " + json.dumps(event_payload, ensure_ascii=False) + "\n\n"
+
+        async def stream_response() -> AsyncIterator[str]:
+            initial: dict[str, Any] = {
+                "id": response_id,
+                "object": "response",
+                "created_at": created_at,
+                "status": "in_progress",
+                "model": parsed.model,
+                "output": [],
+            }
+            yield event_frame("response.created", {"response": initial})
+            yield event_frame("response.in_progress", {"response": initial})
+            task = asyncio.create_task(final_result())
+            while True:
+                try:
+                    run, events, content, inference_id = await asyncio.wait_for(
+                        asyncio.shield(task), timeout=10
+                    )
+                    break
+                except TimeoutError:
+                    yield ": keepalive\n\n"
+            if (
+                run["state"] not in {RunState.COMPLETED.value, RunState.VERIFYING.value}
+                or content is None
+            ):
+                failure: dict[str, Any] = {
+                    "id": response_id,
+                    "object": "response",
+                    "created_at": created_at,
+                    "status": "failed",
+                    "model": parsed.model,
+                    "output": [],
+                    "error": {
+                        "code": str(run["state"]),
+                        "message": "Coordinator run did not produce a text candidate.",
+                    },
+                }
+                yield event_frame("response.failed", {"response": failure})
+                return
+            item_id = message_id
+            item: dict[str, Any] = {
+                "id": item_id,
+                "type": "message",
+                "status": "in_progress",
+                "role": "assistant",
+                "content": [],
+            }
+            yield event_frame("response.output_item.added", {"output_index": 0, "item": item})
+            yield event_frame(
+                "response.content_part.added",
+                {
+                    "item_id": item_id,
+                    "output_index": 0,
+                    "content_index": 0,
+                    "part": {"type": "output_text", "text": "", "annotations": []},
+                },
+            )
+            for chunk in stream_text_for_inference(events, inference_id, content):
+                if chunk:
+                    yield event_frame(
+                        "response.output_text.delta",
+                        {
+                            "item_id": item_id,
+                            "output_index": 0,
+                            "content_index": 0,
+                            "delta": chunk,
+                        },
+                    )
+            part: dict[str, Any] = {
+                "type": "output_text",
+                "text": content,
+                "annotations": [],
+            }
+            complete_item: dict[str, Any] = {
+                **item,
+                "status": "completed",
+                "content": [part],
+            }
+            yield event_frame(
+                "response.output_text.done",
+                {
+                    "item_id": item_id,
+                    "output_index": 0,
+                    "content_index": 0,
+                    "text": content,
+                },
+            )
+            yield event_frame(
+                "response.content_part.done",
+                {
+                    "item_id": item_id,
+                    "output_index": 0,
+                    "content_index": 0,
+                    "part": part,
+                },
+            )
+            yield event_frame(
+                "response.output_item.done", {"output_index": 0, "item": complete_item}
+            )
+            yield event_frame(
+                "response.completed",
+                {"response": responses_body(content, str(run["state"]), status_value="completed")},
+            )
+
+        return StreamingResponse(
+            stream_response(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-XAA-Run-Id": run_id},
+        )
 
     @app.get("/v1/runs/{run_id}")
     async def get_compat_run(run_id: str, _: None = Depends(authenticate)) -> dict[str, Any]:

@@ -18157,6 +18157,133 @@
         "summary": "Openai Compatible Models"
       }
     },
+    "/v1/responses": {
+      "post": {
+        "operationId": "openai_compatible_responses_v1_responses_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 256,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "description": "Text-only subset of the OpenAI Responses request contract.",
+                "properties": {
+                  "input": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "content": {
+                              "maxLength": 32000,
+                              "minLength": 1,
+                              "title": "Content",
+                              "type": "string"
+                            },
+                            "role": {
+                              "enum": [
+                                "system",
+                                "developer",
+                                "user",
+                                "assistant"
+                              ],
+                              "title": "Role",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "role",
+                            "content"
+                          ],
+                          "title": "ChatMessage",
+                          "type": "object"
+                        },
+                        "type": "array"
+                      }
+                    ],
+                    "maxLength": 96000,
+                    "minLength": 1,
+                    "title": "Input"
+                  },
+                  "instructions": {
+                    "anyOf": [
+                      {
+                        "maxLength": 32000,
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Instructions"
+                  },
+                  "max_output_tokens": {
+                    "anyOf": [
+                      {
+                        "exclusiveMinimum": 0,
+                        "maximum": 1000000,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Max Output Tokens"
+                  },
+                  "model": {
+                    "maxLength": 256,
+                    "minLength": 1,
+                    "title": "Model",
+                    "type": "string"
+                  },
+                  "stream": {
+                    "default": false,
+                    "title": "Stream",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "model",
+                  "input"
+                ],
+                "title": "ResponsesRequest",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Openai Compatible Responses"
+      }
+    },
     "/v1/runs/{run_id}": {
       "delete": {
         "operationId": "cancel_compat_run_v1_runs__run_id__delete",

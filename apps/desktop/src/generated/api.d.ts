@@ -2738,6 +2738,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/responses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Openai Compatible Responses */
+        post: operations["openai_compatible_responses_v1_responses_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/runs/{run_id}": {
         parameters: {
             query?: never;
@@ -11796,6 +11813,54 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    openai_compatible_responses_v1_responses_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Input */
+                    input: string | {
+                        /** Content */
+                        content: string;
+                        /**
+                         * Role
+                         * @enum {string}
+                         */
+                        role: "system" | "developer" | "user" | "assistant";
+                    }[];
+                    /** Instructions */
+                    instructions?: string | null;
+                    /** Max Output Tokens */
+                    max_output_tokens?: number | null;
+                    /** Model */
+                    model: string;
+                    /**
+                     * Stream
+                     * @default false
+                     */
+                    stream?: boolean;
+                };
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

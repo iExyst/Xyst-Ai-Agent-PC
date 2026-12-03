@@ -179,6 +179,99 @@ def test_openai_chat_completion_rejects_invalid_hermes_session_id(
         assert response.json()["error"]["code"] == "invalid_request"
 
 
+def test_openai_responses_runs_through_coordinator_and_requires_review(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-responses.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    with TestClient(app) as client:
+        headers = {**HEADERS, "Idempotency-Key": "response-text-request"}
+        body = {
+            "model": "fixture/model",
+            "instructions": "Keep the answer short.",
+            "input": "Say hello.",
+        }
+        response = client.post(
+            "/v1/responses",
+            headers=headers,
+            json=body,
+        )
+        assert response.status_code == 200, response.text
+        payload = response.json()
+        assert payload["object"] == "response"
+        assert payload["status"] == "completed"
+        assert payload["output"][0]["content"][0]["text"] == "hello world"
+        assert payload["xaa"]["candidate_requires_owner_review"] is True
+        retry = client.post("/v1/responses", headers=headers, json=body)
+        assert retry.status_code == 200, retry.text
+        assert retry.json()["id"] == payload["id"]
+        run_id = payload["xaa"]["run_id"]
+        run = store.get_run(run_id)
+        assert run is not None
+        assert run["mode"] == "observe"
+        with store.connection() as connection:
+            objective = connection.execute(
+                "SELECT objective FROM runs WHERE id=?", (run_id,)
+            ).fetchone()["objective"]
+        assert "Keep the answer short." in objective
+
+
+def test_openai_responses_stream_uses_response_event_framing(
+    workspace_tmp_path: Path,
+) -> None:
+    app = create_app(
+        FixtureProvider(),
+        SecretStr(TOKEN),
+        store=RunStore(workspace_tmp_path / "api-server-responses-stream.sqlite3"),
+    )
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/responses",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "input": [{"role": "user", "content": "Say hello."}],
+                "stream": True,
+            },
+        )
+        assert response.status_code == 200, response.text
+        assert response.headers["content-type"].startswith("text/event-stream")
+        assert "event: response.created" in response.text
+        assert '"type": "response.output_text.delta"' in response.text
+        assert '"delta": "hello world"' in response.text
+        assert "event: response.completed" in response.text
+        assert '"candidate_requires_owner_review": true' in response.text
+
+
+def test_openai_responses_rejects_unsupported_tools_and_input_types(
+    workspace_tmp_path: Path,
+) -> None:
+    app = create_app(
+        FixtureProvider(),
+        SecretStr(TOKEN),
+        store=RunStore(workspace_tmp_path / "api-server-responses-validation.sqlite3"),
+    )
+    with TestClient(app) as client:
+        base = {"model": "fixture/model", "input": "Hi."}
+        tools = client.post("/v1/responses", headers=HEADERS, json={**base, "tools": []})
+        media = client.post(
+            "/v1/responses",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "input": [{"role": "user", "content": [{"type": "input_image"}]}],
+            },
+        )
+        session = client.post(
+            "/v1/responses",
+            headers={**HEADERS, "X-Hermes-Session-Id": "not-supported-here"},
+            json=base,
+        )
+        assert tools.status_code == 400
+        assert media.status_code == 400
+        assert session.status_code == 400
+
+
 def test_openai_models_and_chat_routes_require_authentication(workspace_tmp_path: Path) -> None:
     app = create_app(
         FixtureProvider(),
@@ -188,6 +281,7 @@ def test_openai_models_and_chat_routes_require_authentication(workspace_tmp_path
     with TestClient(app) as client:
         assert client.get("/v1/models").status_code == 401
         assert client.post("/v1/chat/completions", json={}).status_code == 401
+        assert client.post("/v1/responses", json={}).status_code == 401
         response = client.get("/v1/models", headers=HEADERS)
         assert response.json()["data"][0]["id"] == "fixture/model"
 
