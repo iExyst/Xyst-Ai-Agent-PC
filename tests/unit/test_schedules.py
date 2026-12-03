@@ -1126,6 +1126,43 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
         assert client.get("/api/jobs", headers=HEADERS).json() == {"jobs": [job]}
         assert client.get(f"/api/jobs/{job_id}", headers=HEADERS).json() == {"job": job}
         assert client.get("/api/jobs/not-a-job-id", headers=HEADERS).status_code == 422
+        one_shot = client.post(
+            "/api/jobs",
+            headers=HEADERS,
+            json={
+                "name": "One time status",
+                "schedule": "2030-01-02T12:30:00",
+                "prompt": "Run at the saved local time.",
+                "timezone": "America/New_York",
+            },
+        )
+        assert one_shot.status_code == 201, one_shot.text
+        one_shot_job = one_shot.json()["job"]
+        assert one_shot_job["schedule"] == "2030-01-02T12:30"
+        assert one_shot_job["timezone"] == "America/New_York"
+        assert one_shot_job["next_run_at"] == "2030-01-02T12:30"
+        assert one_shot_job["repeat"] == {"times": None, "completed": 0}
+        patched_one_shot = client.patch(
+            f"/api/jobs/{one_shot_job['id']}",
+            headers=HEADERS,
+            json={"schedule": "2030-01-03T09:15", "timezone": "UTC"},
+        )
+        assert patched_one_shot.status_code == 200, patched_one_shot.text
+        assert patched_one_shot.json()["job"]["schedule"] == "2030-01-03T09:15"
+        assert patched_one_shot.json()["job"]["next_run_at"] == "2030-01-03T09:15"
+        assert (
+            client.post(f"/api/jobs/{one_shot_job['id']}/pause", headers=HEADERS).status_code == 200
+        )
+        invalid_one_shot = client.post(
+            "/api/jobs",
+            headers=HEADERS,
+            json={
+                "name": "Offset time rejected",
+                "schedule": "2030-01-02T12:30:00-05:00",
+                "prompt": "Must specify timezone separately.",
+            },
+        )
+        assert invalid_one_shot.status_code == 422
         invalid_model = client.post(
             "/api/jobs",
             headers=HEADERS,
@@ -1257,7 +1294,7 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
         assert paused.status_code == 200 and paused.json()["job"]["enabled"] is False
         assert client.get("/api/jobs", headers=HEADERS).json() == {"jobs": []}
         assert (
-            len(client.get("/api/jobs?include_disabled=true", headers=HEADERS).json()["jobs"]) == 2
+            len(client.get("/api/jobs?include_disabled=true", headers=HEADERS).json()["jobs"]) == 3
         )
         resumed = client.post(f"/api/jobs/{job_id}/resume", headers=HEADERS)
         assert resumed.status_code == 200 and resumed.json()["job"]["enabled"] is True

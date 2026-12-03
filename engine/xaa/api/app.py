@@ -869,6 +869,35 @@ class HermesJobCreateRequest(BaseModel):
     paused: bool = False
 
 
+def parse_hermes_job_schedule(
+    schedule: str, timezone: str
+) -> tuple[Literal["cron", "once"], datetime, str | None]:
+    """Parse the cron and local ISO one-shot forms supported by Hermes jobs."""
+    value = schedule.strip()
+    try:
+        ZoneInfo(timezone)
+    except (ValueError, KeyError) as exc:
+        raise ValueError("Choose a valid IANA timezone.") from exc
+    if croniter.is_valid(value):
+        now = datetime.now(ZoneInfo(timezone)).replace(tzinfo=None, second=0, microsecond=0)
+        first_run = croniter(value, now, max_years_between_matches=50).get_next(datetime)
+        return "cron", first_run, value
+    try:
+        timestamp = datetime.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError(
+            "Provide a valid five-field cron schedule or local ISO timestamp."
+        ) from exc
+    if timestamp.tzinfo is not None:
+        raise ValueError("ISO job timestamps must be local; use the timezone field for the zone.")
+    timestamp = timestamp.replace(second=0, microsecond=0)
+    from xaa.storage.schedules import local_instant
+
+    if local_instant(timestamp, timezone) is None:
+        raise ValueError("This local job time does not exist because of a daylight-saving change.")
+    return "once", timestamp, None
+
+
 class HermesJobPatchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str | None = Field(default=None, min_length=1, max_length=200)
@@ -5637,7 +5666,7 @@ def create_app(
         return {
             "id": schedule["job_id"],
             "name": schedule["name"],
-            "schedule": recurrence["cron_expression"],
+            "schedule": recurrence.get("schedule_display", recurrence.get("cron_expression")),
             "prompt": schedule["objective"],
             "model": recurrence["model"],
             "timezone": schedule["timezone"],
@@ -5830,18 +5859,14 @@ def create_app(
     ) -> dict[str, Any]:
         delivery_destination, failure_destination, _deliver = resolve_job_delivery(payload.deliver)
         procedure_trials = resolve_job_skills(payload.skill, payload.skills)
-        if not croniter.is_valid(payload.schedule):
-            raise HTTPException(status_code=422, detail="Provide a valid five-field cron schedule.")
         if not payload.name.strip() or not payload.prompt.strip():
             raise HTTPException(status_code=422, detail="Job name and prompt cannot be blank.")
         try:
-            zone = ZoneInfo(payload.timezone)
-            local_now = datetime.now(zone).replace(tzinfo=None, second=0, microsecond=0)
-            first_run = croniter(
-                payload.schedule, local_now, max_years_between_matches=50
-            ).get_next(datetime)
-        except (ValueError, KeyError) as exc:
-            raise HTTPException(status_code=422, detail="Choose a valid IANA timezone.") from exc
+            frequency, first_run, cron_expression = parse_hermes_job_schedule(
+                payload.schedule, payload.timezone
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         with run_store.connection() as connection:
             model_rows = connection.execute(
                 "SELECT selected_model FROM provider_profiles "
@@ -5872,8 +5897,13 @@ def create_app(
                 workspace=None,
                 model=selected_model,
                 start_at=first_run,
-                frequency="cron",
-                cron_expression=payload.schedule,
+                frequency=frequency,
+                cron_expression=cron_expression,
+                schedule_display=(
+                    first_run.isoformat(timespec="minutes")
+                    if frequency == "once"
+                    else payload.schedule.strip()
+                ),
                 timezone=payload.timezone,
                 missed_run_policy="skip",
                 max_iterations=8,
@@ -5925,6 +5955,24 @@ def create_app(
             updates["procedure_trials"] = resolve_job_skills(
                 payload.skill if "skill" in fields else None,
                 payload.skills if "skills" in fields else None,
+            )
+        if "schedule" in fields:
+            current_job = lookup_hermes_job(job_id)
+            timezone = str(updates.get("timezone", current_job["timezone"]))
+            try:
+                frequency, start_at, cron_expression = parse_hermes_job_schedule(
+                    str(payload.schedule), timezone
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            updates.pop("schedule")
+            updates["schedule_frequency"] = frequency
+            updates["schedule_start_at"] = start_at
+            updates["schedule_cron_expression"] = cron_expression
+            updates["schedule_display"] = (
+                start_at.isoformat(timespec="minutes")
+                if frequency == "once"
+                else str(payload.schedule).strip()
             )
         if "model" in fields:
             if payload.model is None:

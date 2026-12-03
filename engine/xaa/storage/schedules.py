@@ -106,6 +106,7 @@ class ScheduleStore:
         start_at: datetime,
         frequency: ScheduleFrequency,
         cron_expression: str | None = None,
+        schedule_display: str | None = None,
         timezone: str,
         missed_run_policy: Literal["skip", "run_once"],
         max_iterations: int,
@@ -228,6 +229,8 @@ class ScheduleStore:
             recurrence["repeat"] = {"times": repeat_limit, "completed": 0}
         if cron_expression is not None:
             recurrence["cron_expression"] = cron_expression
+        if schedule_display is not None:
+            recurrence["schedule_display"] = schedule_display
         with self.runs.connection() as connection:
             if idempotency_key is not None:
                 connection.execute("BEGIN IMMEDIATE")
@@ -436,6 +439,10 @@ class ScheduleStore:
             "name",
             "prompt",
             "schedule",
+            "schedule_frequency",
+            "schedule_start_at",
+            "schedule_cron_expression",
+            "schedule_display",
             "timezone",
             "enabled",
             "repeat",
@@ -538,7 +545,31 @@ class ScheduleStore:
                     raise ValueError("Job timezone must be a valid IANA timezone.") from exc
                 assignments.append("timezone=?")
                 values.append(schedule_timezone)
-            if "schedule" in updates or "timezone" in updates:
+            if "schedule_frequency" in updates:
+                frequency = updates["schedule_frequency"]
+                start_at = updates["schedule_start_at"]
+                cron_expression = updates["schedule_cron_expression"]
+                if frequency not in {"once", "cron"} or not isinstance(start_at, datetime):
+                    raise ValueError("Job schedule is invalid.")
+                if frequency == "cron" and (
+                    not isinstance(cron_expression, str)
+                    or not croniter.is_valid(cron_expression)
+                    or not croniter.match(cron_expression, start_at)
+                ):
+                    raise ValueError("Job schedule must be a valid five-field cron expression.")
+                if local_instant(start_at, schedule_timezone) is None:
+                    raise ValueError("Job schedule time does not exist in its timezone.")
+                recurrence["frequency"] = frequency
+                recurrence["cron_expression"] = cron_expression
+                recurrence["next_at"] = start_at.isoformat(timespec="minutes")
+                display = updates.get("schedule_display")
+                if isinstance(display, str):
+                    recurrence["schedule_display"] = display
+                assignments.append("recurrence=?")
+                values.append(json.dumps(recurrence))
+            elif "schedule" in updates or (
+                "timezone" in updates and recurrence.get("frequency") == "cron"
+            ):
                 expression = updates.get("schedule", recurrence.get("cron_expression"))
                 if (
                     not isinstance(expression, str)
