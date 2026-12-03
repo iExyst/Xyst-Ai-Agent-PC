@@ -1,6 +1,6 @@
 # Locked dependency and license metadata inventory
 
-Snapshot date: 2026-11-28. This is an inventory of the current lockfiles and build environment, not a legal opinion or a complete third-party notice bundle.
+Snapshot date: 2026-12-03. This is an inventory of the current lockfiles and build environment, not a legal opinion or a complete third-party notice bundle.
 
 ## Scope and collection
 
@@ -390,7 +390,7 @@ License expressions below are copied from package metadata without normalization
 | Rust/Cargo | phf_generator | 0.13.1 | MIT | https://github.com/rust-phf/rust-phf |
 | Rust/Cargo | phf_macros | 0.13.1 | MIT | https://github.com/rust-phf/rust-phf |
 | Rust/Cargo | phf_shared | 0.13.1 | MIT | https://github.com/rust-phf/rust-phf |
-| Rust/Cargo | pin-project-lite | 0.2.17 | Apache-2.0 OR MIT | https://github.com/taiki-e/pin-project-lite |
+| Rust/Cargo | pin-project-lite | 0.2.19 | Apache-2.0 OR MIT | https://github.com/taiki-e/pin-project-lite |
 | Rust/Cargo | pkg-config | 0.3.34 | MIT OR Apache-2.0 | https://github.com/rust-lang/pkg-config-rs |
 | Rust/Cargo | plist | 1.10.3 | MIT | https://github.com/ebarnard/rust-plist/ |
 | Rust/Cargo | png | 0.18.1 | MIT OR Apache-2.0 | https://github.com/image-rs/image-png |

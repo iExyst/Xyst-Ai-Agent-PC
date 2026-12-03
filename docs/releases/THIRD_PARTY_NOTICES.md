@@ -7916,7 +7916,7 @@ DEALINGS IN THE SOFTWARE.
 
 ### 86. Rust/Cargo (Windows target) — Apache-2.0 OR MIT
 
-**Packages:** `fastrand@2.5.0`, `pin-project-lite@0.2.17`, `rustc-hash@2.1.3`
+**Packages:** `fastrand@2.5.0`, `pin-project-lite@0.2.19`, `rustc-hash@2.1.3`
 
 ```text
 Permission is hereby granted, free of charge, to any
@@ -8064,7 +8064,7 @@ Creator: Person: Daniel Thompson-Yvetot
 
 ### 91. Rust/Cargo (Windows target) — Apache-2.0 OR MIT
 
-**Packages:** `pin-project-lite@0.2.17`, `tauri-build@2.7.4`, `tauri-codegen@2.7.4`, `tauri-macros@2.7.4`, `tauri-plugin-dialog@2.8.4`, `tauri-plugin-fs@2.7.1`, `tauri-runtime-wry@2.12.3`, `tauri-runtime@2.12.2`, `tauri-utils@2.10.2`, `tauri@2.12.5`
+**Packages:** `pin-project-lite@0.2.19`, `tauri-build@2.7.4`, `tauri-codegen@2.7.4`, `tauri-macros@2.7.4`, `tauri-plugin-dialog@2.8.4`, `tauri-plugin-fs@2.7.1`, `tauri-runtime-wry@2.12.3`, `tauri-runtime@2.12.2`, `tauri-utils@2.10.2`, `tauri@2.12.5`
 
 ```text
 Apache License
