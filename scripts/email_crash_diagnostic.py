@@ -37,7 +37,7 @@ class AcceptingEmailService(EmailService):
         self.accepted_log = accepted_log
         self.block_after_accept = block_after_accept
 
-    def _fetch(self, config: EmailConfig, mailbox_id: str) -> list[tuple[str, str, bytes]]:
+    def _fetch(self, config: EmailConfig, mailbox_id: str) -> list[tuple[str, str, bytes | None]]:
         del config, mailbox_id
         return []
 
