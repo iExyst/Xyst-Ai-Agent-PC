@@ -44,6 +44,148 @@ class MemoryCredentials:
         self.values.pop(profile, None)
 
 
+def test_scheduled_email_uses_allowlisted_binding_and_unknown_requires_reconciliation(
+    workspace_tmp_path,
+) -> None:
+    from xaa.scheduler.service import ScheduleService
+    from xaa.storage.schedules import ScheduleStore
+
+    runs = RunStore(workspace_tmp_path / "scheduled-email.sqlite3")
+    email = EmailStore(runs)
+    config = EmailConfig(
+        address="agent@example.test",
+        password="secret",
+        imap_host="imap.example.test",
+        smtp_host="smtp.example.test",
+        allowed_senders=frozenset({"owner@example.test"}),
+        authserv_id="mx.example.test",
+    )
+    mailbox_id = email.save_config(config)
+    with runs.connection() as connection:
+        connection.execute(
+            "INSERT INTO channel_bindings(id,channel,account_id,external_identity,session_id,identity_link_id,authorized,created_at) VALUES('email-owner','email',?,?,NULL,NULL,1,?)",
+            (mailbox_id, "owner@example.test", utc_now()),
+        )
+    schedules = ScheduleStore(runs)
+    schedule = schedules.create(
+        objective="Produce a scheduled report",
+        acceptance_criteria=[],
+        workspace=None,
+        model="fixture/model",
+        start_at=datetime(2030, 1, 2, 12),
+        frequency="once",
+        timezone="UTC",
+        missed_run_policy="run_once",
+        max_iterations=2,
+        max_seconds=60,
+        quiet_hours="11:00-13:00",
+        delivery_destination="email:agent@example.test:owner@example.test",
+        failure_notification_destination="email:agent@example.test:owner@example.test",
+    )
+    submitted: list[str] = []
+    service = ScheduleService(runs, submitted.append)
+    assert service.tick(datetime(2030, 1, 2, 12, tzinfo=UTC)) == submitted
+    assert len(submitted) == 1
+    run_id = submitted[0]
+    with runs.connection() as connection:
+        connection.execute(
+            "UPDATE runs SET state='completed',updated_at=? WHERE id=?", (utc_now(), run_id)
+        )
+        from xaa.storage.runs import RunStore as _RunStore
+
+        _RunStore.record_event(
+            connection,
+            run_id,
+            "model.message",
+            {"message": {"role": "assistant", "content": "Scheduled report complete."}},
+        )
+    assert email.claim_schedule_delivery(
+        mailbox_id, config.allowed_senders, now=datetime(2030, 1, 2, 12, tzinfo=UTC)
+    ) is None
+    delivery = email.claim_schedule_delivery(
+        mailbox_id, config.allowed_senders, now=datetime(2030, 1, 2, 14, tzinfo=UTC)
+    )
+    assert delivery is not None
+    assert delivery["sender"] == "owner@example.test"
+    assert delivery["body"] == "Scheduled report complete."
+    email.finish_schedule_delivery(delivery["execution_id"], "unknown")
+    assert email.claim_schedule_delivery(mailbox_id, config.allowed_senders) is None
+    assert email.reconcile_abandoned_schedule_sends() == 0
+    assert (
+        schedules.reconcile_delivery(
+            schedule["id"],
+            delivery["execution_id"],
+            mailbox_id,
+            "retry",
+            channel="email",
+            expected_identity="owner@example.test",
+        )
+        == "resolved"
+    )
+    assert email.claim_schedule_delivery(
+        mailbox_id, config.allowed_senders, now=datetime(2030, 1, 2, 14, tzinfo=UTC)
+    ) is not None
+
+
+def test_scheduled_email_revokes_removed_authorization_and_recovers_crash_as_unknown(
+    workspace_tmp_path,
+) -> None:
+    from xaa.scheduler.service import ScheduleService
+    from xaa.storage.schedules import ScheduleStore
+
+    runs = RunStore(workspace_tmp_path / "scheduled-email-recovery.sqlite3")
+    email = EmailStore(runs)
+    config = EmailConfig(
+        address="agent@example.test",
+        password="secret",
+        imap_host="imap.example.test",
+        smtp_host="smtp.example.test",
+        allowed_senders=frozenset({"owner@example.test"}),
+        authserv_id="mx.example.test",
+    )
+    mailbox_id = email.save_config(config)
+    with runs.connection() as connection:
+        connection.execute(
+            "INSERT INTO channel_bindings(id,channel,account_id,external_identity,session_id,identity_link_id,authorized,created_at) VALUES('email-owner','email',?,?,NULL,NULL,0,?)",
+            (mailbox_id, "owner@example.test", utc_now()),
+        )
+    schedule = ScheduleStore(runs).create(
+        objective="Produce a scheduled report",
+        acceptance_criteria=[],
+        workspace=None,
+        model="fixture/model",
+        start_at=datetime(2030, 1, 2, 12),
+        frequency="once",
+        timezone="UTC",
+        missed_run_policy="run_once",
+        max_iterations=2,
+        max_seconds=60,
+        delivery_destination="email:agent@example.test:owner@example.test",
+        failure_notification_destination="email:agent@example.test:owner@example.test",
+    )
+    submitted: list[str] = []
+    ScheduleService(runs, submitted.append).tick(datetime(2030, 1, 2, 12, tzinfo=UTC))
+    with runs.connection() as connection:
+        connection.execute(
+            "UPDATE runs SET state='failed',updated_at=? WHERE id=?", (utc_now(), submitted[0])
+        )
+    assert email.claim_schedule_delivery(mailbox_id, config.allowed_senders) is None
+    with runs.connection() as connection:
+        state = connection.execute("SELECT state FROM schedule_deliveries").fetchone()[0]
+    assert state == "revoked"
+    reopened = EmailStore(RunStore(runs.path))
+    with reopened.runs.connection() as connection:
+        connection.execute(
+            "UPDATE schedule_deliveries SET state='sending' WHERE execution_id IN "
+            "(SELECT id FROM schedule_executions WHERE schedule_id=?)",
+            (schedule["id"],),
+        )
+    assert reopened.reconcile_abandoned_schedule_sends() == 1
+    with reopened.runs.connection() as connection:
+        state = connection.execute("SELECT state FROM schedule_deliveries").fetchone()[0]
+    assert state == "unknown"
+
+
 def message_bytes(
     sender: str, body: str, *, automated: bool = False, authenticated: bool = True
 ) -> tuple[bytes, str]:

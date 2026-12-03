@@ -3243,9 +3243,9 @@
       ],
       "xaa_implementation_status": "implemented_partial",
       "xaa_implemented_scope": "Allowlisted plain-text and bounded HTML-to-text ingress, plus one supported PDF/DOCX/XLSX/UTF-8 text/Markdown/CSV document up to 4 MiB as a retained untrusted run artifact; threaded text replies and durable ambiguous-send reconciliation. HTML is never rendered; multiple, unsupported, invalid, or oversized attachments are ignored. Polling uses UIDVALIDITY-scoped cursors; transient FETCH gaps stop processing before later UIDs so the failed message is retried, while oversized UIDs receive a durable rejected record before the cursor advances. Live mailbox interoperability and broader email parity remain open.",
-      "transport_observation": "Polled IMAP receive and SMTP send",
+      "transport_observation": "Polled IMAP receive and SMTP send; durable scheduled result/failure outbox",
       "acceptance_id": "CHANNEL-EMAIL",
-      "acceptance": "Verify TLS/authentication, mailbox UID/message-ID deduplication, sender authorization, thread headers and automated-mail loop prevention.",
+      "acceptance": "Verify TLS/authentication, mailbox UID/message-ID deduplication, sender authorization, thread headers and automated-mail loop prevention. Scheduled delivery must require an authorized sender binding, respect quiet hours, expose ambiguous sends for owner reconciliation and never auto-retry after an unknown SMTP outcome.",
       "common_requirements": "CHANNEL-COMMON-1 through CHANNEL-COMMON-8"
     },
     {

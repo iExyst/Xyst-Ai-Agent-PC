@@ -802,6 +802,8 @@ class CreateScheduleRequest(BaseModel):
     max_seconds: int = Field(default=900, ge=1, le=86400)
     telegram_user_id: str | None = Field(default=None, pattern=r"^[0-9]{1,20}$")
     telegram_failure_user_id: str | None = Field(default=None, pattern=r"^[0-9]{1,20}$")
+    email_user_address: str | None = Field(default=None, min_length=3, max_length=254)
+    email_failure_address: str | None = Field(default=None, min_length=3, max_length=254)
 
     @model_validator(mode="after")
     def validate_authorized_automation(self) -> CreateScheduleRequest:
@@ -881,6 +883,8 @@ class ScheduleDeliveryDestinationsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     telegram_user_id: str | None = Field(default=None, pattern=r"^[0-9]{1,20}$")
     telegram_failure_user_id: str | None = Field(default=None, pattern=r"^[0-9]{1,20}$")
+    email_user_address: str | None = Field(default=None, min_length=3, max_length=254)
+    email_failure_address: str | None = Field(default=None, min_length=3, max_length=254)
 
 
 class ScheduleDeliveryReconciliationRequest(BaseModel):
@@ -1032,6 +1036,7 @@ class EmailCredentialStatus(BaseModel):
     configured: bool
     address: str | None
     processed_messages: int
+    authorized_senders: list[str]
     deliveries: dict[str, int]
     unknown_deliveries: list[EmailUnknownDelivery]
 
@@ -5697,11 +5702,54 @@ def create_app(
             )
             destination = f"ntfy:{ntfy_store.account_id(config)}:{config.publish_topic}"
             return destination, destination, value
+        email_match = re.fullmatch(r"email:([^\s:]{1,254})", value)
+        if email_match is not None:
+            if credential_store is None:
+                raise HTTPException(status_code=503, detail="OS credential storage is unavailable.")
+            raw_config = credential_store.get("email-mailbox-config")
+            password = credential_store.get("email-mailbox-password")
+            if raw_config is None or password is None:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Configure the email mailbox before selecting email delivery.",
+                )
+            try:
+                raw_values = json.loads(raw_config)
+                if not isinstance(raw_values, dict):
+                    raise TypeError("Invalid mailbox settings.")
+                values = {
+                    key: str(item) for key, item in cast(dict[str, object], raw_values).items()
+                }
+                values["password"] = password
+                config = EmailConfig.parse(values)
+            except (TypeError, ValueError, json.JSONDecodeError) as exc:
+                raise HTTPException(
+                    status_code=409, detail="The configured email mailbox is unavailable."
+                ) from exc
+            recipient = email_match.group(1).strip().lower()
+            if recipient not in config.allowed_senders:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Choose an email recipient that is already on the authorized sender list.",
+                )
+            with run_store.connection() as connection:
+                linked = connection.execute(
+                    "SELECT 1 FROM channel_bindings WHERE channel='email' AND account_id=? "
+                    "AND external_identity=? AND authorized=1",
+                    (config.address, recipient),
+                ).fetchone()
+            if linked is None:
+                raise HTTPException(
+                    status_code=409,
+                    detail="The email recipient must first send an authenticated, allowlisted message.",
+                )
+            destination = f"email:{config.address}:{recipient}"
+            return destination, destination, f"email:{recipient}"
         match = re.fullmatch(r"telegram:([0-9]{1,20})", value)
         if match is None:
             raise HTTPException(
                 status_code=501,
-                detail="Supported job delivery is local, ntfy, or telegram:<linked-user-id>.",
+                detail="Supported job delivery is local, ntfy, email:<authorized-address>, or telegram:<linked-user-id>.",
             )
         if credential_store is None or credential_store.get("telegram-bot") is None:
             raise HTTPException(
@@ -5987,7 +6035,32 @@ def create_app(
             )
         delivery_destination: str | None = None
         failure_notification_destination: str | None = None
-        if payload.telegram_user_id is not None or payload.telegram_failure_user_id is not None:
+        has_telegram_delivery = (
+            payload.telegram_user_id is not None or payload.telegram_failure_user_id is not None
+        )
+        has_email_delivery = (
+            payload.email_user_address is not None or payload.email_failure_address is not None
+        )
+        if has_telegram_delivery and has_email_delivery:
+            raise HTTPException(
+                status_code=422, detail="Choose one channel for scheduled delivery."
+            )
+        if has_email_delivery:
+            if payload.email_user_address is not None:
+                resolved_email = resolve_job_delivery(f"email:{payload.email_user_address}")
+                email_destination = resolved_email[0]
+                if email_destination is None:
+                    raise HTTPException(status_code=409, detail="Email delivery is unavailable.")
+                delivery_destination = email_destination
+            if payload.email_failure_address is not None:
+                resolved_email_failure = resolve_job_delivery(
+                    f"email:{payload.email_failure_address}"
+                )
+                email_failure_destination = resolved_email_failure[0]
+                if email_failure_destination is None:
+                    raise HTTPException(status_code=409, detail="Email delivery is unavailable.")
+                failure_notification_destination = email_failure_destination
+        if has_telegram_delivery:
             if credential_store is None or credential_store.get("telegram-bot") is None:
                 raise HTTPException(
                     status_code=409,
@@ -6095,7 +6168,32 @@ def create_app(
     ) -> dict[str, Any]:
         delivery_destination: str | None = None
         failure_notification_destination: str | None = None
-        if payload.telegram_user_id is not None or payload.telegram_failure_user_id is not None:
+        has_telegram_delivery = (
+            payload.telegram_user_id is not None or payload.telegram_failure_user_id is not None
+        )
+        has_email_delivery = (
+            payload.email_user_address is not None or payload.email_failure_address is not None
+        )
+        if has_telegram_delivery and has_email_delivery:
+            raise HTTPException(
+                status_code=422, detail="Choose one channel for scheduled delivery."
+            )
+        if has_email_delivery:
+            if payload.email_user_address is not None:
+                resolved_email = resolve_job_delivery(f"email:{payload.email_user_address}")
+                email_destination = resolved_email[0]
+                if email_destination is None:
+                    raise HTTPException(status_code=409, detail="Email delivery is unavailable.")
+                delivery_destination = email_destination
+            if payload.email_failure_address is not None:
+                resolved_email_failure = resolve_job_delivery(
+                    f"email:{payload.email_failure_address}"
+                )
+                email_failure_destination = resolved_email_failure[0]
+                if email_failure_destination is None:
+                    raise HTTPException(status_code=409, detail="Email delivery is unavailable.")
+                failure_notification_destination = email_failure_destination
+        if has_telegram_delivery:
             if credential_store is None or credential_store.get("telegram-bot") is None:
                 raise HTTPException(
                     status_code=409,
@@ -6171,6 +6269,44 @@ def create_app(
                 payload.resolution,
                 channel="ntfy",
                 expected_identity=config.publish_topic,
+            )
+        elif delivery is not None and "@" in str(delivery["account_id"]):
+            if credential_store is None:
+                raise HTTPException(status_code=503, detail="OS credential storage is unavailable.")
+            raw_config = credential_store.get("email-mailbox-config")
+            password = credential_store.get("email-mailbox-password")
+            if raw_config is None or password is None:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Configure the email mailbox before reconciling this delivery.",
+                )
+            try:
+                raw_values = json.loads(raw_config)
+                if not isinstance(raw_values, dict):
+                    raise TypeError("Invalid mailbox settings.")
+                values = {
+                    key: str(item) for key, item in cast(dict[str, object], raw_values).items()
+                }
+                values["password"] = password
+                config = EmailConfig.parse(values)
+            except (TypeError, ValueError, json.JSONDecodeError) as exc:
+                raise HTTPException(
+                    status_code=409, detail="The configured email mailbox is unavailable."
+                ) from exc
+            account_id = str(delivery["account_id"])
+            expected_identity = str(delivery["external_identity"])
+            if account_id != config.address or expected_identity not in config.allowed_senders:
+                raise HTTPException(
+                    status_code=409,
+                    detail="The saved email delivery destination changed; retry is unavailable.",
+                )
+            result = schedule_store.reconcile_delivery(
+                schedule_id,
+                execution_id,
+                account_id,
+                payload.resolution,
+                channel="email",
+                expected_identity=expected_identity,
             )
         else:
             if credential_store is None or credential_store.get("telegram-bot") is None:

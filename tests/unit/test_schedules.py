@@ -1464,3 +1464,88 @@ def test_hermes_job_telegram_delivery_uses_only_a_linked_configured_recipient(
         assert updated is not None
         assert updated["delivery_destination"] is None
         assert updated["failure_notification_destination"] is None
+
+
+def test_schedule_api_email_delivery_requires_a_current_authorized_sender(
+    workspace_tmp_path: Path, monkeypatch
+) -> None:
+    import xaa.api.app as app_module
+
+    monkeypatch.setattr(app_module.EmailService, "start", lambda _self: None)
+
+    class Credentials:
+        def __init__(self) -> None:
+            self.values = {
+                "email-mailbox-config": json.dumps(
+                    {
+                        "address": "agent@example.test",
+                        "imap_host": "imap.example.test",
+                        "smtp_host": "smtp.example.test",
+                        "allowed_senders": "owner@example.test",
+                        "authserv_id": "mx.example.test",
+                    }
+                ),
+                "email-mailbox-password": "fixture-secret",
+            }
+
+        def get(self, profile="lm-studio"):
+            return self.values.get(profile)
+
+        def set(self, token, profile="lm-studio"):
+            self.values[profile] = token
+
+        def delete(self, profile="lm-studio"):
+            self.values.pop(profile, None)
+
+    store = RunStore(workspace_tmp_path / "schedule-email-api.sqlite3")
+    app = create_app(
+        ScheduleProvider(), SecretStr(TOKEN), store=store, credential_store=Credentials()
+    )
+    with store.connection() as connection:
+        connection.execute(
+            "UPDATE provider_profiles SET selected_model='fixture/model' WHERE id='lm-studio'"
+        )
+    from xaa.channels.email import EmailConfig, EmailStore
+
+    email_store = EmailStore(store)
+    email_store.save_config(
+        EmailConfig(
+            address="agent@example.test",
+            password="fixture-secret",
+            imap_host="imap.example.test",
+            smtp_host="smtp.example.test",
+            allowed_senders=frozenset({"owner@example.test"}),
+            authserv_id="mx.example.test",
+        )
+    )
+    payload = {
+        "objective": "Summarize the build",
+        "model": "fixture/model",
+        "start_at": "2030-01-02T12:00",
+        "frequency": "once",
+        "timezone": "UTC",
+        "email_user_address": "owner@example.test",
+    }
+    with TestClient(app) as client:
+        assert client.post("/schedules", headers=HEADERS, json=payload).status_code == 409
+        with store.connection() as connection:
+            connection.execute(
+                "INSERT INTO channel_bindings(id,channel,account_id,external_identity,authorized,created_at) "
+                "VALUES('email-owner','email','agent@example.test','owner@example.test',1,'now')"
+            )
+        status = client.get("/channels/email", headers=HEADERS)
+        assert status.status_code == 200
+        assert status.json()["authorized_senders"] == ["owner@example.test"]
+        response = client.post("/schedules", headers=HEADERS, json=payload)
+        assert response.status_code == 201, response.text
+        record = response.json()
+        assert record["delivery_destination"] == "email:agent@example.test:owner@example.test"
+        updated = client.put(
+            f"/schedules/{record['id']}/delivery",
+            headers=HEADERS,
+            json={"email_failure_address": "owner@example.test"},
+        )
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["failure_notification_destination"] == (
+            "email:agent@example.test:owner@example.test"
+        )

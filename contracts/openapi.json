@@ -1638,6 +1638,32 @@
             ],
             "title": "Cron Expression"
           },
+          "email_failure_address": {
+            "anyOf": [
+              {
+                "maxLength": 254,
+                "minLength": 3,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email Failure Address"
+          },
+          "email_user_address": {
+            "anyOf": [
+              {
+                "maxLength": 254,
+                "minLength": 3,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email User Address"
+          },
           "frequency": {
             "enum": [
               "once",
@@ -1897,6 +1923,13 @@
             ],
             "title": "Address"
           },
+          "authorized_senders": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Authorized Senders",
+            "type": "array"
+          },
           "configured": {
             "title": "Configured",
             "type": "boolean"
@@ -1924,6 +1957,7 @@
           "configured",
           "address",
           "processed_messages",
+          "authorized_senders",
           "deliveries",
           "unknown_deliveries"
         ],
@@ -6305,6 +6339,32 @@
       "ScheduleDeliveryDestinationsRequest": {
         "additionalProperties": false,
         "properties": {
+          "email_failure_address": {
+            "anyOf": [
+              {
+                "maxLength": 254,
+                "minLength": 3,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email Failure Address"
+          },
+          "email_user_address": {
+            "anyOf": [
+              {
+                "maxLength": 254,
+                "minLength": 3,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email User Address"
+          },
           "telegram_failure_user_id": {
             "anyOf": [
               {

@@ -302,7 +302,7 @@ class ScheduleStore:
             if schedule is None:
                 return None
             executions = connection.execute(
-                "SELECT e.id,e.occurrence_id,e.run_id,e.state,e.delivery_evidence,e.created_at,e.completed_at,CASE WHEN d.account_id GLOB 'ntfy:*' AND d.external_identity IS NOT NULL THEN 'ntfy:'||substr(d.account_id,6)||':'||d.external_identity WHEN d.external_identity IS NOT NULL THEN 'telegram:'||d.account_id||':'||d.external_identity ELSE NULL END AS delivery_destination,d.attempt_count AS delivery_attempt_count,d.next_attempt_at AS delivery_next_attempt_at FROM schedule_executions e LEFT JOIN schedule_deliveries d ON d.execution_id=e.id WHERE e.schedule_id=? AND (e.id IN (SELECT id FROM schedule_executions WHERE schedule_id=? ORDER BY created_at DESC LIMIT 20) OR e.delivery_evidence='unknown') ORDER BY e.created_at DESC",
+                "SELECT e.id,e.occurrence_id,e.run_id,e.state,e.delivery_evidence,e.created_at,e.completed_at,CASE WHEN d.account_id GLOB 'ntfy:*' AND d.external_identity IS NOT NULL THEN 'ntfy:'||substr(d.account_id,6)||':'||d.external_identity WHEN d.external_identity IS NOT NULL AND d.account_id IN (SELECT id FROM email_mailboxes) THEN 'email:'||d.account_id||':'||d.external_identity WHEN d.external_identity IS NOT NULL THEN 'telegram:'||d.account_id||':'||d.external_identity ELSE NULL END AS delivery_destination,d.attempt_count AS delivery_attempt_count,d.next_attempt_at AS delivery_next_attempt_at FROM schedule_executions e LEFT JOIN schedule_deliveries d ON d.execution_id=e.id WHERE e.schedule_id=? AND (e.id IN (SELECT id FROM schedule_executions WHERE schedule_id=? ORDER BY created_at DESC LIMIT 20) OR e.delivery_evidence='unknown') ORDER BY e.created_at DESC",
                 (schedule_id, schedule_id),
             ).fetchall()
         result = dict(schedule)
@@ -318,7 +318,7 @@ class ScheduleStore:
         account_id: str,
         resolution: Literal["delivered", "retry"],
         *,
-        channel: Literal["telegram", "ntfy"] = "telegram",
+        channel: Literal["telegram", "ntfy", "email"] = "telegram",
         expected_identity: str | None = None,
     ) -> Literal["resolved", "not_unknown", "attempt_limit", "destination_revoked"]:
         state = "sent" if resolution == "delivered" else "pending"
@@ -339,6 +339,30 @@ class ScheduleStore:
                         expected_identity is None
                         or delivery["external_identity"] != expected_identity
                     ):
+                        return "destination_revoked"
+                elif channel == "email":
+                    if (
+                        expected_identity is None
+                        or delivery["external_identity"] != expected_identity
+                    ):
+                        return "destination_revoked"
+                    mailbox = connection.execute(
+                        "SELECT config_json FROM email_mailboxes WHERE id=?", (account_id,)
+                    ).fetchone()
+                    binding = connection.execute(
+                        "SELECT 1 FROM channel_bindings WHERE channel='email' AND account_id=? "
+                        "AND external_identity=? AND authorized=1",
+                        (account_id, expected_identity),
+                    ).fetchone()
+                    allowed: set[str] = set()
+                    if mailbox is not None:
+                        config = json.loads(mailbox["config_json"])
+                        allowed = {
+                            item.strip().lower()
+                            for item in str(config.get("allowed_senders", "")).split(",")
+                            if item.strip()
+                        }
+                    if expected_identity not in allowed or binding is None:
                         return "destination_revoked"
                 else:
                     linked = connection.execute(
@@ -749,6 +773,13 @@ class ScheduleStore:
                     and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", parts[2])
                 ):
                     return f"ntfy:{parts[1]}", parts[2], parts[2]
+                if (
+                    len(parts) == 3
+                    and parts[0] == "email"
+                    and re.fullmatch(r"[^:@\s]{1,64}@[^:@\s]{1,253}", parts[1])
+                    and re.fullmatch(r"[^:@\s]{1,64}@[^:@\s]{1,253}", parts[2])
+                ):
+                    return parts[1], parts[2], parts[2]
                 raise ValueError("Saved schedule delivery destination is malformed.")
 
             result_target = parse_destination(destination)

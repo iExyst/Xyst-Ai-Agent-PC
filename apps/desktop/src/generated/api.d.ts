@@ -3501,6 +3501,10 @@ export interface components {
             acceptance_criteria?: string[];
             /** Cron Expression */
             cron_expression?: string | null;
+            /** Email Failure Address */
+            email_failure_address?: string | null;
+            /** Email User Address */
+            email_user_address?: string | null;
             /**
              * Frequency
              * @enum {string}
@@ -3595,6 +3599,8 @@ export interface components {
         EmailCredentialStatus: {
             /** Address */
             address: string | null;
+            /** Authorized Senders */
+            authorized_senders: string[];
             /** Configured */
             configured: boolean;
             /** Deliveries */
@@ -5085,6 +5091,10 @@ export interface components {
         };
         /** ScheduleDeliveryDestinationsRequest */
         ScheduleDeliveryDestinationsRequest: {
+            /** Email Failure Address */
+            email_failure_address?: string | null;
+            /** Email User Address */
+            email_user_address?: string | null;
             /** Telegram Failure User Id */
             telegram_failure_user_id?: string | null;
             /** Telegram User Id */

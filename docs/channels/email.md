@@ -14,6 +14,12 @@ Authorized private email starts an Observe-mode run with no workspace, file, bro
 
 Replies go only to the exact allowlisted sender. Each reply uses durable `pending → sending → sent/failed/unknown` state. If SMTP may have accepted a message but the client loses the result, X.A.A. records `unknown` and does not retry automatically, preventing duplicate messages. The desktop lists each uncertain reply by sender, mailbox UID, run, and timestamp. The owner must check the configured mailbox's Sent folder and destination before marking it delivered or retrying it. The authenticated API scopes reconciliation to the currently configured mailbox, requires explicit destination-checked confirmation, only changes a still-unknown record, and stores the resolution in a durable audit table. A retry returns the existing reply to the normal outbox; a mistaken retry can still duplicate mail.
 
+## Scheduled delivery
+
+The Automations screen can deliver a scheduled result or failure notice to an email sender already authorized in this mailbox. An address becomes selectable only after it has sent an authenticated, allowlisted message. The route is saved with the schedule occurrence, and the worker checks the sender allowlist and active channel binding again before sending. Configured quiet hours defer mail without delaying the run. Results are plain text and bounded to the normal email reply limit; failures receive a generic status notice.
+
+Scheduled email shares the durable schedule outbox. An interrupted or ambiguous SMTP send becomes `unknown`; the worker never replays it automatically. Check the destination's Sent folder, then use the execution history's explicit delivered/retry reconciliation. Retrying is blocked if the mailbox or sender authorization changed. Success-only and failure-only destinations retain their separate behavior.
+
 The adapter currently supports one configured mailbox and plain-text or one supported document attachment in run context. Use a dedicated mailbox and a provider that stamps a trusted Authentication-Results header. Fixture tests verify plain and HTML body extraction, script/style suppression, unsupported attachment exclusion, bounded document extraction and retention, authserv pinning, DMARC alignment, sender allowlisting, deduplication, run scoping, secret handling, ambiguous-send recovery, and owner-reviewed reconciliation; live IMAP/SMTP interoperability still requires a user-configured account.
 
 ## Crash recovery acceptance

@@ -24,6 +24,7 @@ from xaa.credentials import CredentialStore
 from xaa.runtime.document_input import extract_document_text
 from xaa.storage.artifact_names import safe_upload_filename
 from xaa.storage.runs import RunStore, utc_now
+from xaa.storage.schedules import quiet_hours_active
 
 logger = logging.getLogger(__name__)
 MAX_EMAIL_BODY = 32_000
@@ -396,18 +397,20 @@ class EmailStore:
                 "configured": False,
                 "address": None,
                 "processed_messages": 0,
+                "authorized_senders": [],
                 "deliveries": {},
                 "unknown_deliveries": [],
             }
         with self.runs.connection() as connection:
             mailbox = connection.execute(
-                "SELECT id FROM email_mailboxes WHERE address=?", (address,)
+                "SELECT id,config_json FROM email_mailboxes WHERE address=?", (address,)
             ).fetchone()
             if mailbox is None:
                 return {
                     "configured": False,
                     "address": None,
                     "processed_messages": 0,
+                    "authorized_senders": [],
                     "deliveries": {},
                     "unknown_deliveries": [],
                 }
@@ -422,10 +425,26 @@ class EmailStore:
                 "SELECT uid_validity,uid,sender,run_id,updated_at FROM email_messages WHERE mailbox_id=? AND delivery_state='unknown' ORDER BY updated_at,uid_validity,uid",
                 (mailbox["id"],),
             ).fetchall()
+            config = json.loads(mailbox["config_json"])
+            allowed = {
+                item.strip().lower()
+                for item in str(config.get("allowed_senders", "")).split(",")
+                if item.strip()
+            }
+            authorized_senders = [
+                str(row[0])
+                for row in connection.execute(
+                    "SELECT external_identity FROM channel_bindings WHERE channel='email' "
+                    "AND account_id=? AND authorized=1 ORDER BY external_identity",
+                    (mailbox["id"],),
+                ).fetchall()
+                if str(row[0]) in allowed
+            ]
         return {
             "configured": True,
             "address": address,
             "processed_messages": int(count),
+            "authorized_senders": authorized_senders,
             "deliveries": {str(row["delivery_state"]): int(row["amount"]) for row in rows},
             "unknown_deliveries": [
                 {
@@ -643,6 +662,172 @@ class EmailStore:
                 (utc_now(),),
             ).rowcount
 
+    def claim_schedule_delivery(
+        self,
+        mailbox_id: str,
+        allowed_senders: frozenset[str],
+        *,
+        now: Any = None,
+    ) -> dict[str, str] | None:
+        from datetime import UTC, datetime
+
+        from xaa.runtime.states import RunState
+
+        current = now or datetime.now(UTC)
+        if current.tzinfo is None:
+            raise ValueError("Delivery clock must be timezone-aware.")
+        current = current.astimezone(UTC)
+        with self.runs.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            rows = connection.execute(
+                "SELECT d.execution_id,d.external_identity,d.result_external_identity,"
+                "d.failure_external_identity,e.run_id,r.state,s.quiet_hours,s.timezone "
+                "FROM schedule_deliveries d JOIN schedule_executions e ON e.id=d.execution_id "
+                "JOIN runs r ON r.id=e.run_id JOIN schedules s ON s.id=e.schedule_id "
+                "WHERE d.account_id=? AND d.state='pending' "
+                "AND COALESCE(d.next_attempt_at,'')<=? AND r.state IN (?,?,?,?) "
+                "ORDER BY d.created_at",
+                (
+                    mailbox_id,
+                    current.isoformat(),
+                    RunState.COMPLETED.value,
+                    RunState.FAILED.value,
+                    RunState.BLOCKED.value,
+                    RunState.CANCELLED.value,
+                ),
+            ).fetchall()
+            for row in rows:
+                completed = str(row["state"]) == RunState.COMPLETED.value
+                if completed and row["result_external_identity"] is None:
+                    connection.execute(
+                        "UPDATE schedule_deliveries SET state='sent',updated_at=? "
+                        "WHERE execution_id=? AND state='pending'",
+                        (utc_now(), row["execution_id"]),
+                    )
+                    connection.execute(
+                        "UPDATE schedule_executions SET delivery_evidence='not_required' WHERE id=?",
+                        (row["execution_id"],),
+                    )
+                    continue
+                recipient = (
+                    row["result_external_identity"]
+                    if completed
+                    else row["failure_external_identity"]
+                )
+                recipient = recipient or row["external_identity"]
+                binding = connection.execute(
+                    "SELECT 1 FROM channel_bindings WHERE channel='email' AND account_id=? "
+                    "AND external_identity=? AND authorized=1",
+                    (mailbox_id, recipient),
+                ).fetchone()
+                if str(recipient) not in allowed_senders or binding is None:
+                    connection.execute(
+                        "UPDATE schedule_deliveries SET state='revoked',updated_at=? "
+                        "WHERE execution_id=? AND state='pending'",
+                        (utc_now(), row["execution_id"]),
+                    )
+                    connection.execute(
+                        "UPDATE schedule_executions SET delivery_evidence='revoked' WHERE id=?",
+                        (row["execution_id"],),
+                    )
+                    continue
+                if quiet_hours_active(row["quiet_hours"], str(row["timezone"]), current):
+                    continue
+                content = (
+                    connection.execute(
+                        "SELECT payload FROM run_events WHERE run_id=? AND event_type='model.message' "
+                        "ORDER BY sequence DESC",
+                        (row["run_id"],),
+                    ).fetchall()
+                    if completed
+                    else []
+                )
+                answer = None
+                for event in content:
+                    raw_payload: object = json.loads(event["payload"])
+                    payload = (
+                        cast(dict[object, object], raw_payload)
+                        if isinstance(raw_payload, dict)
+                        else {}
+                    )
+                    raw_message = payload.get("message")
+                    message = (
+                        cast(dict[object, object], raw_message)
+                        if isinstance(raw_message, dict)
+                        else {}
+                    )
+                    candidate = message.get("content")
+                    if isinstance(candidate, str) and candidate.strip():
+                        answer = candidate.strip()
+                        break
+                if completed and answer is None:
+                    connection.execute(
+                        "UPDATE schedule_deliveries SET state='failed',updated_at=? WHERE execution_id=? AND state='pending'",
+                        (utc_now(), row["execution_id"]),
+                    )
+                    connection.execute(
+                        "UPDATE schedule_executions SET delivery_evidence='failed' WHERE id=?",
+                        (row["execution_id"],),
+                    )
+                    continue
+                if answer is None:
+                    answer = "X.A.A. could not complete this scheduled objective. Open the desktop app to review the saved run status."
+                changed = connection.execute(
+                    "UPDATE schedule_deliveries SET external_identity=?,chat_id=?,state='sending',"
+                    "attempt_count=attempt_count+1,next_attempt_at=NULL,updated_at=? "
+                    "WHERE execution_id=? AND state='pending'",
+                    (recipient, recipient, current.isoformat(), row["execution_id"]),
+                ).rowcount
+                if changed != 1:
+                    return None
+                connection.execute(
+                    "UPDATE schedule_executions SET delivery_evidence='sending' WHERE id=?",
+                    (row["execution_id"],),
+                )
+                return {
+                    "execution_id": str(row["execution_id"]),
+                    "sender": str(recipient),
+                    "subject": "X.A.A. scheduled task result",
+                    "in_reply_to": "",
+                    "body": answer[:MAX_EMAIL_BODY],
+                }
+        return None
+
+    def finish_schedule_delivery(self, execution_id: str, state: str) -> None:
+        if state not in {"sent", "failed", "unknown"}:
+            raise ValueError("Invalid email schedule delivery state.")
+        with self.runs.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            changed = connection.execute(
+                "UPDATE schedule_deliveries SET state=?,message_id=NULL,next_attempt_at=NULL,updated_at=? "
+                "WHERE execution_id=? AND state='sending'",
+                (state, utc_now(), execution_id),
+            ).rowcount
+            if changed == 1:
+                connection.execute(
+                    "UPDATE schedule_executions SET delivery_evidence=? WHERE id=?",
+                    (state, execution_id),
+                )
+
+    def reconcile_abandoned_schedule_sends(self) -> int:
+        with self.runs.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            rows = connection.execute(
+                "SELECT execution_id FROM schedule_deliveries WHERE account_id IN "
+                "(SELECT id FROM email_mailboxes) AND state='sending'"
+            ).fetchall()
+            changed = connection.execute(
+                "UPDATE schedule_deliveries SET state='unknown',updated_at=? WHERE account_id IN "
+                "(SELECT id FROM email_mailboxes) AND state='sending'",
+                (utc_now(),),
+            ).rowcount
+            for row in rows:
+                connection.execute(
+                    "UPDATE schedule_executions SET delivery_evidence='unknown' WHERE id=?",
+                    (row["execution_id"],),
+                )
+            return changed
+
 
 class EmailService:
     """Poll one configured mailbox and route authorized senders via the shared supervisor."""
@@ -669,6 +854,7 @@ class EmailService:
             smtps_factory,
         )
         self.task: asyncio.Task[None] | None = None
+        self._schedule_recovery_complete = False
 
     def start(self) -> None:
         if self.task is None:
@@ -683,6 +869,9 @@ class EmailService:
     async def run(self) -> None:
         while True:
             try:
+                if not self._schedule_recovery_complete:
+                    self.store.reconcile_abandoned_schedule_sends()
+                    self._schedule_recovery_complete = True
                 await self.cycle()
             except asyncio.CancelledError:
                 raise
@@ -758,6 +947,31 @@ class EmailService:
                 self.store.finish_delivery(mailbox_id, delivery, "unknown")
             else:
                 self.store.finish_delivery(mailbox_id, delivery, "sent", sent_id)
+        while delivery := self.store.claim_schedule_delivery(mailbox_id, config.allowed_senders):
+            execution_id = delivery["execution_id"]
+            try:
+                send_task = asyncio.create_task(asyncio.to_thread(self._send, config, delivery))
+                try:
+                    await asyncio.shield(send_task)
+                except asyncio.CancelledError:
+                    try:
+                        await asyncio.shield(send_task)
+                    except (
+                        OSError,
+                        RuntimeError,
+                        TypeError,
+                        ValueError,
+                        smtplib.SMTPException,
+                        ssl.SSLError,
+                    ):
+                        pass
+                    raise
+            except smtplib.SMTPRecipientsRefused:
+                self.store.finish_schedule_delivery(execution_id, "failed")
+            except (smtplib.SMTPException, OSError, ssl.SSLError):
+                self.store.finish_schedule_delivery(execution_id, "unknown")
+            else:
+                self.store.finish_schedule_delivery(execution_id, "sent")
 
     def _fetch(self, config: EmailConfig, mailbox_id: str) -> list[tuple[str, str, bytes | None]]:
         client: Any = self.imap_factory(

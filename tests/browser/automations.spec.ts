@@ -24,6 +24,7 @@ test('create, inspect, pause and resume a durable local schedule',async({page})=
     if(path.startsWith('/execution/'))return route.fulfill({json:[],headers});
     if(path==='/schedules'&&request.method()==='GET')return route.fulfill({json:schedules,headers});
     if(path==='/channels/telegram/linked-users')return route.fulfill({json:{bot_account_id:activeBotId,users:linkedUsers.map(user_id=>({user_id}))},headers});
+    if(path==='/channels/email')return route.fulfill({json:{configured:true,address:'agent@example.test',processed_messages:0,authorized_senders:['owner@example.test'],deliveries:{},unknown_deliveries:[]},headers});
     if(path==='/schedules'&&request.method()==='POST'){
       const body=request.postDataJSON();
       const key=request.headers()['idempotency-key'];
@@ -76,8 +77,8 @@ test('create, inspect, pause and resume a durable local schedule',async({page})=
   const firstOccurrence=await panel.getByLabel('First occurrence (local time)',{exact:true}).inputValue();
   expect(Number(firstOccurrence.slice(-2))%15).toBe(0);
   await panel.getByLabel('If the engine was closed at the scheduled time',{exact:true}).selectOption('run_once');
-  await panel.getByLabel('Telegram quiet hours start (optional, local schedule time)',{exact:true}).fill('22:00');
-  await panel.getByLabel('Telegram quiet hours end',{exact:true}).fill('07:00');
+  await panel.getByLabel('Delivery quiet hours start (optional, local schedule time)',{exact:true}).fill('22:00');
+  await panel.getByLabel('Delivery quiet hours end',{exact:true}).fill('07:00');
   await panel.getByLabel('Telegram result destination (optional)',{exact:true}).selectOption('123456');
   await panel.getByLabel('Telegram failure notification destination (optional)',{exact:true}).selectOption('654321');
   await panel.getByRole('button',{name:'Create schedule',exact:true}).click();
@@ -93,11 +94,11 @@ test('create, inspect, pause and resume a durable local schedule',async({page})=
   await expect(scheduledTime).toHaveText(expectedWallTime);
   await expect(scheduledTime).toHaveAttribute('datetime',requests[0].start_at);
   await expect(scheduleCard.getByText('Next run in',{exact:false})).toBeVisible();
-  await expect(scheduleCard).toContainText('Telegram result user 123456');
+  await expect(scheduleCard).toContainText('Telegram destination user 123456');
   await expect(scheduleCard).toContainText('Telegram failure user 654321');
   await panel.getByText('Execution history',{exact:true}).click();
   await expect(panel.getByText(/send attempts 2\/3 · retry after 2026-11-05T12:00:10\+00:00/)).toBeVisible();
-  await expect(panel.getByText(/Telegram destination user 654321/)).toBeVisible();
+  await expect(panel.getByText(/Telegram destination user 654321/).first()).toBeVisible();
   const closedScheduleRetry=panel.getByRole('button',{name:'I checked; retry scheduled message',exact:true});
   const scheduleTargetId=await closedScheduleRetry.getAttribute('aria-controls');
   expect(scheduleTargetId).toBeTruthy();
@@ -105,21 +106,21 @@ test('create, inspect, pause and resume a durable local schedule',async({page})=
   await expect(scheduleTarget).toBeAttached();
   await expect(scheduleTarget).toBeHidden();
   await closedScheduleRetry.click();
-  const scheduleConfirmation=panel.getByRole('group',{name:'Confirm scheduled Telegram delivery reconciliation'});
+  const scheduleConfirmation=panel.getByRole('group',{name:'Confirm scheduled delivery reconciliation'});
   await expect(scheduleConfirmation).toBeFocused();
   const scheduleRetry=panel.getByRole('button',{name:'I checked; retry scheduled message',exact:true});
   await expect(scheduleRetry).toHaveAttribute('aria-expanded','true');
   await expect(scheduleRetry).toHaveAttribute('aria-controls',await scheduleConfirmation.getAttribute('id')??'');
   await panel.getByRole('button',{name:'Confirm retry',exact:true}).click();
-  await expect(panel.getByText(/Telegram delivery pending/)).toBeVisible();
+  await expect(panel.getByText(/delivery pending/)).toBeVisible();
   await panel.getByRole('button',{name:'Change Telegram recipients',exact:true}).click();
   await expect(panel.getByText('Recipient changes apply to future occurrences. Existing executions keep their saved destination.')).toBeVisible();
   await panel.getByLabel('Telegram result destination',{exact:true}).selectOption('bot-42:654321');
   await panel.getByLabel('Telegram failure notification destination',{exact:true}).selectOption('bot-42:123456');
   await panel.getByRole('button',{name:'Save recipients',exact:true}).click();
-  await expect(scheduleCard).toContainText('Telegram result user 654321');
+  await expect(scheduleCard).toContainText('Telegram destination user 654321');
   await expect(scheduleCard).toContainText('Telegram failure user 123456');
-  await expect(panel.getByText(/Telegram destination user 654321/)).toBeVisible();
+  await expect(panel.getByText(/Telegram destination user 654321/).first()).toBeVisible();
   expect(requests).toHaveLength(2);
   expect(scheduleAttempts).toHaveLength(2);
   expect(scheduleAttempts[0].key).toBeTruthy();
@@ -128,7 +129,7 @@ test('create, inspect, pause and resume a durable local schedule',async({page})=
   linkedUsers.splice(0,1);
   await panel.getByRole('button',{name:'Refresh schedules',exact:true}).click();
   await panel.getByRole('button',{name:'Change Telegram recipients',exact:true}).click();
-  await expect(panel.getByRole('status').filter({hasText:'no longer linked'})).toBeVisible();
+  await expect(panel.getByRole('status').filter({hasText:'no longer authorized'})).toBeVisible();
   await expect(panel.getByLabel('Telegram failure notification destination',{exact:true}).locator('option:disabled')).toHaveText('Previously saved destination bot-42:123456 (unavailable)');
   await expect(panel.getByRole('button',{name:'Save recipients',exact:true})).toBeDisabled();
   await panel.getByLabel('Telegram failure notification destination',{exact:true}).selectOption({label:'Use result destination for failures, if selected'});
@@ -140,5 +141,58 @@ test('create, inspect, pause and resume a durable local schedule',async({page})=
   await panel.getByRole('button',{name:'Resume schedule',exact:true}).click();
   await expect(panel.getByRole('button',{name:'Pause schedule',exact:true})).toBeVisible();
   expect(errors).toEqual([]);
+});
+
+test('create and change a scheduled email destination from authorized senders',async({page})=>{
+  const emailRequests:any[]=[];
+  let saved:any;
+  await page.route('http://127.0.0.1:8765/**',async route=>{
+    const request=route.request(),url=new URL(request.url()),path=url.pathname;
+    const headers={'access-control-allow-origin':'http://127.0.0.1:5173','access-control-allow-headers':'authorization,content-type,idempotency-key,last-event-id','access-control-allow-methods':'GET,POST,PUT,DELETE,OPTIONS'};
+    if(request.method()==='OPTIONS')return route.fulfill({status:204,headers});
+    if(path==='/models')return route.fulfill({json:[{id:'fixture/model'}],headers});
+    if(path==='/providers')return route.fulfill({json:[{id:'lm-studio',status:'connected'}],headers});
+    if(path==='/providers/lm-studio/config')return route.fulfill({json:{endpoint:'http://127.0.0.1:1234',selected_model:'fixture/model'},headers});
+    if(path==='/providers/lm-studio/credential')return route.fulfill({json:{configured:false},headers});
+    if(path==='/runs/latest-unfinished')return route.fulfill({json:null,headers});
+    if(path==='/runs')return route.fulfill({json:{items:[],next_cursor:null},headers});
+    if(path==='/memory'||path==='/memory/export')return route.fulfill({json:[],headers});
+    if(path.startsWith('/execution/'))return route.fulfill({json:[],headers});
+    if(path==='/schedules'&&request.method()==='GET')return route.fulfill({json:saved?[saved]:[],headers});
+    if(path==='/channels/telegram/linked-users')return route.fulfill({json:{bot_account_id:null,users:[]},headers});
+    if(path==='/channels/email')return route.fulfill({json:{configured:true,address:'agent@example.test',processed_messages:2,authorized_senders:['owner@example.test','ops@example.test'],deliveries:{},unknown_deliveries:[]},headers});
+    if(path==='/schedules'&&request.method()==='POST'){
+      const body=request.postDataJSON();
+      expect(body.email_user_address).toBe('owner@example.test');
+      expect(body.telegram_user_id).toBeUndefined();
+      saved={id:'email-schedule',name:body.name??body.objective.slice(0,200),job_id:null,objective:body.objective,recurrence:{frequency:body.frequency,next_at:body.start_at,workspace:body.workspace,model:body.model},mode:body.mode,timezone:body.timezone,missed_run_policy:body.missed_run_policy,overlap_policy:'skip',quiet_hours:null,delivery_destination:'email:agent@example.test:owner@example.test',failure_notification_destination:null,enabled:true,created_at:'2026-12-01T00:00:00Z',updated_at:'2026-12-01T00:00:00Z',executions:[]};
+      return route.fulfill({status:201,json:saved,headers});
+    }
+    if(path==='/schedules/email-schedule/delivery'&&request.method()==='PUT'){
+      const body=request.postDataJSON();emailRequests.push(body);
+      saved.email_user_address=body.email_user_address;
+      saved.delivery_destination=body.email_user_address?`email:agent@example.test:${body.email_user_address}`:null;
+      saved.failure_notification_destination=body.email_failure_address?`email:agent@example.test:${body.email_failure_address}`:null;
+      return route.fulfill({json:saved,headers});
+    }
+    return route.fulfill({json:{status:'ok'},headers});
+  });
+  await page.goto('/');
+  await page.getByLabel('Engine token').fill('x'.repeat(32));
+  await page.getByRole('button',{name:'Connect',exact:true}).click();
+  await selectLocalModel(page,'fixture/model');
+  await page.getByLabel('Workspace path').fill('C:\\fixture-project');
+  await navigateMainSection(page,'Automations');
+  const panel=page.getByRole('region',{name:'Automations',exact:true});
+  await panel.getByLabel('Scheduled objective',{exact:true}).fill('Send a scheduled email report');
+  await panel.getByLabel('Email result destination (optional)',{exact:true}).selectOption('owner@example.test');
+  await panel.getByRole('button',{name:'Create schedule',exact:true}).click();
+  const card=panel.locator('.automation-schedule-card').filter({hasText:'Send a scheduled email report'});
+  await expect(card).toContainText('Email destination owner@example.test');
+  await card.getByRole('button',{name:'Change email recipients',exact:true}).click();
+  await panel.getByLabel('Email result destination',{exact:true}).selectOption('ops@example.test');
+  await panel.getByRole('button',{name:'Save recipients',exact:true}).click();
+  await expect(card).toContainText('Email destination ops@example.test');
+  expect(emailRequests).toEqual([{email_user_address:'ops@example.test',email_failure_address:null}]);
 });
 

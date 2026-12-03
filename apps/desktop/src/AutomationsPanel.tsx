@@ -43,7 +43,17 @@ function recurrenceLabel(recurrence:Schedule['recurrence']):string {
 function recipientKey(destination:string|null|undefined) {
   if(!destination)return '';
   const [,accountId,userId]=destination.split(':');
+  if(destination.startsWith('email:'))return userId??'';
   return accountId&&userId?`${accountId}:${userId}`:'';
+}
+
+function deliveryLabel(destination:string|null|undefined,kind:'result'|'failure'|'destination'='destination') {
+  if(!destination)return '';
+  const parts=destination.split(':');
+  if(parts[0]==='email'&&parts[2])return `Email ${kind==='destination'?'destination':kind} ${parts[2]}`;
+  if(parts[0]==='ntfy'&&parts[2])return `ntfy ${kind==='destination'?'destination':kind} topic ${parts[2]}`;
+  if(parts[0]==='telegram'&&parts[2])return `Telegram ${kind==='destination'?'destination':kind} user ${parts[2]}`;
+  return `${kind} destination configured`;
 }
 
 export function AutomationsPanel({client,model,workspace}:{client:EngineClient;model:string;workspace:string}) {
@@ -59,11 +69,14 @@ export function AutomationsPanel({client,model,workspace}:{client:EngineClient;m
   const [quietStart,setQuietStart]=useState('');
   const [quietEnd,setQuietEnd]=useState('');
   const [telegramUsers,setTelegramUsers]=useState<string[]>([]);
+  const [emailUsers,setEmailUsers]=useState<string[]>([]);
   const [telegramBotAccountId,setTelegramBotAccountId]=useState<string|null>(null);
   const [telegramDeliveryUser,setTelegramDeliveryUser]=useState('');
   const [telegramFailureUser,setTelegramFailureUser]=useState('');
+  const [emailDeliveryUser,setEmailDeliveryUser]=useState('');
+  const [emailFailureUser,setEmailFailureUser]=useState('');
   const [scheduleReconcileChoice,setScheduleReconcileChoice]=useState<{scheduleId:string;executionId:string;resolution:'delivered'|'retry'}>();
-  const [editingRecipients,setEditingRecipients]=useState<{scheduleId:string;resultUser:string;failureUser:string}>();
+  const [editingRecipients,setEditingRecipients]=useState<{scheduleId:string;channel:'telegram'|'email';resultUser:string;failureUser:string}>();
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
   const pendingCreate=useRef<{payload:string;key:string}|undefined>(undefined);
@@ -71,18 +84,23 @@ export function AutomationsPanel({client,model,workspace}:{client:EngineClient;m
   async function refresh() {
     setError('');
     try {
-      const [schedules,users]=await Promise.all([client.schedules(),client.telegramLinkedUsers()]);
+      const [schedules,users,email]=await Promise.all([client.schedules(),client.telegramLinkedUsers(),client.emailStatus().catch(()=>null)]);
       setItems(schedules);setTelegramBotAccountId(users.bot_account_id);setTelegramUsers(users.users.map(user=>user.user_id));
+      setEmailUsers(Array.isArray(email?.authorized_senders)?email.authorized_senders:[]);
       if(!users.users.some(user=>user.user_id===telegramDeliveryUser))setTelegramDeliveryUser('');
       if(!users.users.some(user=>user.user_id===telegramFailureUser))setTelegramFailureUser('');
     } catch(failure) {setError(failure instanceof Error?failure.message:'Could not refresh schedules or Telegram destinations.');}
   }
-  useEffect(()=>{let live=true;void Promise.all([client.schedules(),client.telegramLinkedUsers()]).then(([schedules,users])=>{if(live){setItems(schedules);setTelegramBotAccountId(users.bot_account_id);setTelegramUsers(users.users.map(user=>user.user_id));}}).catch(failure=>{if(live)setError(String(failure));});return()=>{live=false;};},[client]);
+  useEffect(()=>{let live=true;void Promise.all([client.schedules(),client.telegramLinkedUsers(),client.emailStatus().catch(()=>null)]).then(([schedules,users,email])=>{if(live){setItems(schedules);setTelegramBotAccountId(users.bot_account_id);setTelegramUsers(users.users.map(user=>user.user_id));setEmailUsers(Array.isArray(email?.authorized_senders)?email.authorized_senders:[]);}}).catch(failure=>{if(live)setError(String(failure));});return()=>{live=false;};},[client]);
 
   function recipientIsLinkedHere(value:string) {
     if(!value)return true;
     const [accountId,userId]=value.split(':');
     return Boolean(telegramBotAccountId&&accountId===telegramBotAccountId&&userId&&telegramUsers.includes(userId));
+  }
+
+  function recipientAvailable(value:string,channel:'telegram'|'email') {
+    return channel==='email'?(!value||emailUsers.includes(value)):recipientIsLinkedHere(value);
   }
 
   async function create() {
@@ -93,8 +111,9 @@ export function AutomationsPanel({client,model,workspace}:{client:EngineClient;m
       if(frequency==='cron'&&!cronExpression.trim())throw new Error('Enter a cron expression.');
       if(Boolean(quietStart)!==Boolean(quietEnd))throw new Error('Set both quiet-hours times or leave both empty.');
       if(quietStart&&quietStart===quietEnd)throw new Error('Quiet hours must have different start and end times.');
+      if((telegramDeliveryUser||telegramFailureUser)&&(emailDeliveryUser||emailFailureUser))throw new Error('Choose Telegram or email for scheduled delivery.');
       const quietHours=quietStart&&quietEnd?`${quietStart}-${quietEnd}`:undefined;
-      const input:Parameters<EngineClient['createSchedule']>[0]={...(name.trim()?{name:name.trim()}:{}),objective,acceptance_criteria:[],workspace:workspace||null,mode:authorizedWorkspaceWrites?'authorized_automation':'observe',model,start_at:startAt,frequency,...(frequency==='cron'?{cron_expression:cronExpression.trim()}:{}),timezone,missed_run_policy:missedRunPolicy,max_iterations:8,max_seconds:900,...(quietHours?{quiet_hours:quietHours}:{}),...(telegramDeliveryUser?{telegram_user_id:telegramDeliveryUser}:{}),...(telegramFailureUser?{telegram_failure_user_id:telegramFailureUser}:{})};
+      const input:Parameters<EngineClient['createSchedule']>[0]={...(name.trim()?{name:name.trim()}:{}),objective,acceptance_criteria:[],workspace:workspace||null,mode:authorizedWorkspaceWrites?'authorized_automation':'observe',model,start_at:startAt,frequency,...(frequency==='cron'?{cron_expression:cronExpression.trim()}:{}),timezone,missed_run_policy:missedRunPolicy,max_iterations:8,max_seconds:900,...(quietHours?{quiet_hours:quietHours}:{}),...(telegramDeliveryUser?{telegram_user_id:telegramDeliveryUser}:{}),...(telegramFailureUser?{telegram_failure_user_id:telegramFailureUser}:{}),...(emailDeliveryUser?{email_user_address:emailDeliveryUser}:{}),...(emailFailureUser?{email_failure_address:emailFailureUser}:{})};
       const requestPayload=JSON.stringify(input);
       if(pendingCreate.current?.payload!==requestPayload)pendingCreate.current={payload:requestPayload,key:crypto.randomUUID()};
       const schedule=await client.createSchedule(input,pendingCreate.current.key);
@@ -115,8 +134,9 @@ export function AutomationsPanel({client,model,workspace}:{client:EngineClient;m
     if(!editingRecipients)return;
     setBusy(true);setError('');
     try {
-      if(!recipientIsLinkedHere(editingRecipients.resultUser)||!recipientIsLinkedHere(editingRecipients.failureUser))throw new Error('Choose a linked Telegram destination for the current bot or clear that recipient.');
-      const updated=await client.setScheduleDeliveryDestinations(editingRecipients.scheduleId,{telegram_user_id:editingRecipients.resultUser.split(':')[1]||null,telegram_failure_user_id:editingRecipients.failureUser.split(':')[1]||null});
+      if(!recipientAvailable(editingRecipients.resultUser,editingRecipients.channel)||!recipientAvailable(editingRecipients.failureUser,editingRecipients.channel))throw new Error(editingRecipients.channel==='email'?'Choose an authorized email sender or clear that recipient.':'Choose a linked Telegram destination for the current bot or clear that recipient.');
+      const destinations=editingRecipients.channel==='email'?{email_user_address:editingRecipients.resultUser||null,email_failure_address:editingRecipients.failureUser||null}:{telegram_user_id:editingRecipients.resultUser.split(':')[1]||null,telegram_failure_user_id:editingRecipients.failureUser.split(':')[1]||null};
+      const updated=await client.setScheduleDeliveryDestinations(editingRecipients.scheduleId,destinations);
       setItems(current=>current.map(item=>item.id===updated.id?updated:item));setEditingRecipients(undefined);
     } catch(failure) {setError(failure instanceof Error?failure.message:'Could not update Telegram recipients.');}
     finally {setBusy(false);}
@@ -135,7 +155,7 @@ export function AutomationsPanel({client,model,workspace}:{client:EngineClient;m
 
   return <section aria-labelledby="automations-title">
     <h2 id="automations-title">Automations</h2>
-    <p>Scheduled objectives run through the same coordinator and appear in run history. They default to read-only Observe mode. You can separately authorize recurring file changes in the selected workspace; this does not grant shell commands, browser writes or MCP write tools. Telegram delivery is optional and authorizes a result message and, separately, a failure notice to the linked private accounts you select.</p>
+    <p>Scheduled objectives run through the same coordinator and appear in run history. They default to read-only Observe mode. You can separately authorize recurring file changes in the selected workspace; this does not grant shell commands, browser writes or MCP write tools. Scheduled delivery is optional and supports an already linked Telegram user or an authenticated, allowlisted email sender.</p>
     <label htmlFor="schedule-name">Schedule name (optional)</label>
     <input id="schedule-name" value={name} onChange={event=>setName(event.target.value)} maxLength={200} disabled={busy}/>
     <label htmlFor="schedule-objective">Scheduled objective</label>
@@ -161,9 +181,9 @@ export function AutomationsPanel({client,model,workspace}:{client:EngineClient;m
     <select id="schedule-missed" value={missedRunPolicy} onChange={event=>setMissedRunPolicy(event.target.value as 'skip'|'run_once')} disabled={busy}>
       <option value="skip">Skip missed work</option><option value="run_once">Run the latest missed occurrence once</option>
     </select>
-    <label htmlFor="quiet-hours-start">Telegram quiet hours start (optional, local schedule time)</label>
+    <label htmlFor="quiet-hours-start">Delivery quiet hours start (optional, local schedule time)</label>
     <input id="quiet-hours-start" type="time" value={quietStart} onChange={event=>setQuietStart(event.target.value)} disabled={busy}/>
-    <label htmlFor="quiet-hours-end">Telegram quiet hours end</label>
+    <label htmlFor="quiet-hours-end">Delivery quiet hours end</label>
     <input id="quiet-hours-end" type="time" value={quietEnd} onChange={event=>setQuietEnd(event.target.value)} disabled={busy}/>
     <label htmlFor="schedule-telegram-destination">Telegram result destination (optional)</label>
     <select id="schedule-telegram-destination" value={telegramDeliveryUser} onChange={event=>setTelegramDeliveryUser(event.target.value)} disabled={busy}>
@@ -175,41 +195,50 @@ export function AutomationsPanel({client,model,workspace}:{client:EngineClient;m
       <option value="">Use result destination for failures, if selected</option>
       {telegramUsers.map(userId=><option key={userId} value={userId}>Linked Telegram account {userId}</option>)}
     </select>
-    <p>Quiet hours defer authorized Telegram result messages; they do not delay the scheduled run. Set a start and end to cover a local daily window, including overnight windows. Daylight-saving gaps are skipped; repeated wall-clock times run once at the earlier offset. Overlapping runs are skipped. Choose a local model above before scheduling.</p>
+    <label htmlFor="schedule-email-destination">Email result destination (optional)</label>
+    <select id="schedule-email-destination" value={emailDeliveryUser} onChange={event=>setEmailDeliveryUser(event.target.value)} disabled={busy}>
+      <option value="">Do not send email results</option>{emailUsers.map(address=><option key={address} value={address}>{address}</option>)}
+    </select>
+    <label htmlFor="schedule-email-failure-destination">Email failure notification destination (optional)</label>
+    <select id="schedule-email-failure-destination" value={emailFailureUser} onChange={event=>setEmailFailureUser(event.target.value)} disabled={busy}>
+      <option value="">Use result destination for failures, if selected</option>{emailUsers.map(address=><option key={address} value={address}>{address}</option>)}
+    </select>
+    {emailUsers.length===0&&<p>No authorized email recipients are linked. Configure Email and receive an authenticated message from an allowlisted sender before selecting email delivery.</p>}
+    <p>Quiet hours defer authorized result or failure messages; they do not delay the scheduled run. Set a start and end to cover a local daily window, including overnight windows. Daylight-saving gaps are skipped; repeated wall-clock times run once at the earlier offset. Overlapping runs are skipped. Choose a local model above before scheduling.</p>
     <button type="button" onClick={()=>void create()} disabled={busy||!objective.trim()||!model||!startAt||!timezone.trim()}>Create schedule</button>
     {items.length>0&&<ul className="automation-schedule-list">{items.map(item=><li key={item.id} className="automation-schedule-card">
       <header><div><p className="eyebrow">SCHEDULED OBJECTIVE</p><h3>{item.name}</h3></div><span className={`automation-schedule-state ${item.enabled?'is-enabled':'is-paused'}`}>{item.enabled?'Enabled':'Disabled'}</span></header>
       <p className="automation-schedule-mode">{item.objective}</p>
       <p className="automation-schedule-mode">{item.mode==='authorized_automation'?'Authorized automation · Workspace changes permitted':'Observe · Read only'}</p>
-      <p className="automation-schedule-next"><span>{recurrenceLabel(item.recurrence)}</span><span>Next run in {item.timezone}: <time dateTime={String(item.recurrence.next_at??'')}>{formatLocalSchedule(item.recurrence.next_at,item.timezone)}</time></span>{item.quiet_hours&&<span>Telegram quiet hours {item.quiet_hours}</span>}{item.delivery_destination&&<span>Telegram result user {item.delivery_destination.split(':')[2]}</span>}{item.failure_notification_destination&&<span>Telegram failure user {item.failure_notification_destination.split(':')[2]}</span>}</p>
+      <p className="automation-schedule-next"><span>{recurrenceLabel(item.recurrence)}</span><span>Next run in {item.timezone}: <time dateTime={String(item.recurrence.next_at??'')}>{formatLocalSchedule(item.recurrence.next_at,item.timezone)}</time></span>{item.quiet_hours&&<span>Delivery quiet hours {item.quiet_hours}</span>}{item.delivery_destination&&<span>{deliveryLabel(item.delivery_destination)}</span>}{item.failure_notification_destination&&<span>{deliveryLabel(item.failure_notification_destination,'failure')}</span>}</p>
       <button type="button" disabled={busy} onClick={()=>void toggle(item)}>{item.enabled?'Pause schedule':'Resume schedule'}</button>
       {editingRecipients?.scheduleId===item.id?<div className="controls">
         <p>Recipient changes apply to future occurrences. Existing executions keep their saved destination.</p>
-        {([editingRecipients.resultUser,editingRecipients.failureUser].some(value=>!recipientIsLinkedHere(value)))&&<p role="status">A saved recipient belongs to a different bot or is no longer linked. Choose a linked account or clear that recipient before saving.</p>}
-        <label htmlFor={`schedule-edit-result-${item.id}`}>Telegram result destination</label>
+        {([editingRecipients.resultUser,editingRecipients.failureUser].some(value=>!recipientAvailable(value,editingRecipients.channel)))&&<p role="status">A saved recipient is no longer authorized. Choose an available recipient or clear it before saving.</p>}
+        <label htmlFor={`schedule-edit-result-${item.id}`}>{editingRecipients.channel==='email'?'Email':'Telegram'} result destination</label>
         <select id={`schedule-edit-result-${item.id}`} value={editingRecipients.resultUser} onChange={event=>setEditingRecipients({...editingRecipients,resultUser:event.target.value})} disabled={busy}>
-          {editingRecipients.resultUser&&!recipientIsLinkedHere(editingRecipients.resultUser)&&<option value={editingRecipients.resultUser}>Previously saved destination {editingRecipients.resultUser} (unavailable)</option>}
-          <option value="">Do not send Telegram result messages</option>{telegramUsers.map(userId=><option key={userId} value={`${telegramBotAccountId}:${userId}`} disabled={!telegramBotAccountId}>Linked Telegram account {userId}</option>)}
+          {editingRecipients.resultUser&&!recipientAvailable(editingRecipients.resultUser,editingRecipients.channel)&&<option value={editingRecipients.resultUser}>Previously saved destination {editingRecipients.resultUser} (unavailable)</option>}
+          <option value="">Do not send {editingRecipients.channel} result messages</option>{editingRecipients.channel==='email'?emailUsers.map(address=><option key={address} value={address}>{address}</option>):telegramUsers.map(userId=><option key={userId} value={`${telegramBotAccountId}:${userId}`} disabled={!telegramBotAccountId}>Linked Telegram account {userId}</option>)}
         </select>
-        <label htmlFor={`schedule-edit-failure-${item.id}`}>Telegram failure notification destination</label>
+        <label htmlFor={`schedule-edit-failure-${item.id}`}>{editingRecipients.channel==='email'?'Email':'Telegram'} failure notification destination</label>
         <select id={`schedule-edit-failure-${item.id}`} value={editingRecipients.failureUser} onChange={event=>setEditingRecipients({...editingRecipients,failureUser:event.target.value})} disabled={busy}>
-          {editingRecipients.failureUser&&!recipientIsLinkedHere(editingRecipients.failureUser)&&<option value={editingRecipients.failureUser} disabled>Previously saved destination {editingRecipients.failureUser} (unavailable)</option>}
-          <option value="">Use result destination for failures, if selected</option>{telegramUsers.map(userId=><option key={userId} value={`${telegramBotAccountId}:${userId}`} disabled={!telegramBotAccountId}>Linked Telegram account {userId}</option>)}
+          {editingRecipients.failureUser&&!recipientAvailable(editingRecipients.failureUser,editingRecipients.channel)&&<option value={editingRecipients.failureUser} disabled>Previously saved destination {editingRecipients.failureUser} (unavailable)</option>}
+          <option value="">Use result destination for failures, if selected</option>{editingRecipients.channel==='email'?emailUsers.map(address=><option key={address} value={address}>{address}</option>):telegramUsers.map(userId=><option key={userId} value={`${telegramBotAccountId}:${userId}`} disabled={!telegramBotAccountId}>Linked Telegram account {userId}</option>)}
         </select>
-        <button type="button" disabled={busy||[editingRecipients.resultUser,editingRecipients.failureUser].some(value=>!recipientIsLinkedHere(value))} onClick={()=>void saveRecipients()}>Save recipients</button>
+        <button type="button" disabled={busy||[editingRecipients.resultUser,editingRecipients.failureUser].some(value=>!recipientAvailable(value,editingRecipients.channel))} onClick={()=>void saveRecipients()}>Save recipients</button>
         <button type="button" disabled={busy} onClick={()=>setEditingRecipients(undefined)}>Cancel</button>
-      </div>:<button type="button" disabled={busy} onClick={()=>setEditingRecipients({scheduleId:item.id,resultUser:recipientKey(item.delivery_destination),failureUser:recipientKey(item.failure_notification_destination)})}>Change Telegram recipients</button>}
+      </div>:<button type="button" disabled={busy} onClick={()=>setEditingRecipients({scheduleId:item.id,channel:item.delivery_destination?.startsWith('email:')||item.failure_notification_destination?.startsWith('email:')?'email':'telegram',resultUser:recipientKey(item.delivery_destination),failureUser:recipientKey(item.failure_notification_destination)})}>Change {item.delivery_destination?.startsWith('email:')||item.failure_notification_destination?.startsWith('email:')?'email':'Telegram'} recipients</button>}
       {item.executions.length>0&&<details><summary>Execution history</summary><ul>{item.executions.map(execution=><li key={execution.id}>
-        {execution.state}{execution.run_id?` · run ${execution.run_id}`:''}{execution.delivery_evidence?` · Telegram delivery ${execution.delivery_evidence}`:''}{execution.delivery_destination?` · Telegram destination user ${execution.delivery_destination.split(':')[2]}`:''}{execution.delivery_attempt_count!==null?` · send attempts ${execution.delivery_attempt_count}/3`:''}{execution.delivery_next_attempt_at?` · retry after ${execution.delivery_next_attempt_at}`:''} · {execution.created_at}
+        {execution.state}{execution.run_id?` · run ${execution.run_id}`:''}{execution.delivery_evidence?` · delivery ${execution.delivery_evidence}`:''}{execution.delivery_destination?` · ${deliveryLabel(execution.delivery_destination)}`:''}{execution.delivery_attempt_count!==null?` · send attempts ${execution.delivery_attempt_count}/3`:''}{execution.delivery_next_attempt_at?` · retry after ${execution.delivery_next_attempt_at}`:''} · {execution.created_at}
         {execution.delivery_evidence==='unknown'&&<>
-          <p>Check the selected Telegram chat before resolving this uncertain scheduled send.</p>
+          <p>Check the scheduled delivery destination before resolving this uncertain send.</p>
           <div className="controls">
             <button type="button" disabled={busy} onClick={()=>setScheduleReconcileChoice({scheduleId:item.id,executionId:execution.id,resolution:'delivered'})} aria-expanded={scheduleReconcileChoice?.scheduleId===item.id&&scheduleReconcileChoice.executionId===execution.id} aria-controls={`schedule-delivery-confirmation-${execution.id}`}>I checked; mark delivered</button>
             <button type="button" disabled={busy||execution.delivery_attempt_count===null||execution.delivery_attempt_count>=3} onClick={()=>setScheduleReconcileChoice({scheduleId:item.id,executionId:execution.id,resolution:'retry'})} aria-expanded={scheduleReconcileChoice?.scheduleId===item.id&&scheduleReconcileChoice.executionId===execution.id} aria-controls={`schedule-delivery-confirmation-${execution.id}`}>I checked; retry scheduled message</button>
           </div>
           {execution.delivery_attempt_count!==null&&execution.delivery_attempt_count>=3&&<p>The three-attempt limit has been reached; retry is unavailable.</p>}
-          <InlineConfirmation id={`schedule-delivery-confirmation-${execution.id}`} open={scheduleReconcileChoice?.scheduleId===item.id&&scheduleReconcileChoice.executionId===execution.id} label="Confirm scheduled Telegram delivery reconciliation">
-            <p>{scheduleReconcileChoice?.resolution==='retry'?'Retrying may send a duplicate if Telegram accepted the first message.':'This records that you found the scheduled message in Telegram.'} Confirm that you checked the destination chat.</p>
+          <InlineConfirmation id={`schedule-delivery-confirmation-${execution.id}`} open={scheduleReconcileChoice?.scheduleId===item.id&&scheduleReconcileChoice.executionId===execution.id} label="Confirm scheduled delivery reconciliation">
+            <p>{scheduleReconcileChoice?.resolution==='retry'?'Retrying may send a duplicate if the first message was accepted.':'This records that you found the scheduled message at its destination.'} Confirm that you checked the destination.</p>
             <button type="button" disabled={busy} onClick={()=>void reconcileScheduleDelivery()}>Confirm {scheduleReconcileChoice?.resolution==='retry'?'retry':'delivered'}</button>
             <button type="button" disabled={busy} onClick={()=>setScheduleReconcileChoice(undefined)}>Cancel</button>
           </InlineConfirmation>

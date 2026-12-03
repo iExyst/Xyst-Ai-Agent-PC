@@ -333,8 +333,8 @@ REQUIREMENTS = {
         "Verify bot permissions, allowed users/roles, guild/DM/thread separation and reconnect deduplication; voice/media need separate evidence.",
     ),
     "email": (
-        "Polled IMAP receive and SMTP send",
-        "Verify TLS/authentication, mailbox UID/message-ID deduplication, sender authorization, thread headers and automated-mail loop prevention.",
+        "Polled IMAP receive and SMTP send; durable scheduled result/failure outbox",
+        "Verify TLS/authentication, mailbox UID/message-ID deduplication, sender authorization, thread headers and automated-mail loop prevention. Scheduled delivery must require an authorized sender binding, respect quiet hours, expose ambiguous sends for owner reconciliation and never auto-retry after an unknown SMTP outcome.",
     ),
     "feishu": (
         "Feishu/Lark WebSocket or HTTP webhook",
