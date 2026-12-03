@@ -589,3 +589,7 @@ License expressions below are copied from package metadata without normalization
 ## Regeneration
 
 Run the three collection commands listed under Scope and collection after dependency or lockfile changes, inspect all unknown/conflicting licenses and advisories, then regenerate this package table from their JSON outputs. Do not treat a clean metadata scan as approval to ship until full texts, project licensing, and the installer notice bundle are reviewed.
+
+## Dependency security scan (2026-12-03)
+
+A fresh scan reports zero known vulnerabilities across 81 locked Python distributions, 95 npm dependencies, and 411 Cargo lock packages. Cargo Audit initially reported yanked `pin-project-lite` 0.2.17. Updating only that locked crate to compatible 0.2.19 removed the yanked warning. The final scan reports three remaining non-vulnerability warnings: `chrono` and `proc-macro-error` are marked unmaintained, and `glib` has an unsound iterator advisory. All three are absent from the active `x86_64-pc-windows-msvc` Cargo dependency graph. Raw scanner outputs and target-tree checks are in `.acceptance/dependency-security-20261203/`.
