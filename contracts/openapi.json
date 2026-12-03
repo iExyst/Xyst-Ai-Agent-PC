@@ -18034,35 +18034,6 @@
           "content": {
             "application/json": {
               "schema": {
-                "$defs": {
-                  "ChatMessage": {
-                    "additionalProperties": false,
-                    "properties": {
-                      "content": {
-                        "maxLength": 32000,
-                        "minLength": 1,
-                        "title": "Content",
-                        "type": "string"
-                      },
-                      "role": {
-                        "enum": [
-                          "system",
-                          "developer",
-                          "user",
-                          "assistant"
-                        ],
-                        "title": "Role",
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "role",
-                      "content"
-                    ],
-                    "title": "ChatMessage",
-                    "type": "object"
-                  }
-                },
                 "additionalProperties": false,
                 "properties": {
                   "max_completion_tokens": {
@@ -18093,7 +18064,31 @@
                   },
                   "messages": {
                     "items": {
-                      "$ref": "#/$defs/ChatMessage"
+                      "additionalProperties": false,
+                      "properties": {
+                        "content": {
+                          "maxLength": 32000,
+                          "minLength": 1,
+                          "title": "Content",
+                          "type": "string"
+                        },
+                        "role": {
+                          "enum": [
+                            "system",
+                            "developer",
+                            "user",
+                            "assistant"
+                          ],
+                          "title": "Role",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "role",
+                        "content"
+                      ],
+                      "title": "ChatMessage",
+                      "type": "object"
                     },
                     "maxItems": 100,
                     "minItems": 1,

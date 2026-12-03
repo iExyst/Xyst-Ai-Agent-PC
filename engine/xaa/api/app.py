@@ -79,8 +79,8 @@ from xaa.channels.a2a_outbound import (
 )
 from xaa.channels.a2a_push import A2APushService
 from xaa.channels.api_server import (
-    ChatCompletionRequest,
     ChatMessage,
+    chat_completion_json_schema,
     final_assistant_text,
     parse_chat_completion,
     stream_text_for_inference,
@@ -6138,9 +6138,8 @@ def create_app(
             raise HTTPException(status_code=404, detail="Chat session not found.")
         return Response(status_code=204)
 
-    @app.post("/runs", status_code=status.HTTP_201_CREATED, response_model=RunRecord)
-    async def create_run(
-        payload: CreateRunRequest, _: None = Depends(authenticate)
+    async def _create_run_impl(
+        payload: CreateRunRequest, *, request_digest_override: str | None = None
     ) -> dict[str, Any]:
         try:
             image_bytes: bytes | None = None
@@ -6420,11 +6419,14 @@ def create_app(
                 document_page_images=document_page_images,
                 document_ocr_usage=document_ocr_usage,
                 client_request_id=payload.client_request_id,
-                request_digest=hashlib.sha256(
-                    payload.model_dump_json(exclude={"client_request_id"}).encode("utf-8")
-                ).hexdigest()
-                if payload.client_request_id is not None
-                else None,
+                request_digest=(
+                    request_digest_override
+                    or hashlib.sha256(
+                        payload.model_dump_json(exclude={"client_request_id"}).encode("utf-8")
+                    ).hexdigest()
+                    if payload.client_request_id is not None
+                    else None
+                ),
             )
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -6448,6 +6450,12 @@ def create_app(
         if record["model"] and record["state"] == RunState.QUEUED.value:
             supervisor.submit(record["id"])
         return record
+
+    @app.post("/runs", status_code=status.HTTP_201_CREATED, response_model=RunRecord)
+    async def create_run(
+        payload: CreateRunRequest, _: None = Depends(authenticate)
+    ) -> dict[str, Any]:
+        return await _create_run_impl(payload)
 
     @app.get("/runs/{run_id}", response_model=RunRecord)
     async def get_run(run_id: str, _: None = Depends(authenticate)) -> dict[str, Any]:
@@ -7476,9 +7484,7 @@ def create_app(
         openapi_extra={
             "requestBody": {
                 "required": True,
-                "content": {
-                    "application/json": {"schema": ChatCompletionRequest.model_json_schema()}
-                },
+                "content": {"application/json": {"schema": chat_completion_json_schema()}},
             }
         },
     )
@@ -7503,6 +7509,7 @@ def create_app(
             return JSONResponse(
                 openai_error(str(exc) or "Invalid JSON body.", "invalid_request"), 400
             )
+        raw_chat_request = parsed.model_dump(mode="json")
         try:
             models = await provider.models()
         except (ProviderError, httpx.HTTPError):
@@ -7577,6 +7584,14 @@ def create_app(
                     openai_error("Idempotency-Key is invalid.", "invalid_request"), 400
                 )
             request_id = "openai:" + hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()
+        request_digest_override = hashlib.sha256(
+            json.dumps(
+                {"request": raw_chat_request, "session_id": api_session_id},
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
         try:
             payload = CreateRunRequest(
                 objective=parsed.coordinator_objective(),
@@ -7588,7 +7603,10 @@ def create_app(
         except ValueError as exc:
             return JSONResponse(openai_error(str(exc), "invalid_request"), 400)
         try:
-            created_run = await create_run(payload, None)
+            created_run = await _create_run_impl(
+                payload,
+                request_digest_override=request_digest_override if request_id is not None else None,
+            )
         except HTTPException as exc:
             return JSONResponse(
                 openai_error(str(exc.detail), "run_rejected"), status_code=exc.status_code

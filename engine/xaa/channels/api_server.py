@@ -76,6 +76,24 @@ def parse_chat_completion(value: object) -> ChatCompletionRequest:
         raise ValueError(details or "Invalid chat completion request.") from exc
 
 
+def chat_completion_json_schema() -> dict[str, Any]:
+    """Return an OpenAPI-friendly request schema with the message definition inlined."""
+    schema = ChatCompletionRequest.model_json_schema()
+    definitions_value = schema.pop("$defs", {})
+    definitions = cast(dict[str, Any], definitions_value)
+    properties = cast(dict[str, Any], schema["properties"])
+    messages = cast(dict[str, Any], properties["messages"])
+    item_schema = cast(dict[str, Any], messages["items"])
+    reference = item_schema.pop("$ref", None)
+    if isinstance(reference, str) and reference.startswith("#/$defs/"):
+        definition_name = reference.removeprefix("#/$defs/")
+        definition = definitions.get(definition_name)
+        if not isinstance(definition, dict):
+            raise RuntimeError("Chat completion OpenAPI schema has a missing message definition.")
+        messages["items"] = definition
+    return schema
+
+
 def final_assistant_text(events: list[dict[str, Any]]) -> tuple[str | None, str | None]:
     """Return the last plain-text inference, excluding tool-call proposals."""
     for event in reversed(events):

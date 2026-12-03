@@ -115,20 +115,28 @@ def test_openai_chat_completion_restores_hashed_hermes_session_history(
     store = RunStore(workspace_tmp_path / "api-server-session.sqlite3")
     app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
     with TestClient(app) as client:
-        headers = {**HEADERS, "X-Hermes-Session-Id": "external-session-123"}
+        headers = {
+            **HEADERS,
+            "X-Hermes-Session-Id": "external-session-123",
+            "Idempotency-Key": "session-first-turn",
+        }
+        first_body = {
+            "model": "fixture/model",
+            "messages": [{"role": "user", "content": "Remember this first question."}],
+        }
         first = client.post(
             "/v1/chat/completions",
             headers=headers,
-            json={
-                "model": "fixture/model",
-                "messages": [{"role": "user", "content": "Remember this first question."}],
-            },
+            json=first_body,
         )
         assert first.status_code == 200, first.text
         assert first.headers["x-hermes-session-id"] == "external-session-123"
+        retry = client.post("/v1/chat/completions", headers=headers, json=first_body)
+        assert retry.status_code == 200, retry.text
+        assert retry.json()["id"] == first.json()["id"]
         second = client.post(
             "/v1/chat/completions",
-            headers=headers,
+            headers={key: value for key, value in headers.items() if key != "Idempotency-Key"},
             json={
                 "model": "fixture/model",
                 "messages": [{"role": "user", "content": "Now answer a follow-up."}],
