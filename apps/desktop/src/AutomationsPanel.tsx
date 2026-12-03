@@ -230,6 +230,7 @@ export function AutomationsPanel({client,model,workspace}:{client:EngineClient;m
       </div>:<button type="button" disabled={busy} onClick={()=>setEditingRecipients({scheduleId:item.id,channel:item.delivery_destination?.startsWith('email:')||item.failure_notification_destination?.startsWith('email:')?'email':'telegram',resultUser:recipientKey(item.delivery_destination),failureUser:recipientKey(item.failure_notification_destination)})}>Change {item.delivery_destination?.startsWith('email:')||item.failure_notification_destination?.startsWith('email:')?'email':'Telegram'} recipients</button>}
       {item.executions.length>0&&<details><summary>Execution history</summary><ul>{item.executions.map(execution=><li key={execution.id}>
         {execution.state}{execution.run_id?` · run ${execution.run_id}`:''}{execution.delivery_evidence?` · delivery ${execution.delivery_evidence}`:''}{execution.delivery_destination?` · ${deliveryLabel(execution.delivery_destination)}`:''}{execution.delivery_attempt_count!==null?` · send attempts ${execution.delivery_attempt_count}/3`:''}{execution.delivery_next_attempt_at?` · retry after ${execution.delivery_next_attempt_at}`:''} · {execution.created_at}
+        {execution.delivery_message_id&&<div>Delivery message ID <code>{execution.delivery_message_id}</code></div>}
         {execution.delivery_evidence==='unknown'&&<>
           <p>Check the scheduled delivery destination before resolving this uncertain send.</p>
           <div className="controls">

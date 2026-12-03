@@ -5130,6 +5130,8 @@ export interface components {
             delivery_destination: string | null;
             /** Delivery Evidence */
             delivery_evidence: string | null;
+            /** Delivery Message Id */
+            delivery_message_id: string | null;
             /** Delivery Next Attempt At */
             delivery_next_attempt_at: string | null;
             /** Id */

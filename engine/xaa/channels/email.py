@@ -793,15 +793,17 @@ class EmailStore:
                 }
         return None
 
-    def finish_schedule_delivery(self, execution_id: str, state: str) -> None:
+    def finish_schedule_delivery(
+        self, execution_id: str, state: str, delivery_message_id: str | None = None
+    ) -> None:
         if state not in {"sent", "failed", "unknown"}:
             raise ValueError("Invalid email schedule delivery state.")
         with self.runs.connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             changed = connection.execute(
-                "UPDATE schedule_deliveries SET state=?,message_id=NULL,next_attempt_at=NULL,updated_at=? "
+                "UPDATE schedule_deliveries SET state=?,message_id=?,next_attempt_at=NULL,updated_at=? "
                 "WHERE execution_id=? AND state='sending'",
-                (state, utc_now(), execution_id),
+                (state, delivery_message_id, utc_now(), execution_id),
             ).rowcount
             if changed == 1:
                 connection.execute(
@@ -952,7 +954,7 @@ class EmailService:
             try:
                 send_task = asyncio.create_task(asyncio.to_thread(self._send, config, delivery))
                 try:
-                    await asyncio.shield(send_task)
+                    sent_id = await asyncio.shield(send_task)
                 except asyncio.CancelledError:
                     try:
                         await asyncio.shield(send_task)
@@ -971,7 +973,7 @@ class EmailService:
             except (smtplib.SMTPException, OSError, ssl.SSLError):
                 self.store.finish_schedule_delivery(execution_id, "unknown")
             else:
-                self.store.finish_schedule_delivery(execution_id, "sent")
+                self.store.finish_schedule_delivery(execution_id, "sent", sent_id)
 
     def _fetch(self, config: EmailConfig, mailbox_id: str) -> list[tuple[str, str, bytes | None]]:
         client: Any = self.imap_factory(

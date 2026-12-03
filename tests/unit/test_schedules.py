@@ -1457,6 +1457,17 @@ def test_hermes_job_telegram_delivery_uses_only_a_linked_configured_recipient(
         assert delivered_run is not None
         assert delivered_run["executions"][0]["delivery_evidence"] == "pending"
         assert delivered_run["executions"][0]["delivery_destination"] == "telegram:42:123"
+        with store.connection() as connection:
+            connection.execute(
+                "UPDATE schedule_deliveries SET message_id=? WHERE execution_id=?",
+                ("tg-fixture-message-42", delivered_run["executions"][0]["id"]),
+            )
+        retrieved_with_delivery_id = client.get(f"/schedules/{scheduled['id']}", headers=HEADERS)
+        assert retrieved_with_delivery_id.status_code == 200
+        assert (
+            retrieved_with_delivery_id.json()["executions"][0]["delivery_message_id"]
+            == "tg-fixture-message-42"
+        )
         patched = client.patch(f"/api/jobs/{job['id']}", headers=HEADERS, json={"deliver": "local"})
         assert patched.status_code == 200, patched.text
         assert patched.json()["job"]["deliver"] == "local"

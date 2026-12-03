@@ -1,3 +1,7 @@
+## Persist scheduled email delivery message IDs (2026-12-03)
+
+After SMTP accepts a scheduled email, X.A.A. now saves its generated RFC Message-ID with the durable delivery record and returns it in authenticated schedule execution history. The desktop Automations panel displays that identifier. Local tests cover successful persistence, failed/ambiguous outcomes, API exposure, and browser rendering; **75 focused Python tests** and both Automations browser tests pass, with contracts and static checks green. No live mailbox was used, and hosted CI is pending. Email remains `implemented_partial`; this traceability improvement does not establish public mailbox interoperability or full Hermes channel parity.
+
 ## Verify scheduled email failure outcomes (2026-12-03)
 
 The EmailService cycle regression distinguishes explicit SMTP recipient rejection (`failed`) from a socket error with an ambiguous external outcome (`unknown`). It verifies neither outcome is automatically retried after service restart, while the success case is sent once. Exact-head Windows workflow [47184220128](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47184220128) passed **2,039 tests, 51 skipped**, together with browser/desktop, static, API contract, A2A SDK and recovery checks. This establishes deterministic error-state handling, not public mailbox interoperability; Email remains `implemented_partial`.

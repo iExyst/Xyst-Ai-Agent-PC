@@ -6482,6 +6482,17 @@
             ],
             "title": "Delivery Evidence"
           },
+          "delivery_message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Message Id"
+          },
           "delivery_next_attempt_at": {
             "anyOf": [
               {
@@ -6524,6 +6535,7 @@
           "state",
           "delivery_evidence",
           "delivery_destination",
+          "delivery_message_id",
           "delivery_attempt_count",
           "delivery_next_attempt_at",
           "created_at",

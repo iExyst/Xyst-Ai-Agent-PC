@@ -288,8 +288,12 @@ def test_email_service_cycle_classifies_scheduled_delivery_once(
     assert sent[0]["sender"] == "owner@example.test"
     assert sent[0]["body"] == "Scheduled report complete."
     with runs.connection() as connection:
-        state = connection.execute("SELECT state FROM schedule_deliveries").fetchone()[0]
-    assert state == expected_state
+        delivery = connection.execute("SELECT state,message_id FROM schedule_deliveries").fetchone()
+    assert delivery is not None
+    assert delivery["state"] == expected_state
+    assert delivery["message_id"] == (
+        "<fixture-scheduled@example.test>" if expected_state == "sent" else None
+    )
 
 
 def message_bytes(
