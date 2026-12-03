@@ -1,4 +1,8 @@
-# Exact-head unsigned installer acceptance (2026-11-30)
+# Exact-head unsigned installer acceptance (2026-12-03)
+
+## Verify corrected Windows Rust notices and exact-head package (2026-12-03)
+
+Source workflow [47002605749](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47002605749) passed on `3a9608e40755c4249d0046508e3fc8a2b6ee6696`: **1,997 tests passed, 51 skipped** in 587.49 seconds. Exact-head installer workflow [47002615486](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47002615486) passed in 20m44s. It built unsigned Windows 0.1.1 x64; setup is 80,166,553 bytes with SHA-256 `9d0bead8ac1e5d2e4b37cea8755684cebbe613842596a966af152aec109cdc95`, matching the build manifest. The manifest desktop and engine hashes are `b6b8dcbfa10b07518f99a510ecc0832a0b69e43510bea4e1363ad855e1041229` and `39167d5ea61f29df85737e243d1ffed1191410b086205449532b9f3d5ece73f4`; the staged LICENSE, third-party notices, dependency inventory and release notes all match their source-file SHA-256 values. Acceptance passed frozen and installed AppContainer checks, native MCP OAuth/credential clearing, process recovery, onboarding, specialist and workspace recovery, browser cancellation and reviewed submission, install/boot/uninstall, upgrade from 0.1.0, standard-user installation, explicit data removal, cross-account Docker locking, and backup/restore with data preservation. The downloaded package and reports are preserved under [`.acceptance/hosted-installer-47002615486/`](../../.acceptance/hosted-installer-47002615486/); main installer artifact [15670734600](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47002615486/artifacts/15670734600). The package remains unsigned and this hosted run does not establish independent customer-machine coverage or legal approval. Live-model inference was not requested and physical-microphone capture was skipped.
 
 ## Verify exact head `cc6fb719` (2026-11-30)
 
