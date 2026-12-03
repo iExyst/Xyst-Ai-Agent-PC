@@ -187,6 +187,8 @@ from xaa.storage.memory import MemoryStore
 from xaa.storage.runs import InvalidTransition, LeaseLost, RunStore, utc_now
 from xaa.storage.schedules import ScheduleStore, parse_local_time, validate_quiet_hours
 from xaa.storage.skills import (
+    MAX_PROCEDURE_SELECTION_CONTEXT_BYTES,
+    MAX_PROCEDURE_SELECTION_SNAPSHOT_BYTES,
     TRIAL_TOOLS,
     SkillAsset,
     SkillConflict,
@@ -202,6 +204,7 @@ from xaa.storage.skills import (
     SkillTrial,
     SkillTrialRun,
     SkillVersion,
+    is_text_asset_media_type,
 )
 from xaa.storage.specialist_profiles import (
     MAX_SPECIALIST_PROCEDURE_CONTEXT_BYTES,
@@ -5610,10 +5613,18 @@ def create_app(
     def hermes_job_record(schedule: dict[str, Any]) -> dict[str, Any]:
         recurrence = schedule["recurrence"]
         repeat = recurrence.get("repeat", {"times": None, "completed": 0})
-        procedure_trial = recurrence.get("procedure_trial")
-        trial = cast(dict[str, Any], procedure_trial) if isinstance(procedure_trial, dict) else {}
-        skill_name = trial.get("name")
-        selected_skill: str | None = skill_name if isinstance(skill_name, str) else None
+        raw_trials: object = recurrence.get("procedure_trials")
+        if raw_trials is None:
+            legacy_trial = recurrence.get("procedure_trial")
+            raw_trials = cast(object, [legacy_trial] if isinstance(legacy_trial, dict) else [])
+        trials: list[dict[str, Any]] = []
+        if isinstance(raw_trials, list):
+            for item in cast(list[object], raw_trials):
+                if isinstance(item, dict):
+                    trials.append(cast(dict[str, Any], item))
+        selected_skills = [
+            str(trial["name"]) for trial in trials if isinstance(trial.get("name"), str)
+        ]
         saved_destination = schedule.get("delivery_destination")
         destination_parts = str(saved_destination).split(":") if saved_destination else []
         deliver = (
@@ -5634,54 +5645,84 @@ def create_app(
             "enabled": schedule["enabled"],
             "state": "scheduled" if schedule["enabled"] else "paused",
             "repeat": {"times": repeat.get("times"), "completed": int(repeat.get("completed", 0))},
-            "skill": selected_skill,
-            "skills": [selected_skill] if selected_skill else [],
+            "skill": selected_skills[0] if len(selected_skills) == 1 else None,
+            "skills": selected_skills,
             "created_at": schedule["created_at"],
             "next_run_at": recurrence["next_at"],
         }
 
-    def resolve_job_skill(skill_name: str | None) -> dict[str, Any] | None:
-        if skill_name is None:
-            return None
-        selected_name = skill_name.strip()
-        if not selected_name:
-            raise HTTPException(status_code=422, detail="Choose an active skill by name or ID.")
-        from xaa.storage.skills import SkillTrial, resolve_trial
-
-        with run_store.connection() as connection:
-            matches = connection.execute(
-                "SELECT id,active_version FROM skills WHERE lifecycle_state='active' "
-                "AND (id=? OR name=? COLLATE NOCASE) ORDER BY id LIMIT 2",
-                (selected_name, selected_name),
-            ).fetchall()
-            if not matches:
-                raise HTTPException(status_code=422, detail="Choose an active saved skill.")
-            if len(matches) > 1:
-                raise HTTPException(
-                    status_code=409,
-                    detail="Skill name is ambiguous; select the skill by its ID.",
-                )
-            selection = SkillTrial(
-                skill_id=str(matches[0]["id"]),
-                version=int(matches[0]["active_version"]),
-                purpose="active_use",
-            )
-            try:
-                return resolve_trial(connection, selection, mode="observe", workspace=None)
-            except ValueError as exc:
-                raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-    def job_skill_value(skill: str | None, skills: list[str] | None) -> str | None:
+    def resolve_job_skills(skill: str | None, skills: list[str] | None) -> list[dict[str, Any]]:
         if skill is not None and skills is not None:
             raise HTTPException(status_code=422, detail="Provide either skill or skills, not both.")
-        if skills is None:
-            return skill
-        if len(skills) > 1:
+        names = [skill] if skills is None and skill is not None else (skills or [])
+        if len(names) > 50:
+            raise HTTPException(status_code=422, detail="A job can select at most 50 skills.")
+        selected_names = [name.strip() for name in names]
+        if any(not name for name in selected_names):
+            raise HTTPException(status_code=422, detail="Choose active skills by name or ID.")
+        normalized_names = [name.casefold() for name in selected_names]
+        if len(normalized_names) != len(set(normalized_names)):
+            raise HTTPException(status_code=422, detail="Each selected skill must be unique.")
+        from xaa.storage.skills import SkillTrial, resolve_trial
+
+        trials: list[dict[str, Any]] = []
+        resolved_ids: set[str] = set()
+        with run_store.connection() as connection:
+            for selected_name in selected_names:
+                matches = connection.execute(
+                    "SELECT id,active_version FROM skills WHERE lifecycle_state='active' "
+                    "AND (id=? OR name=? COLLATE NOCASE) ORDER BY id LIMIT 2",
+                    (selected_name, selected_name),
+                ).fetchall()
+                if not matches:
+                    raise HTTPException(
+                        status_code=422, detail=f"Choose an active saved skill: {selected_name}."
+                    )
+                if len(matches) > 1:
+                    raise HTTPException(
+                        status_code=409,
+                        detail=f"Skill name {selected_name!r} is ambiguous; select it by ID.",
+                    )
+                skill_id = str(matches[0]["id"])
+                if skill_id in resolved_ids:
+                    raise HTTPException(
+                        status_code=422,
+                        detail="The same skill cannot be selected more than once by name and ID.",
+                    )
+                resolved_ids.add(skill_id)
+                selection = SkillTrial(
+                    skill_id=skill_id,
+                    version=int(matches[0]["active_version"]),
+                    purpose="active_use",
+                )
+                try:
+                    trials.append(
+                        resolve_trial(connection, selection, mode="observe", workspace=None)
+                    )
+                except ValueError as exc:
+                    raise HTTPException(status_code=422, detail=str(exc)) from exc
+        context_bytes = sum(
+            len(str(trial.get("content", "")).encode("utf-8"))
+            + sum(
+                len(base64.b64decode(asset["content_base64"], validate=True))
+                for asset in trial.get("assets", [])
+                if is_text_asset_media_type(str(asset.get("media_type", "")))
+            )
+            for trial in trials
+        )
+        if context_bytes > MAX_PROCEDURE_SELECTION_CONTEXT_BYTES:
             raise HTTPException(
                 status_code=422,
-                detail="A scheduled run currently supports one explicitly selected skill.",
+                detail="The selected skills exceed the 256 KiB combined procedure-text and resource limit.",
             )
-        return skills[0] if skills else None
+        if len(json.dumps(trials, ensure_ascii=False).encode("utf-8")) > (
+            MAX_PROCEDURE_SELECTION_SNAPSHOT_BYTES
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail="The selected skill snapshots exceed the 8 MiB combined storage limit.",
+            )
+        return trials
 
     def resolve_job_delivery(
         deliver: str | None,
@@ -5788,7 +5829,7 @@ def create_app(
         _: None = Depends(authenticate),
     ) -> dict[str, Any]:
         delivery_destination, failure_destination, _deliver = resolve_job_delivery(payload.deliver)
-        procedure_trial = resolve_job_skill(job_skill_value(payload.skill, payload.skills))
+        procedure_trials = resolve_job_skills(payload.skill, payload.skills)
         if not croniter.is_valid(payload.schedule):
             raise HTTPException(status_code=422, detail="Provide a valid five-field cron schedule.")
         if not payload.name.strip() or not payload.prompt.strip():
@@ -5838,7 +5879,7 @@ def create_app(
                 max_iterations=8,
                 max_seconds=900,
                 mode="observe",
-                procedure_trial=procedure_trial,
+                procedure_trials=procedure_trials,
                 delivery_destination=delivery_destination,
                 failure_notification_destination=failure_destination,
             )
@@ -5881,11 +5922,10 @@ def create_app(
         if "skill" in fields or "skills" in fields:
             updates.pop("skill", None)
             updates.pop("skills", None)
-            selected = job_skill_value(
+            updates["procedure_trials"] = resolve_job_skills(
                 payload.skill if "skill" in fields else None,
                 payload.skills if "skills" in fields else None,
             )
-            updates["procedure_trial"] = resolve_job_skill(selected)
         if "model" in fields:
             if payload.model is None:
                 raise HTTPException(status_code=422, detail="Job model cannot be cleared.")

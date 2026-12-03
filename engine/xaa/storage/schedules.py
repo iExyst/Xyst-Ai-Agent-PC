@@ -112,6 +112,7 @@ class ScheduleStore:
         max_seconds: int,
         mode: Literal["observe", "authorized_automation"] = "observe",
         procedure_trial: dict[str, Any] | None = None,
+        procedure_trials: list[dict[str, Any]] | None = None,
         delivery_destination: str | None = None,
         failure_notification_destination: str | None = None,
         quiet_hours: str | None = None,
@@ -125,6 +126,17 @@ class ScheduleStore:
             raise ValueError("Job ID must be 12 lowercase hexadecimal characters.")
         if repeat_limit is not None and repeat_limit < 1:
             raise ValueError("Repeat limit must be at least one.")
+        if procedure_trial is not None and procedure_trials is not None:
+            raise ValueError("Choose either one legacy procedure or a procedure list.")
+        if procedure_trials is not None and len(procedure_trials) > 50:
+            raise ValueError("A job can select at most 50 saved procedure snapshots.")
+        if procedure_trials is not None:
+            from xaa.storage.skills import MAX_PROCEDURE_SELECTION_SNAPSHOT_BYTES
+
+            if len(json.dumps(procedure_trials, ensure_ascii=False).encode("utf-8")) > (
+                MAX_PROCEDURE_SELECTION_SNAPSHOT_BYTES
+            ):
+                raise ValueError("Job procedure snapshots exceed the 8 MiB storage limit.")
         ZoneInfo(timezone)
         if frequency == "cron":
             if (
@@ -170,6 +182,8 @@ class ScheduleStore:
         }
         if procedure_trial is not None:
             request_payload["procedure_trial"] = procedure_trial
+        if procedure_trials is not None:
+            request_payload["procedure_trials"] = procedure_trials
         if repeat_limit is not None:
             request_payload["repeat_limit"] = repeat_limit
         if not enabled:
@@ -208,6 +222,8 @@ class ScheduleStore:
         }
         if procedure_trial is not None:
             recurrence["procedure_trial"] = procedure_trial
+        if procedure_trials is not None:
+            recurrence["procedure_trials"] = procedure_trials
         if job_id is not None or repeat_limit is not None:
             recurrence["repeat"] = {"times": repeat_limit, "completed": 0}
         if cron_expression is not None:
@@ -425,6 +441,7 @@ class ScheduleStore:
             "repeat",
             "model",
             "procedure_trial",
+            "procedure_trials",
             "delivery_destination",
             "failure_notification_destination",
         }
@@ -463,12 +480,41 @@ class ScheduleStore:
                 values.append(json.dumps(recurrence))
             if "procedure_trial" in updates:
                 procedure_trial = updates["procedure_trial"]
+                recurrence.pop("procedure_trials", None)
                 if procedure_trial is None:
                     recurrence.pop("procedure_trial", None)
                 elif isinstance(procedure_trial, dict):
                     recurrence["procedure_trial"] = cast(dict[str, Any], procedure_trial)
                 else:
                     raise ValueError("Job procedure selection must be a saved snapshot or null.")
+                assignments.append("recurrence=?")
+                values.append(json.dumps(recurrence))
+            if "procedure_trials" in updates:
+                raw_procedure_trials: object = updates["procedure_trials"]
+                procedure_trials: list[dict[str, Any]] | None = None
+                if isinstance(raw_procedure_trials, list):
+                    parsed_trials: list[dict[str, Any]] = []
+                    for trial in cast(list[object], raw_procedure_trials):
+                        if not isinstance(trial, dict):
+                            raise TypeError("Job procedure selections must be saved snapshots.")
+                        parsed_trials.append(cast(dict[str, Any], trial))
+                    procedure_trials = parsed_trials
+                if procedure_trials is None:
+                    if raw_procedure_trials is None:
+                        recurrence.pop("procedure_trials", None)
+                    else:
+                        raise ValueError("Job procedure selections must be saved snapshots.")
+                else:
+                    if len(procedure_trials) > 50:
+                        raise ValueError("A job can select at most 50 procedures.")
+                    from xaa.storage.skills import MAX_PROCEDURE_SELECTION_SNAPSHOT_BYTES
+
+                    if len(json.dumps(procedure_trials, ensure_ascii=False).encode("utf-8")) > (
+                        MAX_PROCEDURE_SELECTION_SNAPSHOT_BYTES
+                    ):
+                        raise ValueError("Job procedure snapshots exceed the 8 MiB storage limit.")
+                    recurrence["procedure_trials"] = procedure_trials
+                    recurrence.pop("procedure_trial", None)
                 assignments.append("recurrence=?")
                 values.append(json.dumps(recurrence))
             for field in ("delivery_destination", "failure_notification_destination"):
@@ -724,18 +770,38 @@ class ScheduleStore:
                     "memory_scope": "local-user",
                 },
             )
-            procedure_trial = recurrence.get("procedure_trial")
-            if procedure_trial is not None:
-                from xaa.storage.skills import snapshot_digest
+            raw_procedure_trials: object = recurrence.get("procedure_trials")
+            if raw_procedure_trials is None:
+                procedure_trial = recurrence.get("procedure_trial")
+                raw_procedure_trials = [procedure_trial] if procedure_trial is not None else []
+            if not isinstance(raw_procedure_trials, list):
+                raise ValueError("Saved job procedure selections are malformed.")
+            procedure_trials: list[dict[str, Any]] = []
+            for procedure_trial in cast(list[object], raw_procedure_trials):
+                if not isinstance(procedure_trial, dict):
+                    raise TypeError("Saved job procedure selections are malformed.")
+                procedure_trials.append(cast(dict[str, Any], procedure_trial))
+            if procedure_trials:
+                from xaa.storage.skills import (
+                    MAX_PROCEDURE_SELECTION_SNAPSHOT_BYTES,
+                    snapshot_digest,
+                )
 
-                trial = cast(dict[str, Any], procedure_trial)
-                if (
-                    not isinstance(procedure_trial, dict)
-                    or trial.get("purpose") != "active_use"
-                    or trial.get("snapshot_sha256") != snapshot_digest(trial)
+                if len(procedure_trials) > 50:
+                    raise ValueError("Saved job procedure selections are malformed.")
+                if len(json.dumps(procedure_trials, ensure_ascii=False).encode("utf-8")) > (
+                    MAX_PROCEDURE_SELECTION_SNAPSHOT_BYTES
                 ):
-                    raise ValueError("Saved job procedure snapshot failed integrity verification.")
-                RunStore.record_event(connection, run_id, "procedure.selected", trial)
+                    raise ValueError("Saved job procedure selections exceed the storage limit.")
+                for procedure_trial in procedure_trials:
+                    trial = procedure_trial
+                    if trial.get("purpose") != "active_use" or trial.get(
+                        "snapshot_sha256"
+                    ) != snapshot_digest(trial):
+                        raise ValueError(
+                            "Saved job procedure snapshot failed integrity verification."
+                        )
+                    RunStore.record_event(connection, run_id, "procedure.selected", trial)
             connection.execute(
                 "INSERT INTO run_limits VALUES (?,?,?)",
                 (run_id, recurrence["max_iterations"], recurrence["max_seconds"]),

@@ -10,6 +10,7 @@ from pydantic import SecretStr
 from xaa.api.app import create_app
 from xaa.channels.telegram import TelegramIdentity, TelegramStore
 from xaa.providers.lm_studio import LMStudioProvider, ModelInfo
+from xaa.runtime.coordinator import Coordinator
 from xaa.scheduler.service import ScheduleService, due_occurrence
 from xaa.storage.runs import RunStore
 from xaa.storage.schedules import (
@@ -1280,17 +1281,28 @@ def test_hermes_job_selected_skill_is_snapshotted_into_each_run(
         connection.execute(
             "UPDATE provider_profiles SET selected_model='fixture/model' WHERE id='lm-studio'"
         )
-    skill = SkillStore(store).create(
-        SkillDraft(
-            name="Status summary",
-            content="Use concise bullets and include the evidence date.",
-            required_tools=[],
-            required_permissions=[],
-        )
-    )
+    skills = [
+        SkillStore(store).create(
+            SkillDraft(
+                name="Status summary",
+                content="Use concise bullets and include the evidence date.",
+                required_tools=[],
+                required_permissions=[],
+            )
+        ),
+        SkillStore(store).create(
+            SkillDraft(
+                name="Evidence links",
+                content="Cite each finding with its source path or URL.",
+                required_tools=[],
+                required_permissions=[],
+            )
+        ),
+    ]
     with store.connection() as connection:
-        connection.execute(
-            "UPDATE skills SET lifecycle_state='active',active_version=1 WHERE id=?", (skill["id"],)
+        connection.executemany(
+            "UPDATE skills SET lifecycle_state='active',active_version=1 WHERE id=?",
+            [(skill["id"],) for skill in skills],
         )
     submitted: list[str] = []
     monkeypatch.setattr(
@@ -1306,18 +1318,22 @@ def test_hermes_job_selected_skill_is_snapshotted_into_each_run(
                 "name": "Scheduled summary",
                 "schedule": "0 9 * * *",
                 "prompt": "Summarize project status.",
-                "skills": ["status summary"],
+                "skills": ["status summary", "Evidence links"],
             },
         )
         assert created.status_code == 201, created.text
         job = created.json()["job"]
-        assert job["skill"] == "Status summary"
-        assert job["skills"] == ["Status summary"]
+        assert job["skill"] is None
+        assert job["skills"] == ["Status summary", "Evidence links"]
         job_id = job["id"]
 
-        updated = client.patch(f"/api/jobs/{job_id}", headers=headers, json={"skill": skill["id"]})
+        updated = client.patch(
+            f"/api/jobs/{job_id}",
+            headers=headers,
+            json={"skills": [skills[0]["id"], skills[1]["id"]]},
+        )
         assert updated.status_code == 200, updated.text
-        assert updated.json()["job"]["skill"] == "Status summary"
+        assert updated.json()["job"]["skills"] == ["Status summary", "Evidence links"]
         run = client.post(
             f"/api/jobs/{job_id}/run",
             headers={**headers, "Idempotency-Key": "job-skill-run-1"},
@@ -1326,13 +1342,28 @@ def test_hermes_job_selected_skill_is_snapshotted_into_each_run(
 
         events = client.get(f"/runs/{run.json()['run_id']}/events", headers=headers).json()
         selected = [event for event in events if event["event_type"] == "procedure.selected"]
-        assert len(selected) == 1
-        assert selected[0]["payload"]["skill_id"] == skill["id"]
-        assert selected[0]["payload"]["version"] == 1
-        assert selected[0]["payload"]["content"] == (
-            "Use concise bullets and include the evidence date."
+        assert len(selected) == 2
+        assert {event["payload"]["skill_id"] for event in selected} == {
+            skill["id"] for skill in skills
+        }
+        assert {event["payload"]["content"] for event in selected} == {
+            "Use concise bullets and include the evidence date.",
+            "Cite each finding with its source path or URL.",
+        }
+        assert all(event["payload"]["version"] == 1 for event in selected)
+        assert all(event["payload"]["purpose"] == "active_use" for event in selected)
+        lease = store.acquire_lease(run.json()["run_id"], "scheduled-multi-skill-check")
+        assert lease is not None
+        saved_run = store.get_run(run.json()["run_id"])
+        assert saved_run is not None
+        messages = Coordinator(store, ScheduleProvider())._initial_messages(
+            run.json()["run_id"], lease, saved_run
         )
-        assert selected[0]["payload"]["purpose"] == "active_use"
+        selected_context = json.loads(messages[1]["content"].split("\n", maxsplit=1)[1])
+        assert {item["content"] for item in selected_context["selected_procedures"]} == {
+            "Use concise bullets and include the evidence date.",
+            "Cite each finding with its source path or URL.",
+        }
         assert submitted == [run.json()["run_id"]]
         with store.connection() as connection:
             connection.execute(
@@ -1355,11 +1386,10 @@ def test_hermes_job_selected_skill_is_snapshotted_into_each_run(
         automatic_selected = [
             event for event in automatic_events if event["event_type"] == "procedure.selected"
         ]
-        assert len(automatic_selected) == 1
-        assert automatic_selected[0]["payload"]["skill_id"] == skill["id"]
-        assert automatic_selected[0]["payload"]["content"] == (
-            "Use concise bullets and include the evidence date."
-        )
+        assert len(automatic_selected) == 2
+        assert {event["payload"]["skill_id"] for event in automatic_selected} == {
+            skill["id"] for skill in skills
+        }
         assert submitted == [run.json()["run_id"], automatic_runs[0]]
 
         cleared = client.patch(f"/api/jobs/{job_id}", headers=headers, json={"skills": []})
@@ -1370,14 +1400,41 @@ def test_hermes_job_selected_skill_is_snapshotted_into_each_run(
                 "/api/jobs",
                 headers=headers,
                 json={
-                    "name": "Unsupported multiple skills",
+                    "name": "Duplicate skill selection",
                     "schedule": "0 9 * * *",
                     "prompt": "This should fail closed.",
-                    "skills": ["Status summary", "Another skill"],
+                    "skills": ["Status summary", skills[0]["id"]],
                 },
             ).status_code
             == 422
         )
+        oversized_skills = [
+            SkillStore(store).create(
+                SkillDraft(
+                    name=f"Large procedure {index}",
+                    content="x" * 66_000,
+                    required_tools=[],
+                    required_permissions=[],
+                )
+            )
+            for index in range(4)
+        ]
+        with store.connection() as connection:
+            connection.executemany(
+                "UPDATE skills SET lifecycle_state='active',active_version=1 WHERE id=?",
+                [(skill["id"],) for skill in oversized_skills],
+            )
+        oversized = client.post(
+            "/api/jobs",
+            headers=headers,
+            json={
+                "name": "Oversized skill context",
+                "schedule": "0 9 * * *",
+                "prompt": "This should fail closed.",
+                "skills": [skill["id"] for skill in oversized_skills],
+            },
+        )
+        assert oversized.status_code == 422
 
 
 def test_hermes_job_telegram_delivery_uses_only_a_linked_configured_recipient(

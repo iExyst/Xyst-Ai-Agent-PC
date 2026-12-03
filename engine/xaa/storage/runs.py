@@ -2209,12 +2209,16 @@ class RunStore:
         return result
 
     def procedure_trial(self, run_id: str) -> dict[str, Any] | None:
+        trials = self.procedure_trials(run_id)
+        return trials[0] if trials else None
+
+    def procedure_trials(self, run_id: str) -> list[dict[str, Any]]:
         with self.connection() as connection:
-            row = connection.execute(
-                "SELECT payload FROM run_events WHERE run_id=? AND event_type='procedure.selected' ORDER BY sequence LIMIT 1",
+            rows = connection.execute(
+                "SELECT payload FROM run_events WHERE run_id=? AND event_type='procedure.selected' ORDER BY sequence",
                 (run_id,),
-            ).fetchone()
-        return json.loads(row[0]) if row else None
+            ).fetchall()
+        return [json.loads(row[0]) for row in rows]
 
     def get_run(self, run_id: str) -> dict[str, Any] | None:
         if self.task_scope is not None:

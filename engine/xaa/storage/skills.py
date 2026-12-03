@@ -30,6 +30,8 @@ from xaa.extensions.wheelhouse_storage import ProcedureWheelhouseStore, Wheelhou
 from xaa.storage.runs import RunStore, utc_now
 
 MAX_PROCEDURE_TEXT_BYTES = 80 * 1024
+MAX_PROCEDURE_SELECTION_CONTEXT_BYTES = 256 * 1024
+MAX_PROCEDURE_SELECTION_SNAPSHOT_BYTES = 8 * 1024 * 1024
 _PROCEDURE_TEXT_MEDIA_TYPES = frozenset(
     {
         "application/json",
