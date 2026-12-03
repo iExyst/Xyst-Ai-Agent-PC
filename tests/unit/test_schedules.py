@@ -79,6 +79,53 @@ def test_cron_due_occurrence_uses_latest_local_minute_and_named_timezone() -> No
     )
 
 
+def test_interval_due_occurrence_uses_elapsed_utc_through_dst_fallback() -> None:
+    recurrence = {
+        "next_at": "2025-11-02T05:30:00",
+        "frequency": "interval",
+        "interval_minutes": 60,
+    }
+    due = due_occurrence(
+        recurrence,
+        "America/New_York",
+        datetime(2025, 11, 2, 6, 35, tzinfo=UTC),
+    )
+    assert due == (
+        datetime(2025, 11, 2, 6, 30),
+        datetime(2025, 11, 2, 6, 30, tzinfo=UTC),
+        2,
+    )
+
+
+def test_interval_dispatch_advances_on_utc_and_preserves_subminute_anchor(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "interval-schedule.sqlite3")
+    schedules = ScheduleStore(store)
+    schedule = schedules.create(
+        objective="Inspect the workspace",
+        acceptance_criteria=["Report evidence"],
+        workspace=None,
+        model="fixture/model",
+        start_at=datetime(2030, 1, 2, 13, 0, 30),
+        frequency="interval",
+        interval_minutes=60,
+        schedule_display="every 60m",
+        timezone="America/New_York",
+        missed_run_policy="run_once",
+        max_iterations=4,
+        max_seconds=60,
+    )
+    submitted: list[str] = []
+    service = ScheduleService(store, submitted.append)
+    runs = service.tick(datetime(2030, 1, 2, 14, 5, 30, tzinfo=UTC))
+    assert len(runs) == 1
+    saved = schedules.get(schedule["id"])
+    assert saved is not None
+    assert saved["recurrence"]["next_at"] == "2030-01-02T15:00:30"
+    assert submitted == runs
+
+
 def test_cron_macro_is_accepted_and_scheduled_on_local_midnight() -> None:
     recurrence = {
         "next_at": "2030-01-02T00:00",
@@ -1163,6 +1210,38 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
             },
         )
         assert invalid_one_shot.status_code == 422
+        interval_job = client.post(
+            "/api/jobs",
+            headers=HEADERS,
+            json={
+                "name": "Recurring interval",
+                "schedule": "every 2h",
+                "prompt": "Check the queue.",
+                "timezone": "America/New_York",
+            },
+        )
+        assert interval_job.status_code == 201, interval_job.text
+        interval_record = interval_job.json()["job"]
+        assert interval_record["schedule"] == "every 120m"
+        assert interval_record["next_run_at"].endswith("-05:00") or interval_record[
+            "next_run_at"
+        ].endswith("-04:00")
+        saved_interval = ScheduleStore(store).get_by_job_id(interval_record["id"])
+        assert saved_interval is not None
+        assert saved_interval["recurrence"]["frequency"] == "interval"
+        assert saved_interval["recurrence"]["interval_minutes"] == 120
+        patched_interval = client.patch(
+            f"/api/jobs/{interval_record['id']}", headers=HEADERS, json={"schedule": "30m"}
+        )
+        assert patched_interval.status_code == 200, patched_interval.text
+        assert patched_interval.json()["job"]["schedule"] == "every 30m"
+        saved_interval = ScheduleStore(store).get_by_job_id(interval_record["id"])
+        assert saved_interval is not None
+        assert saved_interval["recurrence"]["interval_minutes"] == 30
+        assert (
+            client.post(f"/api/jobs/{interval_record['id']}/pause", headers=HEADERS).status_code
+            == 200
+        )
         invalid_model = client.post(
             "/api/jobs",
             headers=HEADERS,
@@ -1294,7 +1373,7 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
         assert paused.status_code == 200 and paused.json()["job"]["enabled"] is False
         assert client.get("/api/jobs", headers=HEADERS).json() == {"jobs": []}
         assert (
-            len(client.get("/api/jobs?include_disabled=true", headers=HEADERS).json()["jobs"]) == 3
+            len(client.get("/api/jobs?include_disabled=true", headers=HEADERS).json()["jobs"]) == 4
         )
         resumed = client.post(f"/api/jobs/{job_id}/resume", headers=HEADERS)
         assert resumed.status_code == 200 and resumed.json()["job"]["enabled"] is True

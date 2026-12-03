@@ -19,7 +19,7 @@ import zipfile
 from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import asdict
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal, cast
 from uuid import uuid4
@@ -871,8 +871,8 @@ class HermesJobCreateRequest(BaseModel):
 
 def parse_hermes_job_schedule(
     schedule: str, timezone: str
-) -> tuple[Literal["cron", "once"], datetime, str | None]:
-    """Parse the cron and local ISO one-shot forms supported by Hermes jobs."""
+) -> tuple[Literal["cron", "once", "interval"], datetime, str | None, int | None]:
+    """Parse cron, local ISO one-shot, and elapsed-time interval job schedules."""
     value = schedule.strip()
     try:
         ZoneInfo(timezone)
@@ -881,7 +881,22 @@ def parse_hermes_job_schedule(
     if croniter.is_valid(value):
         now = datetime.now(ZoneInfo(timezone)).replace(tzinfo=None, second=0, microsecond=0)
         first_run = croniter(value, now, max_years_between_matches=50).get_next(datetime)
-        return "cron", first_run, value
+        return "cron", first_run, value, None
+    duration = value.lower()
+    if duration.startswith("every "):
+        duration = duration[6:].strip()
+    match = re.fullmatch(
+        r"(?P<count>\d*)\s*(?P<unit>m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days)",
+        duration,
+    )
+    if match is not None:
+        count = int(match.group("count") or "1")
+        multiplier = {"m": 1, "h": 60, "d": 1440}[match.group("unit")[0]]
+        interval_minutes = count * multiplier
+        if not 1 <= interval_minutes <= 5_256_000:
+            raise ValueError("Interval schedules must be between 1 minute and 10 years.")
+        first_run = datetime.now(UTC).replace(tzinfo=None) + timedelta(minutes=interval_minutes)
+        return "interval", first_run, None, interval_minutes
     try:
         timestamp = datetime.fromisoformat(value)
     except ValueError as exc:
@@ -895,7 +910,7 @@ def parse_hermes_job_schedule(
 
     if local_instant(timestamp, timezone) is None:
         raise ValueError("This local job time does not exist because of a daylight-saving change.")
-    return "once", timestamp, None
+    return "once", timestamp, None, None
 
 
 class HermesJobPatchRequest(BaseModel):
@@ -5656,6 +5671,14 @@ def create_app(
         ]
         saved_destination = schedule.get("delivery_destination")
         destination_parts = str(saved_destination).split(":") if saved_destination else []
+        next_run_at = str(recurrence["next_at"])
+        if recurrence.get("frequency") == "interval":
+            next_run_at = (
+                datetime.fromisoformat(next_run_at)
+                .replace(tzinfo=UTC)
+                .astimezone(ZoneInfo(str(schedule["timezone"])))
+                .isoformat()
+            )
         deliver = (
             f"telegram:{destination_parts[2]}"
             if len(destination_parts) == 3 and destination_parts[0] == "telegram"
@@ -5677,7 +5700,7 @@ def create_app(
             "skill": selected_skills[0] if len(selected_skills) == 1 else None,
             "skills": selected_skills,
             "created_at": schedule["created_at"],
-            "next_run_at": recurrence["next_at"],
+            "next_run_at": next_run_at,
         }
 
     def resolve_job_skills(skill: str | None, skills: list[str] | None) -> list[dict[str, Any]]:
@@ -5862,7 +5885,7 @@ def create_app(
         if not payload.name.strip() or not payload.prompt.strip():
             raise HTTPException(status_code=422, detail="Job name and prompt cannot be blank.")
         try:
-            frequency, first_run, cron_expression = parse_hermes_job_schedule(
+            frequency, first_run, cron_expression, interval_minutes = parse_hermes_job_schedule(
                 payload.schedule, payload.timezone
             )
         except ValueError as exc:
@@ -5899,9 +5922,12 @@ def create_app(
                 start_at=first_run,
                 frequency=frequency,
                 cron_expression=cron_expression,
+                interval_minutes=interval_minutes,
                 schedule_display=(
                     first_run.isoformat(timespec="minutes")
                     if frequency == "once"
+                    else f"every {interval_minutes}m"
+                    if frequency == "interval"
                     else payload.schedule.strip()
                 ),
                 timezone=payload.timezone,
@@ -5960,7 +5986,7 @@ def create_app(
             current_job = lookup_hermes_job(job_id)
             timezone = str(updates.get("timezone", current_job["timezone"]))
             try:
-                frequency, start_at, cron_expression = parse_hermes_job_schedule(
+                frequency, start_at, cron_expression, interval_minutes = parse_hermes_job_schedule(
                     str(payload.schedule), timezone
                 )
             except ValueError as exc:
@@ -5969,9 +5995,12 @@ def create_app(
             updates["schedule_frequency"] = frequency
             updates["schedule_start_at"] = start_at
             updates["schedule_cron_expression"] = cron_expression
+            updates["schedule_interval_minutes"] = interval_minutes
             updates["schedule_display"] = (
                 start_at.isoformat(timespec="minutes")
                 if frequency == "once"
+                else f"every {interval_minutes}m"
+                if frequency == "interval"
                 else str(payload.schedule).strip()
             )
         if "model" in fields:

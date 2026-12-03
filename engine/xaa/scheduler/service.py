@@ -40,12 +40,28 @@ def _occurrence_at(start: datetime, frequency: str, index: int) -> datetime:
 def due_occurrence(
     recurrence: dict[str, Any], timezone: str, now: datetime
 ) -> tuple[datetime, datetime | None, int] | None:
-    """Return the latest due local occurrence, its UTC instant and missed count."""
-    start = parse_local_time(str(recurrence["next_at"]))
+    """Return the latest due occurrence, its UTC instant and missed count."""
     frequency = recurrence["frequency"]
+    current_instant = now.astimezone(UTC)
+    if frequency == "interval":
+        start = datetime.fromisoformat(str(recurrence["next_at"]))
+        interval_minutes = recurrence.get("interval_minutes")
+        if (
+            start.tzinfo is not None
+            or not isinstance(interval_minutes, int)
+            or not 1 <= interval_minutes <= 5_256_000
+        ):
+            raise ValueError("Unsupported saved interval recurrence.")
+        start_instant = start.replace(tzinfo=UTC)
+        if start_instant > current_instant:
+            return None
+        interval = timedelta(minutes=interval_minutes)
+        count = int((current_instant - start_instant) // interval) + 1
+        latest_instant = start_instant + (interval * (count - 1))
+        return latest_instant.replace(tzinfo=None), latest_instant, count
+    start = parse_local_time(str(recurrence["next_at"]))
     zone = ZoneInfo(timezone)
     local_now = now.astimezone(zone).replace(tzinfo=None, second=0, microsecond=0)
-    current_instant = now.astimezone(UTC)
     if frequency == "cron":
         expression = recurrence.get("cron_expression")
         if not isinstance(expression, str) or (
@@ -172,6 +188,7 @@ class ScheduleService:
                         occurrence,
                         frequency,
                         str(recurrence["cron_expression"]) if frequency == "cron" else None,
+                        int(recurrence["interval_minutes"]) if frequency == "interval" else None,
                     )
                     if frequency != "once"
                     else None
