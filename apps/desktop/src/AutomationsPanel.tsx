@@ -15,6 +15,16 @@ function localDateTime(value:Date) {
   return `${value.getFullYear()}-${pad(value.getMonth()+1)}-${pad(value.getDate())}T${pad(value.getHours())}:${pad(value.getMinutes())}`;
 }
 
+function nextQuarterHour(value:string) {
+  const match=/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(value);
+  if(!match)return value;
+  const [,year,month,day,hour,minute]=match;
+  const wallTime=new Date(Date.UTC(Number(year),Number(month)-1,Number(day),Number(hour),Number(minute)));
+  wallTime.setUTCMinutes((Math.floor(wallTime.getUTCMinutes()/15)+1)*15,0,0);
+  const pad=(part:number)=>String(part).padStart(2,'0');
+  return `${wallTime.getUTCFullYear()}-${pad(wallTime.getUTCMonth()+1)}-${pad(wallTime.getUTCDate())}T${pad(wallTime.getUTCHours())}:${pad(wallTime.getUTCMinutes())}`;
+}
+
 function formatLocalSchedule(value:unknown,timezone:string):string {
   if(typeof value!=='string'||!value)return 'Not scheduled';
   const match=/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(value);
@@ -23,6 +33,11 @@ function formatLocalSchedule(value:unknown,timezone:string):string {
   const localWallTime=new Date(Date.UTC(Number(year),Number(month)-1,Number(day),Number(hour),Number(minute)));
   try{return new Intl.DateTimeFormat(undefined,{timeZone:'UTC',weekday:'short',month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'}).format(localWallTime);}
   catch{return `${value} (${timezone})`;}
+}
+
+function recurrenceLabel(recurrence:Schedule['recurrence']):string {
+  if(recurrence.frequency==='cron'&&typeof recurrence.cron_expression==='string')return `Cron · ${recurrence.cron_expression}`;
+  return String(recurrence.frequency??'schedule');
 }
 
 function recipientKey(destination:string|null|undefined) {
@@ -35,7 +50,8 @@ export function AutomationsPanel({client,model,workspace}:{client:EngineClient;m
   const [items,setItems]=useState<Schedule[]>([]);
   const [objective,setObjective]=useState('');
   const [startAt,setStartAt]=useState(()=>localDateTime(new Date(Date.now()+15*60_000)));
-  const [frequency,setFrequency]=useState<'once'|'daily'|'weekly'>('once');
+  const [frequency,setFrequency]=useState<'once'|'daily'|'weekly'|'cron'>('once');
+  const [cronExpression,setCronExpression]=useState('*/15 * * * *');
   const [timezone,setTimezone]=useState(()=>Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC');
   const [missedRunPolicy,setMissedRunPolicy]=useState<'skip'|'run_once'>('skip');
   const [authorizedWorkspaceWrites,setAuthorizedWorkspaceWrites]=useState(false);
@@ -73,10 +89,11 @@ export function AutomationsPanel({client,model,workspace}:{client:EngineClient;m
     try {
       try{new Intl.DateTimeFormat(undefined,{timeZone:timezone});}
       catch{throw new Error('Choose a valid IANA timezone, such as America/New_York.');}
+      if(frequency==='cron'&&!cronExpression.trim())throw new Error('Enter a cron expression.');
       if(Boolean(quietStart)!==Boolean(quietEnd))throw new Error('Set both quiet-hours times or leave both empty.');
       if(quietStart&&quietStart===quietEnd)throw new Error('Quiet hours must have different start and end times.');
       const quietHours=quietStart&&quietEnd?`${quietStart}-${quietEnd}`:undefined;
-      const input:Parameters<EngineClient['createSchedule']>[0]={objective,acceptance_criteria:[],workspace:workspace||null,mode:authorizedWorkspaceWrites?'authorized_automation':'observe',model,start_at:startAt,frequency,timezone,missed_run_policy:missedRunPolicy,max_iterations:8,max_seconds:900,...(quietHours?{quiet_hours:quietHours}:{}),...(telegramDeliveryUser?{telegram_user_id:telegramDeliveryUser}:{}),...(telegramFailureUser?{telegram_failure_user_id:telegramFailureUser}:{})};
+      const input:Parameters<EngineClient['createSchedule']>[0]={objective,acceptance_criteria:[],workspace:workspace||null,mode:authorizedWorkspaceWrites?'authorized_automation':'observe',model,start_at:startAt,frequency,...(frequency==='cron'?{cron_expression:cronExpression.trim()}:{}),timezone,missed_run_policy:missedRunPolicy,max_iterations:8,max_seconds:900,...(quietHours?{quiet_hours:quietHours}:{}),...(telegramDeliveryUser?{telegram_user_id:telegramDeliveryUser}:{}),...(telegramFailureUser?{telegram_failure_user_id:telegramFailureUser}:{})};
       const requestPayload=JSON.stringify(input);
       if(pendingCreate.current?.payload!==requestPayload)pendingCreate.current={payload:requestPayload,key:crypto.randomUUID()};
       const schedule=await client.createSchedule(input,pendingCreate.current.key);
@@ -129,9 +146,14 @@ export function AutomationsPanel({client,model,workspace}:{client:EngineClient;m
     <datalist id="schedule-timezone-options">{[...new Set([timezone,...TIME_ZONES])].map(zone=><option key={zone} value={zone}/>)}</datalist>
     <p>Choose a named timezone for the run and its daylight-saving rules. Start times are interpreted as wall time in this zone.</p>
     <label htmlFor="schedule-frequency">Repeat</label>
-    <select id="schedule-frequency" value={frequency} onChange={event=>setFrequency(event.target.value as 'once'|'daily'|'weekly')} disabled={busy}>
-      <option value="once">Once</option><option value="daily">Daily</option><option value="weekly">Weekly</option>
+    <select id="schedule-frequency" value={frequency} onChange={event=>{const value=event.target.value as 'once'|'daily'|'weekly'|'cron';setFrequency(value);if(value==='cron')setStartAt(current=>nextQuarterHour(current));}} disabled={busy}>
+      <option value="once">Once</option><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="cron">Custom cron</option>
     </select>
+    {frequency==='cron'&&<>
+      <label htmlFor="schedule-cron-expression">Cron expression</label>
+      <input id="schedule-cron-expression" value={cronExpression} onChange={event=>setCronExpression(event.target.value)} maxLength={128} required disabled={busy}/>
+      <p>Use five fields (minute hour day month weekday), such as <code>*/15 * * * *</code>. The first occurrence must match the expression in the selected timezone; changing the expression may require changing the first occurrence.</p>
+    </>}
     <label htmlFor="schedule-missed">If the engine was closed at the scheduled time</label>
     <select id="schedule-missed" value={missedRunPolicy} onChange={event=>setMissedRunPolicy(event.target.value as 'skip'|'run_once')} disabled={busy}>
       <option value="skip">Skip missed work</option><option value="run_once">Run the latest missed occurrence once</option>
@@ -155,7 +177,7 @@ export function AutomationsPanel({client,model,workspace}:{client:EngineClient;m
     {items.length>0&&<ul className="automation-schedule-list">{items.map(item=><li key={item.id} className="automation-schedule-card">
       <header><div><p className="eyebrow">SCHEDULED OBJECTIVE</p><h3>{item.objective}</h3></div><span className={`automation-schedule-state ${item.enabled?'is-enabled':'is-paused'}`}>{item.enabled?'Enabled':'Disabled'}</span></header>
       <p className="automation-schedule-mode">{item.mode==='authorized_automation'?'Authorized automation · Workspace changes permitted':'Observe · Read only'}</p>
-      <p className="automation-schedule-next"><span>{String(item.recurrence.frequency??'schedule')}</span><span>Next run in {item.timezone}: <time dateTime={String(item.recurrence.next_at??'')}>{formatLocalSchedule(item.recurrence.next_at,item.timezone)}</time></span>{item.quiet_hours&&<span>Telegram quiet hours {item.quiet_hours}</span>}{item.delivery_destination&&<span>Telegram result user {item.delivery_destination.split(':')[2]}</span>}{item.failure_notification_destination&&<span>Telegram failure user {item.failure_notification_destination.split(':')[2]}</span>}</p>
+      <p className="automation-schedule-next"><span>{recurrenceLabel(item.recurrence)}</span><span>Next run in {item.timezone}: <time dateTime={String(item.recurrence.next_at??'')}>{formatLocalSchedule(item.recurrence.next_at,item.timezone)}</time></span>{item.quiet_hours&&<span>Telegram quiet hours {item.quiet_hours}</span>}{item.delivery_destination&&<span>Telegram result user {item.delivery_destination.split(':')[2]}</span>}{item.failure_notification_destination&&<span>Telegram failure user {item.failure_notification_destination.split(':')[2]}</span>}</p>
       <button type="button" disabled={busy} onClick={()=>void toggle(item)}>{item.enabled?'Pause schedule':'Resume schedule'}</button>
       {editingRecipients?.scheduleId===item.id?<div className="controls">
         <p>Recipient changes apply to future occurrences. Existing executions keep their saved destination.</p>
