@@ -1157,22 +1157,66 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
         )
         assert finite_run.status_code == 202
         finite_after = client.get(f"/api/jobs/{finite_job['id']}", headers=HEADERS).json()["job"]
-        assert finite_after["enabled"] is False
-        assert finite_after["repeat"] == {"times": 1, "completed": 1}
-        assert (
-            client.post(f"/api/jobs/{finite_job['id']}/resume", headers=HEADERS).status_code == 409
-        )
+        assert finite_after["enabled"] is True
+        assert finite_after["repeat"] == {"times": 1, "completed": 0}
         with store.connection() as connection:
             connection.execute(
                 "UPDATE runs SET state='completed' WHERE id=?", (finite_run.json()["run_id"],)
             )
-        assert (
-            client.post(
-                f"/api/jobs/{finite_job['id']}/run",
-                headers={**HEADERS, "Idempotency-Key": "finite-job-run-2"},
-            ).status_code
-            == 422
+        finite_run_2 = client.post(
+            f"/api/jobs/{finite_job['id']}/run",
+            headers={**HEADERS, "Idempotency-Key": "finite-job-run-2"},
         )
+        assert finite_run_2.status_code == 202
+        finite_after_manual_runs = client.get(
+            f"/api/jobs/{finite_job['id']}", headers=HEADERS
+        ).json()["job"]
+        assert finite_after_manual_runs["enabled"] is True
+        assert finite_after_manual_runs["repeat"] == {"times": 1, "completed": 0}
+        with store.connection() as connection:
+            connection.execute(
+                "UPDATE runs SET state='completed' WHERE id=?", (finite_run_2.json()["run_id"],)
+            )
+
+        finite_store = ScheduleStore(store)
+        finite_record = finite_store.get_by_job_id(finite_job["id"])
+        assert finite_record is not None
+        with store.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            finite_row = connection.execute(
+                "SELECT * FROM schedules WHERE id=?", (finite_record["id"],)
+            ).fetchone()
+            assert finite_row is not None
+            recurrence = json.loads(finite_row["recurrence"])
+            scheduled_run_id = finite_store.claim_occurrence(
+                connection,
+                schedule=finite_row,
+                recurrence=recurrence,
+                occurrence_id=f"{finite_job['id']}:scheduled:finite-final-occurrence",
+                outcome="run",
+                next_at=datetime(2030, 1, 2, 9, tzinfo=UTC),
+            )
+        assert scheduled_run_id is not None
+        finite_after_scheduled_run = client.get(
+            f"/api/jobs/{finite_job['id']}", headers=HEADERS
+        ).json()["job"]
+        assert finite_after_scheduled_run["enabled"] is False
+        assert finite_after_scheduled_run["repeat"] == {"times": 1, "completed": 1}
+        with store.connection() as connection:
+            connection.execute("UPDATE runs SET state='completed' WHERE id=?", (scheduled_run_id,))
+        assert (
+            client.post(f"/api/jobs/{finite_job['id']}/resume", headers=HEADERS).status_code == 409
+        )
+        finite_run_3 = client.post(
+            f"/api/jobs/{finite_job['id']}/run",
+            headers={**HEADERS, "Idempotency-Key": "finite-job-run-3"},
+        )
+        assert finite_run_3.status_code == 202
+        finite_after_extra_run = client.get(
+            f"/api/jobs/{finite_job['id']}", headers=HEADERS
+        ).json()["job"]
+        assert finite_after_extra_run["enabled"] is False
+        assert finite_after_extra_run["repeat"] == {"times": 1, "completed": 1}
 
         with store.connection() as connection:
             connection.execute(
@@ -1225,7 +1269,12 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
         assert first.status_code == replay.status_code == 202
         assert first.json()["run_id"] == replay.json()["run_id"]
         assert store.get_run(first.json()["run_id"])["model"] == "fixture/alternate"
-        assert submitted == [finite_run.json()["run_id"], first.json()["run_id"]]
+        assert submitted == [
+            finite_run.json()["run_id"],
+            finite_run_2.json()["run_id"],
+            finite_run_3.json()["run_id"],
+            first.json()["run_id"],
+        ]
         assert (
             client.get(f"/api/jobs/{job_id}", headers=HEADERS).json()["job"]["next_run_at"]
             == next_run_before_manual

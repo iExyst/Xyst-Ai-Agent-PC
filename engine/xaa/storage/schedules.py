@@ -661,6 +661,7 @@ class ScheduleStore:
                 outcome="run",
                 next_at=next_at,
                 advance_schedule=not preserve_schedule,
+                consume_repeat=not preserve_schedule,
             )
             execution = connection.execute(
                 "SELECT state FROM schedule_executions WHERE occurrence_id=?",
@@ -724,6 +725,7 @@ class ScheduleStore:
         outcome: OccurrenceOutcome,
         next_at: datetime | None,
         advance_schedule: bool = True,
+        consume_repeat: bool = True,
     ) -> str | None:
         """Persist one unique occurrence and any resulting queued run atomically."""
         existing = connection.execute(
@@ -737,7 +739,7 @@ class ScheduleStore:
         state = "queued" if outcome == "run" else outcome
         if outcome == "run":
             repeat_value = recurrence.get("repeat")
-            if isinstance(repeat_value, dict):
+            if consume_repeat and isinstance(repeat_value, dict):
                 repeat = cast(dict[str, Any], repeat_value)
                 times = repeat.get("times")
                 completed = int(repeat.get("completed", 0))
@@ -880,6 +882,7 @@ class ScheduleStore:
         repeat = cast(dict[str, Any], repeat_value) if isinstance(repeat_value, dict) else None
         if (
             outcome == "run"
+            and consume_repeat
             and repeat is not None
             and repeat.get("times") is not None
             and int(repeat["completed"]) >= int(repeat["times"])
