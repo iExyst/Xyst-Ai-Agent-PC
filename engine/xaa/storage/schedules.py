@@ -377,7 +377,7 @@ class ScheduleStore:
     def update_job(self, job_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
         if not updates:
             raise ValueError("At least one supported job field must be updated.")
-        allowed = {"name", "prompt", "schedule", "enabled", "repeat"}
+        allowed = {"name", "prompt", "schedule", "enabled", "repeat", "model"}
         if set(updates) - allowed:
             raise ValueError("The job update contains unsupported fields.")
         changed = 0
@@ -404,6 +404,13 @@ class ScheduleStore:
                     raise ValueError("Job prompt must contain 1–5000 characters.")
                 assignments.append("objective=?")
                 values.append(prompt.strip())
+            if "model" in updates:
+                model = updates["model"]
+                if not isinstance(model, str) or not model.strip() or len(model) > 256:
+                    raise ValueError("Job model must contain 1–256 characters.")
+                recurrence["model"] = model.strip()
+                assignments.append("recurrence=?")
+                values.append(json.dumps(recurrence))
             if "schedule" in updates:
                 expression = updates["schedule"]
                 if (

@@ -3774,6 +3774,8 @@ export interface components {
              * @default local
              */
             deliver: string;
+            /** Model */
+            model?: string | null;
             /** Name */
             name: string;
             /**
@@ -3803,6 +3805,8 @@ export interface components {
             deliver?: string | null;
             /** Enabled */
             enabled?: boolean | null;
+            /** Model */
+            model?: string | null;
             /** Name */
             name?: string | null;
             /** Prompt */

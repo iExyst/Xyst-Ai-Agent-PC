@@ -2307,6 +2307,19 @@
             "title": "Deliver",
             "type": "string"
           },
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
           "name": {
             "maxLength": 200,
             "minLength": 1,
@@ -2411,6 +2424,19 @@
               }
             ],
             "title": "Enabled"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
           },
           "name": {
             "anyOf": [

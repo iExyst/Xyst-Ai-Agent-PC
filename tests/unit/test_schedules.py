@@ -1117,11 +1117,23 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
         job_id = job["id"]
         assert len(job_id) == 12 and all(char in "0123456789abcdef" for char in job_id)
         assert job["schedule"] == "*/15 * * * *"
+        assert job["model"] == "fixture/model"
         assert job["deliver"] == "local"
         assert job["enabled"] is True
         assert client.get("/api/jobs", headers=HEADERS).json() == {"jobs": [job]}
         assert client.get(f"/api/jobs/{job_id}", headers=HEADERS).json() == {"job": job}
         assert client.get("/api/jobs/not-a-job-id", headers=HEADERS).status_code == 422
+        invalid_model = client.post(
+            "/api/jobs",
+            headers=HEADERS,
+            json={
+                "name": "Unknown model",
+                "schedule": "0 9 * * *",
+                "prompt": "Must be rejected.",
+                "model": "fixture/not-configured",
+            },
+        )
+        assert invalid_model.status_code == 422
 
         finite = client.post(
             "/api/jobs",
@@ -1159,6 +1171,10 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
             == 422
         )
 
+        with store.connection() as connection:
+            connection.execute(
+                "UPDATE provider_profiles SET selected_model='fixture/alternate' WHERE id='lm-studio'"
+            )
         patched = client.patch(
             f"/api/jobs/{job_id}",
             headers=HEADERS,
@@ -1166,12 +1182,14 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
                 "name": "Updated status",
                 "prompt": "Check the current status.",
                 "schedule": "0 */2 * * *",
+                "model": "fixture/alternate",
             },
         )
         assert patched.status_code == 200, patched.text
         assert patched.json()["job"]["name"] == "Updated status"
         assert patched.json()["job"]["prompt"] == "Check the current status."
         assert patched.json()["job"]["schedule"] == "0 */2 * * *"
+        assert patched.json()["job"]["model"] == "fixture/alternate"
         patched_repeat = client.patch(f"/api/jobs/{job_id}", headers=HEADERS, json={"repeat": 3})
         assert patched_repeat.status_code == 200
         assert patched_repeat.json()["job"]["repeat"] == {"times": 3, "completed": 0}
@@ -1195,6 +1213,7 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
         replay = client.post(f"/api/jobs/{job_id}/run", headers=run_headers)
         assert first.status_code == replay.status_code == 202
         assert first.json()["run_id"] == replay.json()["run_id"]
+        assert store.get_run(first.json()["run_id"])["model"] == "fixture/alternate"
         assert submitted == [finite_run.json()["run_id"], first.json()["run_id"]]
         assert (
             client.get(f"/api/jobs/{job_id}", headers=HEADERS).json()["job"]["next_run_at"]

@@ -854,6 +854,7 @@ class HermesJobCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     schedule: str = Field(min_length=1, max_length=128)
     prompt: str = Field(min_length=1, max_length=5_000)
+    model: str | None = Field(default=None, min_length=1, max_length=256)
     deliver: str = Field(default="local", min_length=1, max_length=200)
     timezone: str = Field(default="UTC", min_length=1, max_length=128)
     repeat: int | None = Field(default=None, ge=1)
@@ -867,6 +868,7 @@ class HermesJobPatchRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     schedule: str | None = Field(default=None, min_length=1, max_length=128)
     prompt: str | None = Field(default=None, min_length=1, max_length=5_000)
+    model: str | None = Field(default=None, min_length=1, max_length=256)
     deliver: str | None = Field(default=None, min_length=1, max_length=200)
     repeat: int | None = Field(default=None, ge=1)
     skills: list[str] | None = Field(default=None, max_length=50)
@@ -5606,6 +5608,7 @@ def create_app(
             "name": schedule["name"],
             "schedule": recurrence["cron_expression"],
             "prompt": schedule["objective"],
+            "model": recurrence["model"],
             "deliver": "local",
             "enabled": schedule["enabled"],
             "state": "scheduled" if schedule["enabled"] else "paused",
@@ -5654,12 +5657,21 @@ def create_app(
         except (ValueError, KeyError) as exc:
             raise HTTPException(status_code=422, detail="Choose a valid IANA timezone.") from exc
         with run_store.connection() as connection:
-            model_row = connection.execute(
+            model_rows = connection.execute(
                 "SELECT selected_model FROM provider_profiles "
                 "WHERE selected_model IS NOT NULL "
-                "ORDER BY CASE id WHEN 'lm-studio' THEN 0 ELSE 1 END LIMIT 1"
-            ).fetchone()
-        if model_row is None:
+                "ORDER BY CASE id WHEN 'lm-studio' THEN 0 ELSE 1 END"
+            ).fetchall()
+        configured_models = {str(row["selected_model"]) for row in model_rows}
+        if payload.model is not None and payload.model not in configured_models:
+            raise HTTPException(
+                status_code=422,
+                detail="Choose a model selected in a configured provider profile.",
+            )
+        selected_model = payload.model or (
+            str(model_rows[0]["selected_model"]) if model_rows else None
+        )
+        if selected_model is None:
             raise HTTPException(
                 status_code=409, detail="Select a provider model before creating an API job."
             )
@@ -5672,7 +5684,7 @@ def create_app(
                 objective=payload.prompt.strip(),
                 acceptance_criteria=[],
                 workspace=None,
-                model=str(model_row["selected_model"]),
+                model=selected_model,
                 start_at=first_run,
                 frequency="cron",
                 cron_expression=payload.schedule,
@@ -5713,6 +5725,19 @@ def create_app(
                 detail="Delivery and skill updates are not implemented.",
             )
         updates = {key: getattr(payload, key) for key in fields}
+        if "model" in fields:
+            if payload.model is None:
+                raise HTTPException(status_code=422, detail="Job model cannot be cleared.")
+            with run_store.connection() as connection:
+                configured = connection.execute(
+                    "SELECT 1 FROM provider_profiles WHERE selected_model=? LIMIT 1",
+                    (payload.model,),
+                ).fetchone()
+            if configured is None:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Choose a model selected in a configured provider profile.",
+                )
         try:
             job = schedule_store.update_job(job_id, updates)
         except ValueError as exc:
