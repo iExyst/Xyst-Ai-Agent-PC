@@ -433,6 +433,54 @@ def test_ntfy_schedule_delivery_revokes_changed_destination_and_reconciles_unkno
     assert current["executions"][0]["delivery_evidence"] == "sent"
 
 
+def test_ntfy_abandoned_schedule_send_is_unknown_and_can_be_reconciled(
+    workspace_tmp_path: Path,
+):
+    runs = RunStore(workspace_tmp_path / "ntfy-abandoned-schedule.sqlite3")
+    config = NtfyConfig.parse("https://ntfy.example", "private-topic", "results")
+    schedule_id, execution_id, _run_id = _create_ntfy_scheduled_run(runs, config)
+    store = NtfyStore(runs)
+
+    claimed = store.claim_schedule_delivery(config)
+    assert claimed is not None and claimed["execution_id"] == execution_id
+    with runs.connection() as connection:
+        assert (
+            connection.execute(
+                "SELECT state FROM schedule_deliveries WHERE execution_id=?", (execution_id,)
+            ).fetchone()["state"]
+            == "sending"
+        )
+
+    assert store.reconcile_schedule_sends() == 1
+    assert store.reconcile_schedule_sends() == 0
+    with runs.connection() as connection:
+        assert (
+            connection.execute(
+                "SELECT state FROM schedule_deliveries WHERE execution_id=?", (execution_id,)
+            ).fetchone()["state"]
+            == "unknown"
+        )
+    saved = ScheduleStore(runs).get(schedule_id)
+    assert saved is not None
+    assert saved["executions"][0]["delivery_evidence"] == "unknown"
+    assert store.claim_schedule_delivery(config) is None
+
+    assert (
+        ScheduleStore(runs).reconcile_delivery(
+            schedule_id,
+            execution_id,
+            f"ntfy:{NtfyStore.account_id(config)}",
+            "delivered",
+            channel="ntfy",
+            expected_identity=config.publish_topic,
+        )
+        == "resolved"
+    )
+    saved = ScheduleStore(runs).get(schedule_id)
+    assert saved is not None
+    assert saved["executions"][0]["delivery_evidence"] == "sent"
+
+
 def test_ntfy_api_keeps_tokens_in_vault_and_reconciles_ambiguous_reply(
     workspace_tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):

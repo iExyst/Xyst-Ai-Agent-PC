@@ -233,6 +233,28 @@ class NtfyStore:
                 (utc_now(), account_id),
             ).rowcount
 
+    def reconcile_schedule_sends(self) -> int:
+        """Fence interrupted ntfy schedule sends and retain evidence for owner reconciliation."""
+        with self.runs.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            rows = connection.execute(
+                "SELECT execution_id FROM schedule_deliveries "
+                "WHERE account_id GLOB 'ntfy:*' AND state='sending'"
+            ).fetchall()
+            if not rows:
+                return 0
+            connection.execute(
+                "UPDATE schedule_deliveries SET state='unknown',updated_at=? "
+                "WHERE account_id GLOB 'ntfy:*' AND state='sending'",
+                (utc_now(),),
+            )
+            for row in rows:
+                connection.execute(
+                    "UPDATE schedule_executions SET delivery_evidence='unknown' WHERE id=?",
+                    (row["execution_id"],),
+                )
+            return len(rows)
+
     def claim_delivery(self, account_id: str) -> dict[str, str] | None:
         with self.runs.connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
@@ -559,6 +581,7 @@ class NtfyService:
         config = NtfyConfig.parse(cast(str, server_url), cast(str, topic), cast(str, publish_topic))
         account_id = self.store.account_id(config)
         self.store.reconcile_sends(account_id)
+        self.store.reconcile_schedule_sends()
         timeout = httpx.Timeout(connect=10.0, read=None, write=15.0, pool=10.0)
         async with self.client_factory(
             timeout=timeout, follow_redirects=False, trust_env=False
