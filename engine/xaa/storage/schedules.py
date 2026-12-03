@@ -95,6 +95,7 @@ class ScheduleStore:
     def create(
         self,
         *,
+        name: str | None = None,
         objective: str,
         acceptance_criteria: list[str],
         workspace: str | None,
@@ -113,6 +114,9 @@ class ScheduleStore:
         idempotency_key: str | None = None,
         idempotency_payload_digest: str | None = None,
     ) -> dict[str, Any]:
+        resolved_name = (name or objective[:200]).strip()
+        if not resolved_name or len(resolved_name) > 200:
+            raise ValueError("Schedule name must contain 1–200 characters.")
         ZoneInfo(timezone)
         if frequency == "cron":
             if (
@@ -138,6 +142,7 @@ class ScheduleStore:
         ):
             raise ValueError("Idempotency key must contain 1–128 safe characters.")
         request_payload = {
+            "name": resolved_name,
             "objective": objective,
             "acceptance_criteria": acceptance_criteria,
             "workspace": workspace,
@@ -203,9 +208,10 @@ class ScheduleStore:
                     identity = existing["schedule_id"]
                 else:
                     connection.execute(
-                        "INSERT INTO schedules (id,objective,recurrence,mode,timezone,missed_run_policy,overlap_policy,quiet_hours,delivery_destination,failure_notification_destination,enabled,created_at,updated_at) VALUES (?,?,?,?,?,?,'skip',?,?,?,1,?,?)",
+                        "INSERT INTO schedules (id,name,objective,recurrence,mode,timezone,missed_run_policy,overlap_policy,quiet_hours,delivery_destination,failure_notification_destination,enabled,created_at,updated_at) VALUES (?,?,?,?,?,?,?,'skip',?,?,?,1,?,?)",
                         (
                             identity,
+                            resolved_name,
                             objective,
                             json.dumps(recurrence),
                             mode,
@@ -224,9 +230,10 @@ class ScheduleStore:
                     )
             else:
                 connection.execute(
-                    "INSERT INTO schedules (id,objective,recurrence,mode,timezone,missed_run_policy,overlap_policy,quiet_hours,delivery_destination,failure_notification_destination,enabled,created_at,updated_at) VALUES (?,?,?,?,?,?,'skip',?,?,?,1,?,?)",
+                    "INSERT INTO schedules (id,name,objective,recurrence,mode,timezone,missed_run_policy,overlap_policy,quiet_hours,delivery_destination,failure_notification_destination,enabled,created_at,updated_at) VALUES (?,?,?,?,?,?,?,'skip',?,?,?,1,?,?)",
                     (
                         identity,
+                        resolved_name,
                         objective,
                         json.dumps(recurrence),
                         mode,

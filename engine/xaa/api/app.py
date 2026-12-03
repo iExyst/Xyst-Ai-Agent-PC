@@ -785,6 +785,7 @@ class MCPServerResourceLimitsRequest(BaseModel):
 
 class CreateScheduleRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    name: str | None = Field(default=None, min_length=1, max_length=200)
     objective: str = Field(min_length=1, max_length=10_000)
     acceptance_criteria: list[str] = Field(default_factory=list, max_length=50)
     workspace: str | None = Field(default=None, max_length=2_048)
@@ -825,6 +826,7 @@ class ScheduleExecutionRecord(BaseModel):
 class ScheduleRecord(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: str
+    name: str
     objective: str
     recurrence: dict[str, Any]
     mode: Literal["observe", "authorized_automation"]
@@ -5669,6 +5671,7 @@ def create_app(
                 )
         try:
             return schedule_store.create(
+                name=payload.name,
                 objective=payload.objective,
                 acceptance_criteria=payload.acceptance_criteria,
                 workspace=str(selected_workspace) if selected_workspace is not None else None,

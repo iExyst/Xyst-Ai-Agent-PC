@@ -840,6 +840,7 @@ def test_schedule_api_auth_model_selection_workspace_and_pause(
     with TestClient(app) as client:
         assert client.get("/schedules").status_code == 401
         payload = {
+            "name": "Weekly status review",
             "objective": "Check project status",
             "acceptance_criteria": [],
             "workspace": str(workspace_tmp_path),
@@ -854,6 +855,7 @@ def test_schedule_api_auth_model_selection_workspace_and_pause(
         created = client.post("/schedules", headers=HEADERS, json=payload)
         assert created.status_code == 201, created.text
         record = created.json()
+        assert record["name"] == "Weekly status review"
         cron_schedule = client.post(
             "/schedules",
             headers=HEADERS,

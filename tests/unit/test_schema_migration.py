@@ -501,6 +501,33 @@ def test_schema_twenty_seven_preserves_existing_schedule_delivery_target(workspa
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
 
 
+def test_schema_fifty_one_adds_durable_schedule_names(workspace_tmp_path):
+    database = workspace_tmp_path / "schema-fifty-schedule-name.sqlite3"
+    store = RunStore(database)
+    schedule = ScheduleStore(store).create(
+        objective="Keep the existing schedule label",
+        acceptance_criteria=[],
+        workspace=None,
+        model="fixture/model",
+        start_at=parse_local_time("2030-01-02T12:00"),
+        frequency="daily",
+        timezone="UTC",
+        missed_run_policy="skip",
+        max_iterations=4,
+        max_seconds=60,
+    )
+    assert schedule["name"] == "Keep the existing schedule label"
+    with store.connection() as connection:
+        connection.execute("ALTER TABLE schedules DROP COLUMN name")
+        connection.execute("PRAGMA user_version=50")
+
+    migrated = RunStore(database)
+    result = ScheduleStore(migrated).get(schedule["id"])
+    assert result is not None
+    assert result["name"] == "Keep the existing schedule label"
+    assert result["objective"] == schedule["objective"]
+
+
 def test_schema_thirteen_adds_durable_cli_chat_session_configuration(workspace_tmp_path):
     database = workspace_tmp_path / "schema-thirteen.sqlite3"
     store = RunStore(database)

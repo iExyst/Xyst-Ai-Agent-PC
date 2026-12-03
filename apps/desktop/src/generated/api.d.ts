@@ -3442,6 +3442,8 @@ export interface components {
             mode: "observe" | "authorized_automation";
             /** Model */
             model: string;
+            /** Name */
+            name?: string | null;
             /** Objective */
             objective: string;
             /** Quiet Hours */
@@ -5007,6 +5009,8 @@ export interface components {
              * @enum {string}
              */
             mode: "observe" | "authorized_automation";
+            /** Name */
+            name: string;
             /** Objective */
             objective: string;
             /** Overlap Policy */

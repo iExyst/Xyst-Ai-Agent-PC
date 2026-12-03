@@ -23,7 +23,7 @@ from xaa.runtime.states import ALLOWED_TRANSITIONS, RunState
 from xaa.storage.artifact_names import safe_upload_filename
 from xaa.storage.conversation_index import install_index
 
-DATABASE_SCHEMA_VERSION = 50
+DATABASE_SCHEMA_VERSION = 51
 
 
 def _is_normalized_relative_workspace_path(path: str) -> bool:
@@ -646,6 +646,7 @@ class RunStore:
                 );
                 CREATE TABLE IF NOT EXISTS schedules (
                     id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL DEFAULT '',
                     objective TEXT NOT NULL,
                     recurrence TEXT NOT NULL,
                     mode TEXT NOT NULL DEFAULT 'observe',
@@ -1064,6 +1065,12 @@ class RunStore:
             schedule_columns = {
                 row["name"] for row in connection.execute("PRAGMA table_info(schedules)")
             }
+            if "name" not in schedule_columns:
+                connection.execute("ALTER TABLE schedules ADD COLUMN name TEXT NOT NULL DEFAULT ''")
+            connection.execute(
+                "UPDATE schedules SET name=CASE WHEN objective='' THEN 'Scheduled task' "
+                "ELSE substr(objective,1,200) END WHERE name=''"
+            )
             if "failure_notification_destination" not in schedule_columns:
                 connection.execute(
                     "ALTER TABLE schedules ADD COLUMN failure_notification_destination TEXT"

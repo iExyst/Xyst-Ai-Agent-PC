@@ -34,7 +34,7 @@ test('create, inspect, pause and resume a durable local schedule',async({page})=
         requests.push(body);
         return route.fulfill({status:201,json:schedules[0],headers});
       }
-      const saved={id:'schedule-1',objective:body.objective,recurrence:{frequency:body.frequency,...(body.cron_expression?{cron_expression:body.cron_expression}:{}),next_at:body.start_at,workspace:body.workspace,model:body.model},mode:body.mode,timezone:body.timezone,missed_run_policy:body.missed_run_policy,overlap_policy:'skip',quiet_hours:body.quiet_hours??null,delivery_destination:body.telegram_user_id?'telegram:bot-42:'+body.telegram_user_id:null,failure_notification_destination:body.telegram_failure_user_id?'telegram:bot-42:'+body.telegram_failure_user_id:null,enabled:true,created_at:'2026-11-05T00:00:00Z',updated_at:'2026-11-05T00:00:00Z',executions:[{id:'execution-1',occurrence_id:'schedule-1:2026-11-05T12:00',run_id:'run-1',state:'completed',delivery_evidence:'retrying',delivery_destination:'telegram:bot-42:'+body.telegram_user_id,delivery_attempt_count:2,delivery_next_attempt_at:'2026-11-05T12:00:10+00:00',created_at:'2026-11-05T12:00:00Z',completed_at:'2026-11-05T12:00:01Z'},{id:'execution-2',occurrence_id:'schedule-1:2026-11-06T12:00',run_id:'run-2',state:'completed',delivery_evidence:'unknown',delivery_destination:'telegram:bot-42:'+body.telegram_failure_user_id,delivery_attempt_count:2,delivery_next_attempt_at:null,created_at:'2026-11-06T12:00:00Z',completed_at:'2026-11-06T12:00:01Z'}]};
+      const saved={id:'schedule-1',name:body.name??body.objective.slice(0,200),objective:body.objective,recurrence:{frequency:body.frequency,...(body.cron_expression?{cron_expression:body.cron_expression}:{}),next_at:body.start_at,workspace:body.workspace,model:body.model},mode:body.mode,timezone:body.timezone,missed_run_policy:body.missed_run_policy,overlap_policy:'skip',quiet_hours:body.quiet_hours??null,delivery_destination:body.telegram_user_id?'telegram:bot-42:'+body.telegram_user_id:null,failure_notification_destination:body.telegram_failure_user_id?'telegram:bot-42:'+body.telegram_failure_user_id:null,enabled:true,created_at:'2026-11-05T00:00:00Z',updated_at:'2026-11-05T00:00:00Z',executions:[{id:'execution-1',occurrence_id:'schedule-1:2026-11-05T12:00',run_id:'run-1',state:'completed',delivery_evidence:'retrying',delivery_destination:'telegram:bot-42:'+body.telegram_user_id,delivery_attempt_count:2,delivery_next_attempt_at:'2026-11-05T12:00:10+00:00',created_at:'2026-11-05T12:00:00Z',completed_at:'2026-11-05T12:00:01Z'},{id:'execution-2',occurrence_id:'schedule-1:2026-11-06T12:00',run_id:'run-2',state:'completed',delivery_evidence:'unknown',delivery_destination:'telegram:bot-42:'+body.telegram_failure_user_id,delivery_attempt_count:2,delivery_next_attempt_at:null,created_at:'2026-11-06T12:00:00Z',completed_at:'2026-11-06T12:00:01Z'}]};
       schedules.unshift(saved);
       return route.fulfill({status:503,json:{detail:'Simulated response loss after durable schedule creation.'},headers});
     }
@@ -63,6 +63,7 @@ test('create, inspect, pause and resume a durable local schedule',async({page})=
   await navigateMainSection(page,'Automations');
   const panel=page.getByRole('region',{name:'Automations',exact:true});
   const browserTimezone=await page.evaluate(()=>Intl.DateTimeFormat().resolvedOptions().timeZone);
+  await panel.getByLabel('Schedule name (optional)',{exact:true}).fill('Daily health review');
   await panel.getByLabel('Scheduled objective',{exact:true}).fill('Review repository health');
   await panel.getByLabel('Timezone (IANA)',{exact:true}).fill('Invalid/Timezone');
   await panel.getByRole('button',{name:'Create schedule',exact:true}).click();
@@ -82,9 +83,10 @@ test('create, inspect, pause and resume a durable local schedule',async({page})=
   await panel.getByRole('button',{name:'Create schedule',exact:true}).click();
   await expect(panel.getByRole('alert')).toContainText('local engine is unavailable');
   await panel.getByRole('button',{name:'Create schedule',exact:true}).click();
+  await expect(panel.getByText('Daily health review',{exact:true})).toBeVisible();
   await expect(panel.getByText('Review repository health',{exact:true})).toBeVisible();
   await expect(panel.getByText('Authorized automation · Workspace changes permitted',{exact:true})).toBeVisible();
-  const scheduleCard=panel.locator('.automation-schedule-card').filter({hasText:'Review repository health'});
+  const scheduleCard=panel.locator('.automation-schedule-card').filter({hasText:'Daily health review'});
   await expect(scheduleCard).toContainText('Cron · */15 * * * *');
   const scheduledTime=scheduleCard.locator('time');
   const expectedWallTime=await page.evaluate(value=>new Intl.DateTimeFormat(undefined,{timeZone:'UTC',weekday:'short',month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'}).format(new Date(`${value}:00Z`)),requests[0].start_at);
@@ -121,7 +123,7 @@ test('create, inspect, pause and resume a durable local schedule',async({page})=
   expect(requests).toHaveLength(2);
   expect(scheduleAttempts).toHaveLength(2);
   expect(scheduleAttempts[0].key).toBeTruthy();
-  expect(requests[0]).toMatchObject({objective:'Review repository health',workspace:'C:\\fixture-project',mode:'authorized_automation',frequency:'cron',cron_expression:'*/15 * * * *',missed_run_policy:'run_once',model:'fixture/model',timezone:browserTimezone,telegram_user_id:'123456',telegram_failure_user_id:'654321',quiet_hours:'22:00-07:00'});
+  expect(requests[0]).toMatchObject({name:'Daily health review',objective:'Review repository health',workspace:'C:\\fixture-project',mode:'authorized_automation',frequency:'cron',cron_expression:'*/15 * * * *',missed_run_policy:'run_once',model:'fixture/model',timezone:browserTimezone,telegram_user_id:'123456',telegram_failure_user_id:'654321',quiet_hours:'22:00-07:00'});
   expect(requests[1]).toEqual({telegram_user_id:'654321',telegram_failure_user_id:'123456'});
   linkedUsers.splice(0,1);
   await panel.getByRole('button',{name:'Refresh schedules',exact:true}).click();

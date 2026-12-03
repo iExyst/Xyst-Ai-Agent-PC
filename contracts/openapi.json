@@ -1686,6 +1686,19 @@
             "title": "Model",
             "type": "string"
           },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
           "objective": {
             "maxLength": 10000,
             "minLength": 1,
@@ -6279,6 +6292,10 @@
             "title": "Mode",
             "type": "string"
           },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
           "objective": {
             "title": "Objective",
             "type": "string"
@@ -6314,6 +6331,7 @@
         },
         "required": [
           "id",
+          "name",
           "objective",
           "recurrence",
           "mode",

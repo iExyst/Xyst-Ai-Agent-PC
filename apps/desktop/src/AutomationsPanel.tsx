@@ -48,6 +48,7 @@ function recipientKey(destination:string|null|undefined) {
 
 export function AutomationsPanel({client,model,workspace}:{client:EngineClient;model:string;workspace:string}) {
   const [items,setItems]=useState<Schedule[]>([]);
+  const [name,setName]=useState('');
   const [objective,setObjective]=useState('');
   const [startAt,setStartAt]=useState(()=>localDateTime(new Date(Date.now()+15*60_000)));
   const [frequency,setFrequency]=useState<'once'|'daily'|'weekly'|'cron'>('once');
@@ -93,12 +94,12 @@ export function AutomationsPanel({client,model,workspace}:{client:EngineClient;m
       if(Boolean(quietStart)!==Boolean(quietEnd))throw new Error('Set both quiet-hours times or leave both empty.');
       if(quietStart&&quietStart===quietEnd)throw new Error('Quiet hours must have different start and end times.');
       const quietHours=quietStart&&quietEnd?`${quietStart}-${quietEnd}`:undefined;
-      const input:Parameters<EngineClient['createSchedule']>[0]={objective,acceptance_criteria:[],workspace:workspace||null,mode:authorizedWorkspaceWrites?'authorized_automation':'observe',model,start_at:startAt,frequency,...(frequency==='cron'?{cron_expression:cronExpression.trim()}:{}),timezone,missed_run_policy:missedRunPolicy,max_iterations:8,max_seconds:900,...(quietHours?{quiet_hours:quietHours}:{}),...(telegramDeliveryUser?{telegram_user_id:telegramDeliveryUser}:{}),...(telegramFailureUser?{telegram_failure_user_id:telegramFailureUser}:{})};
+      const input:Parameters<EngineClient['createSchedule']>[0]={...(name.trim()?{name:name.trim()}:{}),objective,acceptance_criteria:[],workspace:workspace||null,mode:authorizedWorkspaceWrites?'authorized_automation':'observe',model,start_at:startAt,frequency,...(frequency==='cron'?{cron_expression:cronExpression.trim()}:{}),timezone,missed_run_policy:missedRunPolicy,max_iterations:8,max_seconds:900,...(quietHours?{quiet_hours:quietHours}:{}),...(telegramDeliveryUser?{telegram_user_id:telegramDeliveryUser}:{}),...(telegramFailureUser?{telegram_failure_user_id:telegramFailureUser}:{})};
       const requestPayload=JSON.stringify(input);
       if(pendingCreate.current?.payload!==requestPayload)pendingCreate.current={payload:requestPayload,key:crypto.randomUUID()};
       const schedule=await client.createSchedule(input,pendingCreate.current.key);
       pendingCreate.current=undefined;
-      setItems(current=>[schedule,...current]);setObjective('');setAuthorizedWorkspaceWrites(false);
+      setItems(current=>[schedule,...current]);setName('');setObjective('');setAuthorizedWorkspaceWrites(false);
     } catch(failure) {setError(failure instanceof Error?failure.message:'Could not create the schedule.');}
     finally {setBusy(false);}
   }
@@ -135,6 +136,8 @@ export function AutomationsPanel({client,model,workspace}:{client:EngineClient;m
   return <section aria-labelledby="automations-title">
     <h2 id="automations-title">Automations</h2>
     <p>Scheduled objectives run through the same coordinator and appear in run history. They default to read-only Observe mode. You can separately authorize recurring file changes in the selected workspace; this does not grant shell commands, browser writes or MCP write tools. Telegram delivery is optional and authorizes a result message and, separately, a failure notice to the linked private accounts you select.</p>
+    <label htmlFor="schedule-name">Schedule name (optional)</label>
+    <input id="schedule-name" value={name} onChange={event=>setName(event.target.value)} maxLength={200} disabled={busy}/>
     <label htmlFor="schedule-objective">Scheduled objective</label>
     <textarea id="schedule-objective" value={objective} onChange={event=>setObjective(event.target.value)} maxLength={10000} disabled={busy}/>
     <label className="procedure-permission"><input type="checkbox" checked={authorizedWorkspaceWrites} disabled={busy||!workspace} onChange={event=>setAuthorizedWorkspaceWrites(event.target.checked)}/>Authorize recurring file changes in this workspace</label>
@@ -175,7 +178,8 @@ export function AutomationsPanel({client,model,workspace}:{client:EngineClient;m
     <p>Quiet hours defer authorized Telegram result messages; they do not delay the scheduled run. Set a start and end to cover a local daily window, including overnight windows. Daylight-saving gaps are skipped; repeated wall-clock times run once at the earlier offset. Overlapping runs are skipped. Choose a local model above before scheduling.</p>
     <button type="button" onClick={()=>void create()} disabled={busy||!objective.trim()||!model||!startAt||!timezone.trim()}>Create schedule</button>
     {items.length>0&&<ul className="automation-schedule-list">{items.map(item=><li key={item.id} className="automation-schedule-card">
-      <header><div><p className="eyebrow">SCHEDULED OBJECTIVE</p><h3>{item.objective}</h3></div><span className={`automation-schedule-state ${item.enabled?'is-enabled':'is-paused'}`}>{item.enabled?'Enabled':'Disabled'}</span></header>
+      <header><div><p className="eyebrow">SCHEDULED OBJECTIVE</p><h3>{item.name}</h3></div><span className={`automation-schedule-state ${item.enabled?'is-enabled':'is-paused'}`}>{item.enabled?'Enabled':'Disabled'}</span></header>
+      <p className="automation-schedule-mode">{item.objective}</p>
       <p className="automation-schedule-mode">{item.mode==='authorized_automation'?'Authorized automation · Workspace changes permitted':'Observe · Read only'}</p>
       <p className="automation-schedule-next"><span>{recurrenceLabel(item.recurrence)}</span><span>Next run in {item.timezone}: <time dateTime={String(item.recurrence.next_at??'')}>{formatLocalSchedule(item.recurrence.next_at,item.timezone)}</time></span>{item.quiet_hours&&<span>Telegram quiet hours {item.quiet_hours}</span>}{item.delivery_destination&&<span>Telegram result user {item.delivery_destination.split(':')[2]}</span>}{item.failure_notification_destination&&<span>Telegram failure user {item.failure_notification_destination.split(':')[2]}</span>}</p>
       <button type="button" disabled={busy} onClick={()=>void toggle(item)}>{item.enabled?'Pause schedule':'Resume schedule'}</button>
