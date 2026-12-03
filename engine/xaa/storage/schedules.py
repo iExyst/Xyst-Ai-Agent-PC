@@ -419,7 +419,11 @@ class ScheduleStore:
                 if not isinstance(updates["enabled"], bool):
                     raise ValueError("Job enabled must be a boolean.")
                 repeat = recurrence.get("repeat", {"times": None, "completed": 0})
-                if updates["enabled"] and repeat.get("times") is not None and int(repeat.get("completed", 0)) >= int(repeat["times"]):
+                if (
+                    updates["enabled"]
+                    and repeat.get("times") is not None
+                    and int(repeat.get("completed", 0)) >= int(repeat["times"])
+                ):
                     raise ValueError("Job has reached its configured repeat limit.")
                 assignments.append("enabled=?")
                 values.append(int(updates["enabled"]))
@@ -461,9 +465,11 @@ class ScheduleStore:
                 return False
             recurrence = json.loads(row["recurrence"])
             repeat = recurrence.get("repeat", {})
-            if enabled and repeat.get("times") is not None and int(
-                repeat.get("completed", 0)
-            ) >= int(repeat["times"]):
+            if (
+                enabled
+                and repeat.get("times") is not None
+                and int(repeat.get("completed", 0)) >= int(repeat["times"])
+            ):
                 return False
             cursor = connection.execute(
                 "UPDATE schedules SET enabled=?,updated_at=? WHERE id=?",

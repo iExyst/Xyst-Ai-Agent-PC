@@ -1144,17 +1144,20 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
         finite_after = client.get(f"/api/jobs/{finite_job['id']}", headers=HEADERS).json()["job"]
         assert finite_after["enabled"] is False
         assert finite_after["repeat"] == {"times": 1, "completed": 1}
-        assert client.post(
-            f"/api/jobs/{finite_job['id']}/resume", headers=HEADERS
-        ).status_code == 409
+        assert (
+            client.post(f"/api/jobs/{finite_job['id']}/resume", headers=HEADERS).status_code == 409
+        )
         with store.connection() as connection:
             connection.execute(
                 "UPDATE runs SET state='completed' WHERE id=?", (finite_run.json()["run_id"],)
             )
-        assert client.post(
-            f"/api/jobs/{finite_job['id']}/run",
-            headers={**HEADERS, "Idempotency-Key": "finite-job-run-2"},
-        ).status_code == 422
+        assert (
+            client.post(
+                f"/api/jobs/{finite_job['id']}/run",
+                headers={**HEADERS, "Idempotency-Key": "finite-job-run-2"},
+            ).status_code
+            == 422
+        )
 
         patched = client.patch(
             f"/api/jobs/{job_id}",
@@ -1169,14 +1172,10 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
         assert patched.json()["job"]["name"] == "Updated status"
         assert patched.json()["job"]["prompt"] == "Check the current status."
         assert patched.json()["job"]["schedule"] == "0 */2 * * *"
-        patched_repeat = client.patch(
-            f"/api/jobs/{job_id}", headers=HEADERS, json={"repeat": 3}
-        )
+        patched_repeat = client.patch(f"/api/jobs/{job_id}", headers=HEADERS, json={"repeat": 3})
         assert patched_repeat.status_code == 200
         assert patched_repeat.json()["job"]["repeat"] == {"times": 3, "completed": 0}
-        cleared_repeat = client.patch(
-            f"/api/jobs/{job_id}", headers=HEADERS, json={"repeat": None}
-        )
+        cleared_repeat = client.patch(f"/api/jobs/{job_id}", headers=HEADERS, json={"repeat": None})
         assert cleared_repeat.status_code == 200
         assert cleared_repeat.json()["job"]["repeat"] == {"times": None, "completed": 0}
         next_run_before_manual = patched.json()["job"]["next_run_at"]

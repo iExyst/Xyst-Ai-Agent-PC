@@ -5747,7 +5747,9 @@ def create_app(
     ) -> dict[str, Any]:
         job = lookup_hermes_job(job_id)
         if not schedule_store.set_enabled(str(job["id"]), True):
-            raise HTTPException(status_code=409, detail="Job has reached its configured repeat limit.")
+            raise HTTPException(
+                status_code=409, detail="Job has reached its configured repeat limit."
+            )
         updated = schedule_store.get(str(job["id"]))
         assert updated is not None
         return {"job": hermes_job_record(updated)}
