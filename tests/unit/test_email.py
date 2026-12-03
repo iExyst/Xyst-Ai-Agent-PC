@@ -1311,7 +1311,7 @@ def test_email_api_keeps_password_secret_and_rejects_unauthorized_access(
     assert credentials.get("email-mailbox-password") is None
 
 
-def test_email_service_delivers_full_tls_socket_cycle_without_duplicate_reply(
+def test_email_service_delivers_full_tls_socket_and_scheduled_cycles_once(
     workspace_tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     tmp_path = workspace_tmp_path
@@ -1407,6 +1407,7 @@ def test_email_service_delivers_full_tls_socket_cycle_without_duplicate_reply(
             connection = self.request
             connection.settimeout(5)
             reader, writer = self.rfile, self.wfile
+            tls_enabled = False
             writer.write(b"220 localhost XAA mail cycle fixture\r\n")
             writer.flush()
             while line := reader.readline():
@@ -1415,7 +1416,7 @@ def test_email_service_delivers_full_tls_socket_cycle_without_duplicate_reply(
                 if verb.upper() == "EHLO":
                     writer.write(
                         b"250-localhost\r\n250-STARTTLS\r\n250 SIZE 100000\r\n"
-                        if not captured["smtp_tls"]
+                        if not tls_enabled
                         else b"250-localhost\r\n250-AUTH PLAIN LOGIN\r\n250 SIZE 100000\r\n"
                     )
                 elif verb.upper() == "STARTTLS":
@@ -1423,6 +1424,7 @@ def test_email_service_delivers_full_tls_socket_cycle_without_duplicate_reply(
                     writer.flush()
                     connection = server_tls.wrap_socket(connection, server_side=True)
                     captured["smtp_tls"].append(connection.version())
+                    tls_enabled = True
                     self.request = connection
                     self.rfile = connection.makefile("rb")
                     self.wfile = connection.makefile("wb")
@@ -1518,7 +1520,20 @@ def test_email_service_delivers_full_tls_socket_cycle_without_duplicate_reply(
                     (utc_now(), utc_now()),
                 )
             submitted: list[str] = []
+            captured["smtp_errors"] = []
             service = EmailService(runs, credentials, submitted.append)
+
+            def track_send(send):
+                def wrapped(send_config, delivery):
+                    try:
+                        return send(send_config, delivery)
+                    except Exception as exc:
+                        captured["smtp_errors"].append(repr(exc))
+                        raise
+
+                return wrapped
+
+            service._send = track_send(service._send)
 
             async def scenario() -> None:
                 await service.cycle()
@@ -1536,11 +1551,65 @@ def test_email_service_delivers_full_tls_socket_cycle_without_duplicate_reply(
                         {"message": {"role": "assistant", "content": "The check passed."}},
                     )
                 await service.cycle()
+
+                from xaa.scheduler.service import ScheduleService
+                from xaa.storage.schedules import ScheduleStore
+
+                scheduled_at = datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=2)
+                schedules = ScheduleStore(runs)
+                schedule = schedules.create(
+                    objective="Produce a scheduled report",
+                    acceptance_criteria=[],
+                    workspace=None,
+                    model="fixture/model",
+                    start_at=scheduled_at,
+                    frequency="once",
+                    timezone="UTC",
+                    missed_run_policy="run_once",
+                    max_iterations=2,
+                    max_seconds=60,
+                    delivery_destination=f"email:{config.address}:owner@example.test",
+                )
+                schedule_run_ids = ScheduleService(runs, submitted.append).tick(
+                    scheduled_at.replace(tzinfo=UTC)
+                )
+                assert len(schedule_run_ids) == 1
+                schedule_run_id = schedule_run_ids[0]
+                with runs.connection() as connection:
+                    connection.execute(
+                        "UPDATE runs SET state='completed',updated_at=? WHERE id=?",
+                        (utc_now(), schedule_run_id),
+                    )
+                    RunStore.record_event(
+                        connection,
+                        schedule_run_id,
+                        "model.message",
+                        {
+                            "message": {
+                                "role": "assistant",
+                                "content": "The scheduled check passed.",
+                            }
+                        },
+                    )
+                await service.cycle()
                 restarted_service = EmailService(runs, credentials, submitted.append)
+                restarted_service._send = track_send(restarted_service._send)
                 await restarted_service.cycle()
+                assert schedules.get(schedule["id"]) is not None
 
             asyncio.run(scenario())
-            assert len(submitted) == 1
+            assert len(submitted) == 2
+            with runs.connection() as connection:
+                schedule_delivery_state = connection.execute(
+                    "SELECT d.state,d.account_id,d.external_identity,d.result_external_identity "
+                    "FROM schedule_deliveries d JOIN schedule_executions e ON e.id=d.execution_id "
+                    "JOIN runs r ON r.id=e.run_id"
+                ).fetchone()
+            assert schedule_delivery_state is not None
+            assert schedule_delivery_state["state"] == "sent", (
+                dict(schedule_delivery_state),
+                captured["smtp_errors"],
+            )
             assert store.status(config.address)["deliveries"] == {"sent": 1}
             with runs.connection() as connection:
                 row = connection.execute(
@@ -1562,15 +1631,28 @@ def test_email_service_delivers_full_tls_socket_cycle_without_duplicate_reply(
 
     assert captured["imap_login"] == 'agent@example.test "fixture-app-password"'
     assert captured["imap_fetches"] == 1
-    assert len(captured["imap_searches"]) == 3
+    assert len(captured["imap_searches"]) == 4
     assert captured["imap_searches"][0].endswith("UID 1:*")
     assert all(item.endswith("UID 2:*") for item in captured["imap_searches"][1:])
-    assert captured["smtp_tls"]
+    assert len(captured["smtp_tls"]) == 2
     assert set(captured["smtp_tls"]) <= {"TLSv1.2", "TLSv1.3"}
-    assert captured["smtp_auth"] == ["\x00agent@example.test\x00fixture-app-password"]
+    assert captured["smtp_auth"] == [
+        "\x00agent@example.test\x00fixture-app-password",
+        "\x00agent@example.test\x00fixture-app-password",
+    ]
     assert str(captured["mail_from"]).lower().startswith("from:<agent@example.test>")
     assert str(captured["rcpt_to"]).lower() == "to:<owner@example.test>"
-    assert len(captured["smtp_messages"]) == 1
+    assert len(captured["smtp_messages"]) == 2
     reply = captured["smtp_messages"][0]
     assert original_message_id.encode("ascii") in reply
     assert b"The check passed." in reply
+    scheduled_report = captured["smtp_messages"][1]
+    assert b"The scheduled check passed." in scheduled_report
+    with runs.connection() as connection:
+        scheduled_delivery = connection.execute(
+            "SELECT state,message_id FROM schedule_deliveries"
+        ).fetchone()
+    assert scheduled_delivery is not None
+    assert scheduled_delivery["state"] == "sent"
+    assert scheduled_delivery["message_id"]
+    assert scheduled_delivery["message_id"].encode("ascii") in scheduled_report
