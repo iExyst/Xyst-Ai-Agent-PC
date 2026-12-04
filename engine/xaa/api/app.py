@@ -194,7 +194,12 @@ from xaa.storage.history import latest_unfinished_run, list_runs
 from xaa.storage.mcp import MCPRegistry, MCPServerSpec
 from xaa.storage.memory import MemoryStore
 from xaa.storage.runs import InvalidTransition, LeaseLost, RunStore, utc_now
-from xaa.storage.schedules import ScheduleStore, parse_local_time, validate_quiet_hours
+from xaa.storage.schedules import (
+    ScheduleStore,
+    cron_uses_seconds,
+    parse_local_time,
+    validate_quiet_hours,
+)
 from xaa.storage.skills import (
     MAX_PROCEDURE_SELECTION_CONTEXT_BYTES,
     MAX_PROCEDURE_SELECTION_SNAPSHOT_BYTES,
@@ -804,7 +809,7 @@ class CreateScheduleRequest(BaseModel):
     workspace: str | None = Field(default=None, max_length=2_048)
     mode: Literal["observe", "authorized_automation"] = "observe"
     model: str = Field(min_length=1, max_length=256)
-    start_at: str = Field(min_length=16, max_length=16)
+    start_at: str = Field(min_length=16, max_length=19)
     frequency: Literal["once", "daily", "weekly", "cron"]
     cron_expression: str | None = Field(default=None, max_length=128)
     timezone: str = Field(min_length=1, max_length=128)
@@ -905,12 +910,12 @@ def parse_hermes_job_schedule(
     except (ValueError, KeyError) as exc:
         raise ValueError("Choose a valid IANA timezone.") from exc
     if croniter.is_valid(value):
-        if len(value.split()) == 6:
-            raise ValueError(
-                "Six-field cron schedules require second-level cadence, which the current "
-                "scheduler does not support. Use a five-field cron expression."
-            )
-        now = datetime.now(ZoneInfo(timezone)).replace(tzinfo=None, second=0, microsecond=0)
+        seconds_cron = len(value.split()) == 6
+        if len(value.split()) not in {5, 6} and not value.startswith("@"):
+            raise ValueError("Provide a valid five- or six-field cron schedule.")
+        now = datetime.now(ZoneInfo(timezone)).replace(tzinfo=None, microsecond=0)
+        if not seconds_cron:
+            now = now.replace(second=0)
         first_run = croniter(value, now, max_years_between_matches=50).get_next(datetime)
         return "cron", first_run, value, None
     natural_cron = _natural_schedule_to_cron(value)
@@ -5799,6 +5804,11 @@ def create_app(
                 .astimezone(ZoneInfo(str(schedule["timezone"])))
                 .isoformat()
             )
+        elif (
+            recurrence.get("frequency") == "cron"
+            and len(str(recurrence.get("cron_expression", "")).split()) == 6
+        ):
+            next_run_at = datetime.fromisoformat(next_run_at).isoformat(timespec="seconds")
         deliver = (
             f"telegram:{destination_parts[2]}"
             if len(destination_parts) == 3 and destination_parts[0] == "telegram"
@@ -6247,7 +6257,12 @@ def create_app(
             if existing is not None:
                 return existing
         try:
-            start_at = parse_local_time(payload.start_at)
+            start_at = parse_local_time(
+                payload.start_at,
+                preserve_seconds=(
+                    payload.frequency == "cron" and cron_uses_seconds(payload.cron_expression)
+                ),
+            )
             ZoneInfo(payload.timezone)
         except (ValueError, KeyError) as exc:
             raise HTTPException(

@@ -12,6 +12,7 @@ from xaa.api.app import create_app, parse_hermes_job_schedule
 from xaa.channels.telegram import TelegramIdentity, TelegramStore
 from xaa.providers.lm_studio import LMStudioProvider, ModelInfo
 from xaa.runtime.coordinator import Coordinator
+from xaa.runtime.states import RunState
 from xaa.scheduler.service import ScheduleService, due_occurrence
 from xaa.storage.runs import RunStore
 from xaa.storage.schedules import (
@@ -51,8 +52,11 @@ def test_hermes_natural_weekday_schedules_map_to_cron() -> None:
         assert frequency == "cron"
         assert expression == expected_cron
         assert interval is None
-    with pytest.raises(ValueError, match="second-level cadence"):
-        parse_hermes_job_schedule("0 * * * * *", "UTC")
+    frequency, first_run, expression, interval = parse_hermes_job_schedule("* * * * * */2", "UTC")
+    assert frequency == "cron"
+    assert expression == "* * * * * */2"
+    assert first_run.second % 2 == 0
+    assert interval is None
     with pytest.raises(ValueError, match="valid five-field cron schedule"):
         parse_hermes_job_schedule("every someday at 9am", "UTC")
 
@@ -97,6 +101,61 @@ def test_cron_due_occurrence_uses_latest_local_minute_and_named_timezone() -> No
         datetime(2030, 1, 2, 17, 30, tzinfo=UTC),
         2,
     )
+
+
+def test_seconds_cron_due_occurrence_tracks_second_precision() -> None:
+    recurrence = {
+        "next_at": "2030-01-02T12:00:02",
+        "frequency": "cron",
+        "cron_expression": "* * * * * */2",
+    }
+    due = due_occurrence(recurrence, "UTC", datetime(2030, 1, 2, 12, 0, 3, tzinfo=UTC))
+    assert due == (
+        datetime(2030, 1, 2, 12, 0, 2),
+        datetime(2030, 1, 2, 12, 0, 2, tzinfo=UTC),
+        1,
+    )
+    later = due_occurrence(recurrence, "UTC", datetime(2030, 1, 2, 12, 0, 5, tzinfo=UTC))
+    assert later == (
+        datetime(2030, 1, 2, 12, 0, 4),
+        datetime(2030, 1, 2, 12, 0, 4, tzinfo=UTC),
+        2,
+    )
+
+
+def test_seconds_cron_dispatch_persists_distinct_occurrences(workspace_tmp_path: Path) -> None:
+    store = RunStore(workspace_tmp_path / "seconds-cron-schedule.sqlite3")
+    schedules = ScheduleStore(store)
+    schedule = schedules.create(
+        objective="Inspect the workspace",
+        acceptance_criteria=["Report evidence"],
+        workspace=None,
+        model="fixture/model",
+        start_at=datetime(2030, 1, 2, 12, 0, 2),
+        frequency="cron",
+        cron_expression="* * * * * */2",
+        timezone="UTC",
+        missed_run_policy="run_once",
+        max_iterations=4,
+        max_seconds=60,
+    )
+    submitted: list[str] = []
+    service = ScheduleService(store, submitted.append)
+    first = service.tick(datetime(2030, 1, 2, 12, 0, 2, 200_000, tzinfo=UTC))
+    assert len(first) == 1
+    saved = schedules.get(schedule["id"])
+    assert saved is not None
+    assert saved["recurrence"]["next_at"] == "2030-01-02T12:00:04"
+    assert saved["executions"][0]["occurrence_id"].endswith("2030-01-02T12:00:02")
+    store.transition(first[0], RunState.CANCELLED, reason="test_complete")
+    second = service.tick(datetime(2030, 1, 2, 12, 0, 4, 200_000, tzinfo=UTC))
+    assert len(second) == 1
+    saved = schedules.get(schedule["id"])
+    assert saved is not None
+    assert len(saved["executions"]) == 2
+    assert saved["executions"][0]["occurrence_id"] != saved["executions"][1]["occurrence_id"]
+    assert service._has_seconds_cron() is True
+    assert submitted == first + second
 
 
 def test_interval_due_occurrence_uses_elapsed_utc_through_dst_fallback() -> None:
@@ -949,6 +1008,18 @@ def test_schedule_api_auth_model_selection_workspace_and_pause(
         )
         assert cron_schedule.status_code == 201, cron_schedule.text
         assert cron_schedule.json()["recurrence"]["cron_expression"] == "0 12 * * *"
+        seconds_cron_schedule = client.post(
+            "/schedules",
+            headers=HEADERS,
+            json={
+                **payload,
+                "start_at": "2030-01-02T12:00:02",
+                "frequency": "cron",
+                "cron_expression": "* * * * * */2",
+            },
+        )
+        assert seconds_cron_schedule.status_code == 201, seconds_cron_schedule.text
+        assert seconds_cron_schedule.json()["recurrence"]["next_at"] == "2030-01-02T12:00:02"
         invalid_cron = client.post(
             "/schedules",
             headers=HEADERS,
@@ -1205,18 +1276,35 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
         assert client.get("/api/jobs", headers=HEADERS).json() == {"jobs": [job]}
         assert client.get(f"/api/jobs/{job_id}", headers=HEADERS).json() == {"job": job}
         assert client.get("/api/jobs/not-a-job-id", headers=HEADERS).status_code == 422
-        unsupported_seconds_cron = client.post(
+        seconds_cron = client.post(
             "/api/jobs",
             headers=HEADERS,
             json={
                 "name": "Second-level cron",
-                "schedule": "0 * * * * *",
-                "prompt": "Must fail before it is saved.",
+                "schedule": "* * * * * */2",
+                "prompt": "Run at second precision.",
             },
         )
-        assert unsupported_seconds_cron.status_code == 422
-        assert "second-level cadence" in unsupported_seconds_cron.json()["detail"]
-        assert client.get("/api/jobs", headers=HEADERS).json() == {"jobs": [job]}
+        assert seconds_cron.status_code == 201, seconds_cron.text
+        seconds_cron_job = seconds_cron.json()["job"]
+        assert seconds_cron_job["schedule"] == "* * * * * */2"
+        assert len(seconds_cron_job["next_run_at"]) == 19
+        assert int(seconds_cron_job["next_run_at"][-2:]) % 2 == 0
+        assert len(client.get("/api/jobs", headers=HEADERS).json()["jobs"]) == 2
+        patched_seconds_cron = client.patch(
+            f"/api/jobs/{seconds_cron_job['id']}",
+            headers=HEADERS,
+            json={"schedule": "* * * * * */2"},
+        )
+        assert patched_seconds_cron.status_code == 200, patched_seconds_cron.text
+        assert len(patched_seconds_cron.json()["job"]["next_run_at"]) == 19
+        assert (
+            client.post(
+                f"/api/jobs/{seconds_cron_job['id']}/pause",
+                headers=HEADERS,
+            ).status_code
+            == 200
+        )
         one_shot = client.post(
             "/api/jobs",
             headers=HEADERS,
@@ -1467,7 +1555,7 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
         assert paused.status_code == 200 and paused.json()["job"]["enabled"] is False
         assert client.get("/api/jobs", headers=HEADERS).json() == {"jobs": []}
         assert (
-            len(client.get("/api/jobs?include_disabled=true", headers=HEADERS).json()["jobs"]) == 6
+            len(client.get("/api/jobs?include_disabled=true", headers=HEADERS).json()["jobs"]) == 7
         )
         resumed = client.post(f"/api/jobs/{job_id}/resume", headers=HEADERS)
         assert resumed.status_code == 200 and resumed.json()["job"]["enabled"] is True

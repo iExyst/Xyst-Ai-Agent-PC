@@ -17,6 +17,7 @@ from xaa.storage.schedules import (
     OccurrenceOutcome,
     ScheduleStore,
     advance_local,
+    cron_uses_seconds,
     local_instant,
     parse_local_time,
 )
@@ -62,17 +63,22 @@ def due_occurrence(
         count = int((current_instant - start_instant) // interval) + 1
         latest_instant = start_instant + (interval * (count - 1))
         return latest_instant.replace(tzinfo=None), latest_instant, count
-    start = parse_local_time(str(recurrence["next_at"]))
+    expression = recurrence.get("cron_expression") if frequency == "cron" else None
+    seconds_cron = cron_uses_seconds(expression if isinstance(expression, str) else None)
+    start = parse_local_time(str(recurrence["next_at"]), preserve_seconds=seconds_cron)
     zone = ZoneInfo(timezone)
-    local_now = now.astimezone(zone).replace(tzinfo=None, second=0, microsecond=0)
+    local_now = now.astimezone(zone).replace(tzinfo=None, microsecond=0)
     if frequency == "cron":
-        expression = recurrence.get("cron_expression")
         if not isinstance(expression, str) or (
-            len(expression.split()) != 5 and not expression.startswith("@")
+            len(expression.split()) not in {5, 6} and not expression.startswith("@")
         ):
             raise ValueError("Unsupported saved cron expression.")
+        if not seconds_cron:
+            local_now = local_now.replace(second=0)
         latest = croniter(
-            expression, local_now + timedelta(minutes=1), max_years_between_matches=50
+            expression,
+            local_now + (timedelta(seconds=1) if seconds_cron else timedelta(minutes=1)),
+            max_years_between_matches=50,
         ).get_prev(datetime)
         if latest < start:
             return None
@@ -125,9 +131,25 @@ class ScheduleService:
         while True:
             try:
                 self.tick()
+                poll_interval = 0.25 if self._has_seconds_cron() else 2
             except Exception as exc:  # noqa: BLE001 - keep durable polling alive after a bad tick.
                 logger.error("Schedule poll failed (%s)", type(exc).__name__)
-            await asyncio.sleep(2)
+                poll_interval = 2
+            await asyncio.sleep(poll_interval)
+
+    def _has_seconds_cron(self) -> bool:
+        with self.runs.connection() as connection:
+            rows = connection.execute("SELECT recurrence FROM schedules WHERE enabled=1").fetchall()
+        for row in rows:
+            try:
+                recurrence = json.loads(row["recurrence"])
+            except (TypeError, ValueError):
+                continue
+            if recurrence.get("frequency") == "cron" and cron_uses_seconds(
+                recurrence.get("cron_expression")
+            ):
+                return True
+        return False
 
     def tick(self, now: datetime | None = None) -> list[str]:
         current = now or datetime.now(UTC)
@@ -153,7 +175,10 @@ class ScheduleService:
                     # occurrence, then let the next poll record the gap as skipped.
                     if policy == "run_once" and frequency == "cron":
                         expression = str(recurrence["cron_expression"])
-                        start = parse_local_time(str(recurrence["next_at"]))
+                        start = parse_local_time(
+                            str(recurrence["next_at"]),
+                            preserve_seconds=cron_uses_seconds(recurrence.get("cron_expression")),
+                        )
                         iterator = croniter(expression, occurrence, max_years_between_matches=50)
                         for _ in range(MAX_DST_CATCHUP_LOOKBACK):
                             candidate = iterator.get_prev(datetime)
@@ -197,7 +222,7 @@ class ScheduleService:
                     if frequency not in {"once", "once_utc"}
                     else None
                 )
-                occurrence_id = f"{schedule['id']}:{occurrence.isoformat(timespec='minutes')}"
+                occurrence_id = f"{schedule['id']}:{occurrence.isoformat(timespec='seconds' if cron_uses_seconds(recurrence.get('cron_expression')) else 'minutes')}"
                 run_id = self.schedules.claim_occurrence(
                     connection,
                     schedule=schedule,

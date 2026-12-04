@@ -1744,7 +1744,7 @@
             "title": "Quiet Hours"
           },
           "start_at": {
-            "maxLength": 16,
+            "maxLength": 19,
             "minLength": 16,
             "title": "Start At",
             "type": "string"
