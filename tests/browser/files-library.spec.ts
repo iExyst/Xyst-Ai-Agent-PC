@@ -1,5 +1,5 @@
 import {expect,test} from '@playwright/test';
-import {navigateMainSection} from './navigation';
+import {navigateMainSection,selectLocalModel} from './navigation';
 
 test('local file library uploads, downloads exact content, and confirms deletion',async({page},testInfo)=>{
   const token='x'.repeat(32);
@@ -8,6 +8,8 @@ test('local file library uploads, downloads exact content, and confirms deletion
   let records=[file];
   let uploadBody='';
   let uploadContentType='';
+  let submittedRun:Record<string,unknown>|undefined;
+  const run={id:'attached-run',objective:'Read the attached reference document.',state:'running',acceptance_criteria:[],revision:1,model:'fixture/model',created_at:new Date().toISOString(),updated_at:new Date().toISOString(),limits:{max_iterations:8,max_seconds:900,max_total_tokens:null,max_output_tokens:null,pre_inference_token_reservations:false}};
   await page.addInitScript(()=>{
     (window as unknown as {__TAURI_INTERNALS__:{invoke:(command:string)=>Promise<unknown>}}).__TAURI_INTERNALS__={invoke:async(command:string)=>{
       if(command==='engine_connection')return{base_url:'http://127.0.0.1:8765',token:'x'.repeat(32)};
@@ -22,9 +24,13 @@ test('local file library uploads, downloads exact content, and confirms deletion
     const headers={'access-control-allow-origin':'http://127.0.0.1:5173','access-control-allow-headers':'authorization,content-type','access-control-allow-methods':'GET,POST,DELETE,OPTIONS'};
     if(request.method()==='OPTIONS')return route.fulfill({status:204,headers});
     expect(request.headers()['authorization']).toBe(`Bearer ${token}`);
-    if(url.pathname==='/runs')return route.fulfill({json:{items:[],next_cursor:null},headers});
+    if(url.pathname==='/runs'&&request.method()==='GET')return route.fulfill({json:{items:[],next_cursor:null},headers});
+    if(url.pathname==='/runs'&&request.method()==='POST'){
+      submittedRun=request.postDataJSON() as Record<string,unknown>;
+      return route.fulfill({json:run,headers});
+    }
     if(url.pathname==='/runs/latest-unfinished')return route.fulfill({json:null,headers});
-    if(url.pathname==='/models')return route.fulfill({json:[],headers});
+    if(url.pathname==='/models')return route.fulfill({json:[{id:'fixture/model'}],headers});
     if(url.pathname==='/v1/files'&&request.method()==='GET')return route.fulfill({json:{object:'list',data:records,first_id:records[0]?.id??null,last_id:records.at(-1)?.id??null,has_more:false},headers});
     if(url.pathname==='/v1/files'&&request.method()==='POST'){
       uploadContentType=request.headers()['content-type']??'';
@@ -71,6 +77,18 @@ test('local file library uploads, downloads exact content, and confirms deletion
   await page.getByLabel('Stored document').selectOption(uploaded.id);
   await page.getByRole('button',{name:'Attach selected file'}).click();
   await expect(page.getByText(/Attached: reference\.txt\./)).toBeVisible();
+
+  await page.getByLabel('Workspace path').fill('C:\\fixture');
+  await page.getByLabel('Objective',{exact:true}).fill('Read the attached reference document.');
+  await selectLocalModel(page,'fixture/model');
+  await page.getByRole('button',{name:'Start objective',exact:true}).click();
+  await expect.poll(()=>submittedRun).toMatchObject({
+    objective:'Read the attached reference document.',
+    document:`data:text/plain;base64,${Buffer.from('reference doc').toString('base64')}`,
+    document_filename:'reference.txt',
+    workspace:'C:\\fixture',
+    model:'fixture/model',
+  });
 
   await navigateMainSection(page,'Files');
   await library.getByRole('button',{name:'Delete',exact:true}).nth(1).click();
