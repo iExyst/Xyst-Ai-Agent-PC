@@ -7,7 +7,7 @@ from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
-MAX_CHAT_COMPLETION_REQUEST_BYTES = 5 * 1024 * 1024
+MAX_OPENAI_REQUEST_BYTES = 5 * 1024 * 1024
 
 
 class ChatTextPart(BaseModel):
@@ -43,6 +43,80 @@ class ChatImagePart(BaseModel):
 
     type: Literal["image_url"]
     image_url: ChatImageURL
+
+
+class ResponsesTextPart(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    type: Literal["input_text"]
+    text: str = Field(min_length=1, max_length=32_000)
+
+
+class ResponsesImagePart(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    type: Literal["input_image"]
+    image_url: str = Field(min_length=1, max_length=4_200_000)
+    detail: Literal["auto"] = "auto"
+
+    @field_validator("image_url")
+    @classmethod
+    def inline_image_only(cls, value: str) -> str:
+        ChatImageURL(url=value)
+        return value
+
+
+class ResponsesMessage(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    role: Literal["system", "developer", "user", "assistant"]
+    content: str | list[ResponsesTextPart | ResponsesImagePart] = Field(
+        min_length=1, max_length=32_000
+    )
+
+    @model_validator(mode="after")
+    def valid_content(self) -> ResponsesMessage:
+        if isinstance(self.content, str):
+            return self
+        if len(self.content) > 50:
+            raise ValueError("A message may contain at most 50 content parts.")
+        if not any(
+            (isinstance(part, ResponsesTextPart) and part.text.strip())
+            or isinstance(part, ResponsesImagePart)
+            for part in self.content
+        ):
+            raise ValueError("Message content must contain text or one image.")
+        return self
+
+    @property
+    def text_content(self) -> str:
+        if isinstance(self.content, str):
+            return self.content
+        return "\n".join(part.text for part in self.content if isinstance(part, ResponsesTextPart))
+
+    @property
+    def image_data_url(self) -> str | None:
+        if isinstance(self.content, str):
+            return None
+        return next(
+            (part.image_url for part in self.content if isinstance(part, ResponsesImagePart)), None
+        )
+
+    def to_chat_message(self) -> ChatMessage:
+        if isinstance(self.content, str):
+            return ChatMessage(role=self.role, content=self.content)
+        parts: list[ChatTextPart | ChatImagePart] = []
+        for part in self.content:
+            if isinstance(part, ResponsesTextPart):
+                parts.append(ChatTextPart(type="text", text=part.text))
+            else:
+                parts.append(
+                    ChatImagePart(
+                        type="image_url",
+                        image_url=ChatImageURL(url=part.image_url, detail=part.detail),
+                    )
+                )
+        return ChatMessage(role=self.role, content=parts)
 
 
 class ChatMessage(BaseModel):
@@ -158,16 +232,24 @@ class ChatCompletionRequest(BaseModel):
 
 
 class ResponsesRequest(BaseModel):
-    """Text-only subset of the OpenAI Responses request contract."""
+    """Bounded text and inline-image subset of the OpenAI Responses contract."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
     model: str = Field(min_length=1, max_length=256)
-    input: str | list[ChatMessage] = Field(min_length=1, max_length=96_000)
+    input: str | list[ResponsesMessage] = Field(min_length=1, max_length=96_000)
     instructions: str | None = Field(default=None, max_length=32_000)
     stream: bool = False
     max_output_tokens: int | None = Field(default=None, gt=0, le=1_000_000)
     previous_response_id: str | None = Field(default=None, min_length=1, max_length=128)
+
+    @property
+    def image_data_url(self) -> str | None:
+        if isinstance(self.input, str):
+            return None
+        return next(
+            (message.image_data_url for message in self.input if message.image_data_url), None
+        )
 
     @field_validator("model")
     @classmethod
@@ -182,13 +264,22 @@ class ResponsesRequest(BaseModel):
         if isinstance(self.input, str):
             if not self.input.strip():
                 raise ValueError("input must not be blank")
-            messages = [ChatMessage(role="user", content=self.input)]
+            messages = [ResponsesMessage(role="user", content=self.input)]
         else:
             if not self.input or len(self.input) > 100:
-                raise ValueError("input must contain 1–100 text messages")
+                raise ValueError("input must contain 1–100 messages")
             messages = self.input
-        if any(message.image_data_url is not None for message in messages):
-            raise ValueError("The Responses API currently accepts text-only input.")
+        image_messages = [
+            index for index, message in enumerate(messages) if message.image_data_url is not None
+        ]
+        if image_messages and (
+            len(image_messages) != 1
+            or image_messages[0] != len(messages) - 1
+            or messages[-1].role != "user"
+        ):
+            raise ValueError("Attach one image only to the final user message.")
+        if self.previous_response_id is not None and image_messages:
+            raise ValueError("previous_response_id currently supports text-only turns.")
         if self.instructions is not None and not self.instructions.strip():
             raise ValueError("instructions must not be blank")
         if messages[-1].role != "user":
@@ -202,7 +293,7 @@ class ResponsesRequest(BaseModel):
 
     def to_chat_request(self) -> ChatCompletionRequest:
         messages = (
-            list(self.input)
+            [message.to_chat_message() for message in self.input]
             if isinstance(self.input, list)
             else [ChatMessage(role="user", content=self.input)]
         )

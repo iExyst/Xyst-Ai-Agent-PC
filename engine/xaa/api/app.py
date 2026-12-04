@@ -89,7 +89,7 @@ from xaa.channels.a2a_outbound import (
 )
 from xaa.channels.a2a_push import A2APushService
 from xaa.channels.api_server import (
-    MAX_CHAT_COMPLETION_REQUEST_BYTES,
+    MAX_OPENAI_REQUEST_BYTES,
     ChatMessage,
     chat_completion_json_schema,
     final_assistant_text,
@@ -8386,7 +8386,7 @@ def create_app(
             raw = bytearray()
             async for chunk in request.stream():
                 raw.extend(chunk)
-                if len(raw) > MAX_CHAT_COMPLETION_REQUEST_BYTES:
+                if len(raw) > MAX_OPENAI_REQUEST_BYTES:
                     return JSONResponse(
                         openai_error("Request body exceeds 5 MiB.", "body_too_large"), 413
                     )
@@ -8683,9 +8683,9 @@ def create_app(
             raw = bytearray()
             async for chunk in request.stream():
                 raw.extend(chunk)
-                if len(raw) > 128 * 1024:
+                if len(raw) > MAX_OPENAI_REQUEST_BYTES:
                     return JSONResponse(
-                        openai_error("Request body exceeds 128 KiB.", "body_too_large"), 413
+                        openai_error("Request body exceeds 5 MiB.", "body_too_large"), 413
                     )
         except (OSError, RuntimeError):
             return JSONResponse(
@@ -8694,13 +8694,18 @@ def create_app(
         try:
             parsed = parse_responses_request(json.loads(raw))
             new_messages = parsed.to_chat_request().messages
-            raw_input_messages = (
-                parsed.input
-                if isinstance(parsed.input, list)
-                else [ChatMessage(role="user", content=parsed.input)]
+            raw_input_messages = parsed.input if isinstance(parsed.input, list) else []
+            raw_input_messages_count = len(raw_input_messages) if raw_input_messages else 1
+            raw_input_role = raw_input_messages[0].role if raw_input_messages else "user"
+            raw_input_has_image = any(
+                message.image_data_url is not None for message in raw_input_messages
             )
             response_messages = list(new_messages)
-            persistent_turn = len(raw_input_messages) == 1 and raw_input_messages[0].role == "user"
+            persistent_turn = (
+                raw_input_messages_count == 1
+                and raw_input_role == "user"
+                and not raw_input_has_image
+            )
             response_session_id: str | None = None
             if parsed.previous_response_id is not None:
                 if not persistent_turn:
@@ -8781,6 +8786,7 @@ def create_app(
         try:
             payload = CreateRunRequest(
                 objective=objective,
+                image=parsed.image_data_url,
                 model=parsed.model,
                 mode="observe",
                 max_output_tokens=parsed.max_output_tokens,

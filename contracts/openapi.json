@@ -19146,7 +19146,7 @@
             "application/json": {
               "schema": {
                 "additionalProperties": false,
-                "description": "Text-only subset of the OpenAI Responses request contract.",
+                "description": "Bounded text and inline-image subset of the OpenAI Responses contract.",
                 "properties": {
                   "input": {
                     "anyOf": [
@@ -19175,7 +19175,7 @@
                                             "type": "string"
                                           },
                                           "type": {
-                                            "const": "text",
+                                            "const": "input_text",
                                             "title": "Type",
                                             "type": "string"
                                           }
@@ -19184,36 +19184,26 @@
                                           "type",
                                           "text"
                                         ],
-                                        "title": "ChatTextPart",
+                                        "title": "ResponsesTextPart",
                                         "type": "object"
                                       },
                                       {
                                         "additionalProperties": false,
                                         "properties": {
+                                          "detail": {
+                                            "const": "auto",
+                                            "default": "auto",
+                                            "title": "Detail",
+                                            "type": "string"
+                                          },
                                           "image_url": {
-                                            "additionalProperties": false,
-                                            "properties": {
-                                              "detail": {
-                                                "const": "auto",
-                                                "default": "auto",
-                                                "title": "Detail",
-                                                "type": "string"
-                                              },
-                                              "url": {
-                                                "maxLength": 4200000,
-                                                "minLength": 1,
-                                                "title": "Url",
-                                                "type": "string"
-                                              }
-                                            },
-                                            "required": [
-                                              "url"
-                                            ],
-                                            "title": "ChatImageURL",
-                                            "type": "object"
+                                            "maxLength": 4200000,
+                                            "minLength": 1,
+                                            "title": "Image Url",
+                                            "type": "string"
                                           },
                                           "type": {
-                                            "const": "image_url",
+                                            "const": "input_image",
                                             "title": "Type",
                                             "type": "string"
                                           }
@@ -19222,7 +19212,7 @@
                                           "type",
                                           "image_url"
                                         ],
-                                        "title": "ChatImagePart",
+                                        "title": "ResponsesImagePart",
                                         "type": "object"
                                       }
                                     ]
@@ -19249,7 +19239,7 @@
                             "role",
                             "content"
                           ],
-                          "title": "ChatMessage",
+                          "title": "ResponsesMessage",
                           "type": "object"
                         },
                         "type": "array"

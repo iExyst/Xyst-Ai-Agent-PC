@@ -560,6 +560,164 @@ def test_openai_responses_stream_uses_response_event_framing(
         assert '"candidate_requires_owner_review": true' in response.text
 
 
+def test_openai_responses_accepts_one_inline_input_image(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-responses-image.sqlite3")
+    app = create_app(VisionFixtureProvider(), SecretStr(TOKEN), store=store)
+    image = png_data_url(noisy=True)
+    assert len(image) > 128 * 1024
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/responses",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "input": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "input_text", "text": "Describe this picture."},
+                            {"type": "input_image", "image_url": image, "detail": "auto"},
+                        ],
+                    }
+                ],
+            },
+        )
+        assert response.status_code == 200, response.text
+        response_id = response.json()["id"]
+        run_id = response_id.removeprefix("resp-")
+        retrieved = client.get(f"/v1/responses/{response_id}", headers=HEADERS)
+        assert retrieved.status_code == 200, retrieved.text
+        assert retrieved.json()["id"] == response_id
+        run = store.get_run(run_id)
+        assert run is not None
+        assert store.image_data_url(run_id) == image
+        assert "Describe this picture." in run["objective"]
+        assert "attached separately for visual analysis" in run["objective"]
+        assert image not in run["objective"]
+        with store.connection() as connection:
+            assert connection.execute("SELECT count(*) FROM sessions").fetchone()[0] == 0
+
+
+def test_openai_responses_rejects_remote_historical_and_chained_images(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-responses-image-reject.sqlite3")
+    app = create_app(VisionFixtureProvider(), SecretStr(TOKEN), store=store)
+    with TestClient(app) as client:
+        remote = client.post(
+            "/v1/responses",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "input": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "input_image", "image_url": "https://example.com/x.png"}
+                        ],
+                    }
+                ],
+            },
+        )
+        historical = client.post(
+            "/v1/responses",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "input": [
+                    {
+                        "role": "user",
+                        "content": [{"type": "input_image", "image_url": png_data_url()}],
+                    },
+                    {"role": "user", "content": "Follow up."},
+                ],
+            },
+        )
+        duplicate = client.post(
+            "/v1/responses",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "input": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "input_image", "image_url": png_data_url()},
+                            {"type": "input_image", "image_url": png_data_url()},
+                        ],
+                    }
+                ],
+            },
+        )
+        unsupported_detail = client.post(
+            "/v1/responses",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "input": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "input_image",
+                                "image_url": png_data_url(),
+                                "detail": "high",
+                            }
+                        ],
+                    }
+                ],
+            },
+        )
+        chained = client.post(
+            "/v1/responses",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "previous_response_id": "resp-00000000000000000000000000000000-00000000-0000-0000-0000-000000000000",
+                "input": [
+                    {
+                        "role": "user",
+                        "content": [{"type": "input_image", "image_url": png_data_url()}],
+                    }
+                ],
+            },
+        )
+        assert remote.status_code == 400
+        assert historical.status_code == 400
+        assert duplicate.status_code == 400
+        assert unsupported_detail.status_code == 400
+        assert chained.status_code == 400
+        with store.connection() as connection:
+            assert connection.execute("SELECT count(*) FROM runs").fetchone()[0] == 0
+
+
+def test_openai_responses_requires_vision_capability_for_images(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-responses-image-capability.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/responses",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "input": [
+                    {
+                        "role": "user",
+                        "content": [{"type": "input_image", "image_url": png_data_url()}],
+                    }
+                ],
+            },
+        )
+        assert response.status_code == 409
+        assert "vision support" in response.json()["error"]["message"]
+        with store.connection() as connection:
+            assert connection.execute("SELECT count(*) FROM runs").fetchone()[0] == 0
+
+
 def test_api_sse_selects_only_final_inference_deltas() -> None:
     events = [
         {

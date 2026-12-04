@@ -12457,24 +12457,21 @@ export interface operations {
                              * Type
                              * @constant
                              */
-                            type: "text";
+                            type: "input_text";
                         } | {
-                            /** ChatImageURL */
-                            image_url: {
-                                /**
-                                 * Detail
-                                 * @default auto
-                                 * @constant
-                                 */
-                                detail?: "auto";
-                                /** Url */
-                                url: string;
-                            };
+                            /**
+                             * Detail
+                             * @default auto
+                             * @constant
+                             */
+                            detail?: "auto";
+                            /** Image Url */
+                            image_url: string;
                             /**
                              * Type
                              * @constant
                              */
-                            type: "image_url";
+                            type: "input_image";
                         })[];
                         /**
                          * Role
