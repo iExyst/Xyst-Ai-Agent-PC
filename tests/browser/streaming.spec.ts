@@ -24,11 +24,17 @@ for(const reconnect of [false,true])test(reconnect?'interrupted stream resumes i
     if(path==='/runs/stream-run')return route.fulfill({json:{...run,state:runState},headers});
     if(path.endsWith('/events/stream')){
       cursors.push(request.headers()['last-event-id']??'');
-      const stateChanged=`id: 1\nevent: run_event\ndata: ${JSON.stringify({sequence:1,event_type:'run.state_changed',payload:{to:'paused'},created_at:'2026-11-03T00:00:00Z'})}\n\n`;
-      const partial=`id: ${reconnect?'1':'2'}\nevent: run_event\ndata: ${JSON.stringify({sequence:reconnect?1:2,event_type:'model.delta',payload:{inference_id:'attempt',text:'Unfinished streamed text'},created_at:'2026-11-03T00:00:00Z'})}\n\n`;
-      const final=`id: 2\nevent: run_event\ndata: ${JSON.stringify({sequence:2,event_type:'model.message',payload:{message:{content:'Recovered saved answer'}},created_at:'2026-11-03T00:00:01Z'})}\n\n`;
+      const started=`id: 1\nevent: run_event\ndata: ${JSON.stringify({sequence:1,event_type:'model.inference.started',payload:{inference_id:'attempt'},created_at:'2026-11-03T00:00:00Z'})}\n\n`;
+      const stateChanged=`id: 2\nevent: run_event\ndata: ${JSON.stringify({sequence:2,event_type:'run.state_changed',payload:{to:'paused'},created_at:'2026-11-03T00:00:00Z'})}\n\n`;
+      const stale=`id: 3\nevent: run_event\ndata: ${JSON.stringify({sequence:3,event_type:'model.delta',payload:{inference_id:'old-attempt',text:'Stale streamed text'},created_at:'2026-11-03T00:00:00Z'})}\n\n`;
+      const partial=`id: 4\nevent: run_event\ndata: ${JSON.stringify({sequence:4,event_type:'model.delta',payload:{inference_id:'attempt',text:'Unfinished streamed text'},created_at:'2026-11-03T00:00:00Z'})}\n\n`;
+      const final=`id: 5\nevent: run_event\ndata: ${JSON.stringify({sequence:5,event_type:'model.message',payload:{inference_id:'attempt',message:{content:'Recovered saved answer'}},created_at:'2026-11-03T00:00:01Z'})}\n\n`;
       if(!reconnect)runState='paused';
-      return route.fulfill({headers,contentType:'text/event-stream',body:(reconnect?'':stateChanged)+partial+(reconnect?(cursors.length===1?'id: 2\nevent: run_event\ndata: {':final+'event: done\ndata: {}\n\n'):'event: done\ndata: {}\n\n')});
+      const history=started+stateChanged+stale+partial;
+      const body=reconnect
+        ? cursors.length===1?history+'id: 5\nevent: run_event\ndata: {':final+'event: done\ndata: {}\n\n'
+        : history+'event: done\ndata: {}\n\n';
+      return route.fulfill({headers,contentType:'text/event-stream',body});
     }
     return route.fulfill({json:run,headers});
   });
@@ -49,8 +55,9 @@ for(const reconnect of [false,true])test(reconnect?'interrupted stream resumes i
     await expect(runStatus).toHaveText('Run status: Running');
     await expect(page.getByRole('heading',{name:'Candidate answer',exact:true})).toBeVisible();
     await expect(page.getByText('Recovered saved answer',{exact:true})).toBeVisible();
-    await expect(page.getByRole('heading',{name:'Partial response',exact:true})).toHaveCount(0);
-    expect(cursors).toEqual(['0','1']);
+    await expect(page.getByRole('heading',{name:'Unverified partial response',exact:true})).toHaveCount(0);
+    await expect(page.getByText('Stale streamed text',{exact:true})).toHaveCount(0);
+    expect(cursors).toEqual(['0','4']);
     return;
   }
   await expect(runStatus).toHaveText('Run status: Paused');
@@ -59,7 +66,8 @@ for(const reconnect of [false,true])test(reconnect?'interrupted stream resumes i
   await expect(pauseEvent.locator('time')).toHaveAttribute('datetime','2026-11-03T00:00:00Z');
   await expect(pauseEvent.locator('.run-activity-type')).toHaveText('run.state_changed');
   await expect(currentActivity).toContainText('Run is paused');
-  await expect(page.getByRole('heading',{name:'Partial response',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Unverified partial response',exact:true})).toBeVisible();
+  await expect(page.getByText('Stale streamed text',{exact:true})).toHaveCount(0);
   await expect(page.getByText('Unfinished streamed text',{exact:true})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Candidate answer',exact:true})).toHaveCount(0);
   await expect(page.getByRole('region',{name:'Final run review'})).toHaveCount(0);

@@ -333,6 +333,7 @@ function App() {
     setActivity([]);setCommandOutput({stdout:'',stderr:''});commandDecoders.current={};setAnswer('');setPartial('');setSpecialistPartials({});setArtifacts([]);setPlan(undefined);
     let sharedAnswer='';
     let sharedTurnSaved=false;
+    let activeInferenceId:string|undefined;
     const saveSharedTurn=async()=>{
       if(!sharedTurn||sharedTurnSaved||!sharedAnswer.trim()||controller.signal.aborted)return;
       const saved=await client.getRun(next.id,controller.signal);
@@ -347,8 +348,16 @@ function App() {
       for await (const event of client.events(next.id, 0, controller.signal)) {
         if(controller.signal.aborted)break;
         if(['tokens.reserved','model.inference.started','task.inference.started','model.message','model.incomplete','task.model.message','diagnostic.inference.started','diagnostic.inference.completed'].includes(event.event_type))setUsageRefresh(value=>value+1);
-        if(event.event_type==='model.inference.started'){setPartial('');setAnswer('');}
-        if(event.event_type==='model.delta'&&typeof event.payload.text==='string'){setPartial(text=>(text+event.payload.text).slice(0,65536));continue;}
+        if(event.event_type==='model.inference.started'){
+          activeInferenceId=typeof event.payload.inference_id==='string'?event.payload.inference_id:undefined;
+          setPartial('');setAnswer('');
+        }
+        if(event.event_type==='model.delta'&&typeof event.payload.text==='string'){
+          if(typeof event.payload.inference_id==='string'&&event.payload.inference_id===activeInferenceId){
+            setPartial(text=>(text+event.payload.text).slice(0,65536));
+          }
+          continue;
+        }
         if(event.event_type==='task.model.delta'&&typeof event.payload.task_id==='string'&&typeof event.payload.text==='string'){
           const taskId=event.payload.task_id;
           const pendingClear=specialistDraftTimers.current[taskId];
