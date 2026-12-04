@@ -1,3 +1,7 @@
+# Exact-head repeat-limit package acceptance (2026-12-04)
+
+Windows source workflow [47240116032](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47240116032) passed on exact product source `c4141088f98b5ce3c6f92c65c032a277d6555e53` with **2,043 tests passed, 51 skipped**. Exact-head installer workflow [47240123777](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47240123777) also passed. It built unsigned 0.1.1 x64; the setup is **80,417,886 bytes** with SHA-256 `4228bdde9459163b7dfeef65b5a5fed3606386d390f5dee0bb1127480df34019`, matching the installer manifest. Installed-package acceptance verified upgrade, user-data preservation, boot, release notices, backup/restore, standard-user installation, and uninstall. The setup and reports are preserved under [`.acceptance/hosted-installer-47240123777/`](../../.acceptance/hosted-installer-47240123777/). Acceptance used deterministic providers; no live-model or physical-microphone test ran. The installer remains unsigned, and legal review, independent customer-machine coverage, live model acceptance, and remaining parity gaps remain open.
+
 # Exact-head unsigned installer acceptance (2026-12-03)
 
 ## Package cron scheduling in the desktop UI
