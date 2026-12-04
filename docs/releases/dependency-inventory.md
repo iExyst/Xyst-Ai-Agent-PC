@@ -1,6 +1,6 @@
 # Locked dependency and license metadata inventory
 
-Snapshot date: 2026-12-03. This is an inventory of the current lockfiles and build environment, not a legal opinion or a complete third-party notice bundle.
+Snapshot date: 2026-12-04. This is an inventory of the current lockfiles and build environment, not a legal opinion or a complete third-party notice bundle.
 
 ## Scope and collection
 
