@@ -67,7 +67,7 @@ XAA_BACKEND_STATUS = {
     },
     "docker": {
         "status": "implemented",
-        "evidence_level": "bounded local Docker Engine transport implemented; live Docker 28.0.4 acceptance passed 21 integration tests",
+        "evidence_level": "bounded local Docker Engine transport implemented; exact-head acceptance [47417302620] passed 21 integration tests on Docker Engine 28.0.4 and pinned python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7",
         "xaa_module": "engine/xaa/runtime/docker_local_transport.py, docker_execution_policy.py, docker_resource_budget.py, storage/docker_sessions.py",
     },
     "ssh": {
