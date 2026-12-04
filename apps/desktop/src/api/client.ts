@@ -16,6 +16,8 @@ export type RunWorkspaceChange = components['schemas']['RunWorkspaceChange'];
 export type RunWorkspaceChangesPage = components['schemas']['RunWorkspaceChangesPage'];
 export type CreateRun = components['schemas']['CreateRunRequest'];
 export type Artifact = components['schemas']['ArtifactRecord'];
+export type LocalFileRecord = {id:string;object:'file';bytes:number;created_at:number;expires_at:null;filename:string;purpose:'user_data';status:'processed'};
+export type LocalFileList = {object:'list';data:LocalFileRecord[];first_id:string|null;last_id:string|null;has_more:boolean};
 export type Memory = components['schemas']['MemoryRecord'];
 export type Plan = components['schemas']['PlanRecord'];
 export type Candidate = components['schemas']['TaskCandidate'];
@@ -665,6 +667,23 @@ export class EngineClient {
     for (const chunk of chunks) { content.set(chunk, offset); offset += chunk.byteLength; }
     return new Blob([content], {type: response.headers.get('content-type')?.split(';', 1)[0] ?? 'application/octet-stream'});
   }
+
+  listLocalFiles(signal?:AbortSignal):Promise<LocalFileList>{return this.#request('/v1/files?limit=32&order=desc&purpose=user_data',signal?{signal}:{});}
+
+  async uploadLocalFile(file:File,signal?:AbortSignal):Promise<LocalFileRecord>{
+    const form=new FormData();form.set('file',file,file.name);form.set('purpose','user_data');
+    const response=await this.#fetch(new URL('/v1/files',this.#base),{method:'POST',headers:{Authorization:`Bearer ${this.#token}`},body:form,redirect:'error',...(signal?{signal}:{})});
+    if(!response.ok)throw new EngineRequestError(response.status,`File upload failed (${response.status}).`);
+    return response.json() as Promise<LocalFileRecord>;
+  }
+
+  async localFileDownload(id:string,signal?:AbortSignal):Promise<Blob>{
+    const response=await this.#fetch(new URL(`/v1/files/${encodeURIComponent(id)}/content`,this.#base),{headers:{Authorization:`Bearer ${this.#token}`},redirect:'error',...(signal?{signal}:{})});
+    if(!response.ok)throw new EngineRequestError(response.status,`File download failed (${response.status}).`);
+    return response.blob();
+  }
+
+  deleteLocalFile(id:string):Promise<{id:string;object:'file.deleted';deleted:boolean}>{return this.#request(`/v1/files/${encodeURIComponent(id)}`,{method:'DELETE'});}
 
   getRun(id: string, signal?: AbortSignal): Promise<Run> {
     return this.#request(`/runs/${encodeURIComponent(id)}`, signal ? { signal } : {});

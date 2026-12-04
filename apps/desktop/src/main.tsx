@@ -12,6 +12,7 @@ import type {components} from './generated/api.js';
 
 const ActiveRunPanel=lazy(()=>import('./ActiveRunPanel.tsx').then(module=>({default:module.ActiveRunPanel})));
 const ArtifactPanel=lazy(()=>import('./ArtifactPanel.tsx').then(module=>({default:module.ArtifactPanel})));
+const FilesPanel=lazy(()=>import('./FilesPanel.tsx').then(module=>({default:module.FilesPanel})));
 const AutomationsPanel=lazy(()=>import('./AutomationsPanel.tsx').then(module=>({default:module.AutomationsPanel})));
 const ChannelsPanel=lazy(()=>import('./ChannelsPanel.tsx').then(module=>({default:module.ChannelsPanel})));
 const ConversationSessionsPanel=lazy(()=>import('./ConversationSessionsPanel.tsx').then(module=>({default:module.ConversationSessionsPanel})));
@@ -40,7 +41,7 @@ const RECENT_WORKSPACE_LIMIT=8;
 const commandPaletteShortcutHint=/Mac|iPhone|iPad/.test(navigator.userAgent)?'⌘K':'Ctrl+K';
 type DesktopCloseBehavior='keep_running'|'exit_on_close';
 type DesktopPage='home'|'runs'|'chats'|'integrations'|'memory'|'skills'|'automations'|'models'|'monitor'|'settings';
-type DesktopNavTarget='new-objective'|'active-run'|'saved-runs'|'chats'|'integrations'|'memory'|'skills'|'automations'|'model-setup'|'system-monitor'|'app-settings';
+type DesktopNavTarget='new-objective'|'active-run'|'saved-runs'|'files'|'chats'|'integrations'|'memory'|'skills'|'automations'|'model-setup'|'system-monitor'|'app-settings';
 
 function keepSideNavigationFocusVisible(event: ReactFocusEvent<HTMLElement>) {
   const target = event.target;
@@ -63,11 +64,12 @@ function readRecentWorkspaces(dataRoot:string|null):string[] {
   } catch { return []; }
 }
 
-function SidebarIcon({name}:{name:'spark'|'activity'|'archive'|'chat'|'plug'|'memory'|'skills'|'automation'|'model'|'monitor'|'settings'}) {
+function SidebarIcon({name}:{name:'spark'|'activity'|'archive'|'file'|'chat'|'plug'|'memory'|'skills'|'automation'|'model'|'monitor'|'settings'}) {
   const paths={
     spark:<><path d="m12 3 1.7 5.3L19 10l-5.3 1.7L12 17l-1.7-5.3L5 10l5.3-1.7L12 3Z"/><path d="m19 16 .8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16Z"/></>,
     activity:<><path d="M3 12h4l2.2-6 4.1 12 2.2-6H21"/></>,
     archive:<><rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v10a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 19V9M9 13h6"/></>,
+    file:<><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v5h5M9 13h6m-6 4h6"/></>,
     chat:<><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H6l-3 2v-6.5A7.5 7.5 0 1 1 20 11.5Z"/><path d="M8 11h.01M12 11h.01M16 11h.01"/></>,
     plug:<><path d="M9 7V3m6 4V3M7 7h10v4a5 5 0 0 1-5 5v5m-4-14v4a4 4 0 0 0 4 4"/></>,
     memory:<><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21V5.5Z"/><path d="M4 17a2.5 2.5 0 0 1 2.5-2.5H20M8 7h7m-7 4h9"/></>,
@@ -587,6 +589,7 @@ function App() {
     ['New objective','home','new-objective','workspace task create'],
     ...(run?[['Active run','runs','active-run','current task progress activity'] as [string,DesktopPage,DesktopNavTarget,string]]:[]),
     ['Saved runs','runs','saved-runs','history previous tasks'],
+    ['Files','runs','files','stored documents uploads downloads'],
     ['Chats','chats','chats','conversation messages'],
     ['Memory','memory','memory','preferences recall'],
     ['Skills','skills','skills','procedures'],
@@ -691,6 +694,7 @@ function App() {
         <a href="#new-objective" className={activeSection==='new-objective'?'active':''} aria-current={activeSection==='new-objective'?'page':undefined} onClick={event=>{event.preventDefault();navigateTo('home','new-objective');}}><SidebarIcon name="spark"/>New objective</a>
         {run&&<a href="#active-run" className={activeSection==='active-run'?'active':''} aria-current={activeSection==='active-run'?'page':undefined} onClick={event=>{event.preventDefault();navigateTo('runs','active-run');}}><SidebarIcon name="activity"/>Active run<i className={`run-dot ${run.state}`}/></a>}
         <a href="#saved-runs" className={activeSection==='saved-runs'?'active':''} aria-current={activeSection==='saved-runs'?'page':undefined} onClick={event=>{event.preventDefault();navigateTo('runs','saved-runs');}}><SidebarIcon name="archive"/>Saved runs</a>
+        <a href="#files" className={activeSection==='files'?'active':''} aria-current={activeSection==='files'?'page':undefined} onClick={event=>{event.preventDefault();navigateTo('runs','files');}}><SidebarIcon name="file"/>Files</a>
         <a href="#chats" className={activeSection==='chats'?'active':''} aria-current={activeSection==='chats'?'page':undefined} onClick={event=>{event.preventDefault();navigateTo('chats','chats');}}><SidebarIcon name="chat"/>Chats</a>
         <a href="#memory" className={activeSection==='memory'?'active':''} aria-current={activeSection==='memory'?'page':undefined} onClick={event=>{event.preventDefault();navigateTo('memory','memory');}}><SidebarIcon name="memory"/>Memory</a>
         <a href="#skills" className={activeSection==='skills'?'active':''} aria-current={activeSection==='skills'?'page':undefined} onClick={event=>{event.preventDefault();navigateTo('skills','skills');}}><SidebarIcon name="skills"/>Skills</a>
@@ -740,6 +744,7 @@ function App() {
       {visitedPages.has('integrations')&&<div style={{display:page==='integrations'?'block':'none'}}><details onToggle={event=>{if(event.currentTarget.open)markIntegrationSectionVisited('execution');}}><summary>Command sandbox setup</summary>{visitedIntegrationSections.has('execution')&&<Suspense fallback={<p role="status">Loading execution settings…</p>}><ExecutionSetup client={client} onReady={setSandbox}/></Suspense>}</details></div>}</div>
       <div className="page-runs" style={{display:page==='runs'?'contents':'none'}}>
       {visitedPages.has('runs')&&<Suspense fallback={<p role="status">Loading saved runs…</p>}><div id="saved-runs" className="anchor-target"><SavedRunsPanel client={client} refreshKey={String(historyRefresh)} onOpen={id=>void openSaved(id)}/></div></Suspense>}
+      {visitedPages.has('runs')&&<div id="files" className="anchor-target">{client&&<Suspense fallback={<p role="status">Loading file library…</p>}><FilesPanel client={client}/></Suspense>}</div>}
       {(commandOutput.stdout||commandOutput.stderr)&&<section aria-label="Streaming command output"><h2>Command output (untrusted, streaming)</h2>{(['stdout','stderr'] as const).map(stream=>commandOutput[stream]&&<div key={stream}><h3>{stream}</h3><pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere',maxHeight:360,overflow:'auto'}}>{commandOutput[stream]}</pre></div>)}</section>}
       </div>
       {page==='chats'&&<div id="chats" className="anchor-target"><Suspense fallback={<p role="status">Loading conversations…</p>}><ConversationSessionsPanel client={client} model={model} workspace={workspace} mode={mode} refreshKey={String(chatRefresh)} onSelect={(id,record)=>{setChatSessionId(id);setChatSession(record);}} onContinue={()=>navigateTo('home','new-objective')}/></Suspense></div>}

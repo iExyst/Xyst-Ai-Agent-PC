@@ -6,7 +6,7 @@ test('mobile navigation shows destination labels and scrolls through every secti
 
   const navigation=page.getByRole('navigation',{name:'Main sections'});
   await expect(navigation).toBeVisible({timeout:15000});
-  for(const label of ['New objective','Saved runs','Chats','Memory','Skills','Automations','Tools & integrations','Model setup','System monitor','Settings']){
+  for(const label of ['New objective','Saved runs','Files','Chats','Memory','Skills','Automations','Tools & integrations','Model setup','System monitor','Settings']){
     const link=navigation.getByRole('link',{name:new RegExp(label)});
     await expect(link).toBeVisible({timeout:10000});
     await expect(link).toHaveCSS('font-size','12px');
@@ -28,7 +28,7 @@ test('mobile navigation shows destination labels and scrolls through every secti
   await page.evaluate(()=>{document.body.setAttribute('tabindex','-1');document.body.focus();});
   await page.keyboard.press('Tab');
   await expect(page.getByRole('link',{name:'Skip to main content'})).toBeFocused();
-  const labels=['New objective','Saved runs','Chats','Memory','Skills','Automations','Tools & integrations','Model setup','System monitor','Settings'];
+  const labels=['New objective','Saved runs','Files','Chats','Memory','Skills','Automations','Tools & integrations','Model setup','System monitor','Settings'];
   for(const label of labels){
     const link=navigation.getByRole('link',{name:new RegExp(label)});
     await page.keyboard.press('Tab');

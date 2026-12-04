@@ -74,6 +74,27 @@ test('engine HTTP failures explain a useful next step', async () => {
   }
 });
 
+test('local Files API client keeps multipart upload authenticated and downloads stored bytes',async()=>{
+  const calls=[];
+  const record={id:'file-0123456789abcdef0123456789abcdef',object:'file',bytes:5,created_at:1790000000,expires_at:null,filename:'notes.txt',purpose:'user_data',status:'processed'};
+  const client=new EngineClient('http://127.0.0.1:8765','x'.repeat(32),async(input,init={})=>{
+    const url=new URL(input);calls.push({url,init});
+    if(url.pathname==='/v1/files'&&init.method==='POST')return Response.json(record);
+    if(url.pathname==='/v1/files'&&init.method===undefined)return Response.json({object:'list',data:[record],first_id:record.id,last_id:record.id,has_more:false});
+    if(url.pathname.endsWith('/content'))return new Response('hello',{headers:{'Content-Type':'text/plain'}});
+    if(init.method==='DELETE')return Response.json({id:record.id,object:'file.deleted',deleted:true});
+    return new Response('',{status:404});
+  });
+  assert.deepEqual((await client.listLocalFiles()).data,[record]);
+  assert.deepEqual(await client.uploadLocalFile(new File(['hello'],'notes.txt',{type:'text/plain'})),record);
+  const upload=calls.find(call=>call.init.method==='POST');
+  assert.equal(new Headers(upload.init.headers).get('Authorization'),`Bearer ${'x'.repeat(32)}`);
+  assert.equal(new Headers(upload.init.headers).get('Content-Type'),null);
+  assert.equal((upload.init.body).get('purpose'),'user_data');
+  assert.deepEqual(new Uint8Array(await (await client.localFileDownload(record.id)).arrayBuffer()),new TextEncoder().encode('hello'));
+  assert.equal((await client.deleteLocalFile(record.id)).deleted,true);
+});
+
 test('Windows offline speech confidence rejection is shown on the objective form', async () => {
   const detail = 'Windows recognized this audio with low confidence. Speak clearly and try again, or select a local speech service.';
   const client = new EngineClient('http://127.0.0.1:8765', 'x'.repeat(32), async () =>
