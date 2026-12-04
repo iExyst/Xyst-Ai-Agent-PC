@@ -97,7 +97,9 @@ engineProcess.stderr.on('data', chunk => { engineOutput += chunk.toString(); });
 const baseUrl = `http://127.0.0.1:${port}`;
 const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
 async function api(pathname, init = {}) {
-  return fetch(`${baseUrl}${pathname}`, { ...init, headers: { ...headers, ...(init.headers ?? {}) } });
+  const requestHeaders = { ...headers, ...(init.headers ?? {}) };
+  if (init.body instanceof FormData) delete requestHeaders['Content-Type'];
+  return fetch(`${baseUrl}${pathname}`, { ...init, headers: requestHeaders });
 }
 
 let report;
@@ -143,6 +145,30 @@ try {
   if (!usageResponse.ok) throw new Error(`Could not verify frozen speech run usage: ${usageResponse.status}`);
   const usage = await usageResponse.json();
   if (usage.inference_attempts !== 0) throw new Error(`Offline speech acceptance unexpectedly attempted model inference (${usage.inference_attempts}).`);
+
+  const transcriptionForm = new FormData();
+  transcriptionForm.set('model', 'whisper-1');
+  transcriptionForm.set('response_format', 'json');
+  transcriptionForm.set('file', new Blob([audio], { type: 'audio/wav' }), 'synthetic-hello.wav');
+  const unauthenticatedTranscription = await fetch(`${baseUrl}/v1/audio/transcriptions`, {
+    method: 'POST',
+    body: transcriptionForm,
+  });
+  if (unauthenticatedTranscription.status !== 401) {
+    throw new Error(`Unauthenticated transcription API returned ${unauthenticatedTranscription.status}; expected 401.`);
+  }
+  const transcriptionResponse = await api('/v1/audio/transcriptions', {
+    method: 'POST',
+    headers: {},
+    body: transcriptionForm,
+  });
+  if (!transcriptionResponse.ok) {
+    throw new Error(`Authenticated local transcription endpoint returned ${transcriptionResponse.status}: ${await transcriptionResponse.text()}`);
+  }
+  const transcriptionPayload = await transcriptionResponse.json();
+  if (transcriptionPayload.text?.trim().toLowerCase() !== 'hello world') {
+    throw new Error(`Local transcription endpoint returned an unexpected result: ${String(transcriptionPayload.text)}`);
+  }
   report = {
     passed: true,
     package_kind: installedPackage
@@ -154,6 +180,9 @@ try {
     transcript,
     audio_artifact_byte_match: true,
     transcript_artifact_persisted: true,
+    authenticated_openai_transcription_endpoint_verified: true,
+    unauthenticated_openai_transcription_rejected: true,
+    openai_transcription_text_matches: true,
     inference_attempts: usage.inference_attempts,
     run_id: run.id,
     network_used: false,
