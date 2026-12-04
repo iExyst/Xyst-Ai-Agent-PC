@@ -905,6 +905,11 @@ def parse_hermes_job_schedule(
     except (ValueError, KeyError) as exc:
         raise ValueError("Choose a valid IANA timezone.") from exc
     if croniter.is_valid(value):
+        if len(value.split()) == 6:
+            raise ValueError(
+                "Six-field cron schedules require second-level cadence, which the current "
+                "scheduler does not support. Use a five-field cron expression."
+            )
         now = datetime.now(ZoneInfo(timezone)).replace(tzinfo=None, second=0, microsecond=0)
         first_run = croniter(value, now, max_years_between_matches=50).get_next(datetime)
         return "cron", first_run, value, None

@@ -51,6 +51,8 @@ def test_hermes_natural_weekday_schedules_map_to_cron() -> None:
         assert frequency == "cron"
         assert expression == expected_cron
         assert interval is None
+    with pytest.raises(ValueError, match="second-level cadence"):
+        parse_hermes_job_schedule("0 * * * * *", "UTC")
     with pytest.raises(ValueError, match="valid five-field cron schedule"):
         parse_hermes_job_schedule("every someday at 9am", "UTC")
 
@@ -1203,6 +1205,18 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
         assert client.get("/api/jobs", headers=HEADERS).json() == {"jobs": [job]}
         assert client.get(f"/api/jobs/{job_id}", headers=HEADERS).json() == {"job": job}
         assert client.get("/api/jobs/not-a-job-id", headers=HEADERS).status_code == 422
+        unsupported_seconds_cron = client.post(
+            "/api/jobs",
+            headers=HEADERS,
+            json={
+                "name": "Second-level cron",
+                "schedule": "0 * * * * *",
+                "prompt": "Must fail before it is saved.",
+            },
+        )
+        assert unsupported_seconds_cron.status_code == 422
+        assert "second-level cadence" in unsupported_seconds_cron.json()["detail"]
+        assert client.get("/api/jobs", headers=HEADERS).json() == {"jobs": [job]}
         one_shot = client.post(
             "/api/jobs",
             headers=HEADERS,
