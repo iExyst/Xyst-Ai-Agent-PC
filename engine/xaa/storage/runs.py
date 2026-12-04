@@ -1318,6 +1318,7 @@ class RunStore:
         max_seconds: int = 900,
         max_total_tokens: int | None = None,
         max_output_tokens: int | None = None,
+        response_format: dict[str, Any] | None = None,
         pre_inference_token_reservations: bool = False,
         file_checks: list[dict[str, Any]] | None = None,
         procedure_trial: dict[str, Any] | None = None,
@@ -1488,6 +1489,14 @@ class RunStore:
             type(max_output_tokens) is not int or not 1 <= max_output_tokens <= 1_000_000
         ):
             raise ValueError("Output token limit must be an integer from 1 to 1000000.")
+        if response_format is not None:
+            from xaa.channels.api_server import ChatResponseFormat
+
+            if model is None:
+                raise ValueError("Structured output requires a selected model.")
+            response_format = ChatResponseFormat.model_validate(response_format).model_dump(
+                mode="json", exclude_none=True
+            )
         if type(pre_inference_token_reservations) is not bool:
             raise ValueError("Pre-inference token reservation setting must be a boolean.")
         if memory_scope is not None and (not memory_scope.strip() or len(memory_scope) > 256):
@@ -1766,6 +1775,7 @@ class RunStore:
                     "state": RunState.QUEUED.value,
                     "max_total_tokens": max_total_tokens,
                     "max_output_tokens": max_output_tokens,
+                    "response_format": response_format,
                     "pre_inference_token_reservations": pre_inference_token_reservations,
                     "memory_scope": memory_scope,
                 },
@@ -2392,6 +2402,14 @@ class RunStore:
                 (run_id,),
             ).fetchone()
         run_limits["max_output_tokens"] = output[0] if output else None
+        with self._connection() as connection:
+            structured_output = connection.execute(
+                "SELECT json_extract(payload,'$.response_format') FROM run_events WHERE run_id=? AND event_type='run.queued' ORDER BY sequence LIMIT 1",
+                (run_id,),
+            ).fetchone()
+        run_limits["response_format"] = (
+            json.loads(structured_output[0]) if structured_output and structured_output[0] else None
+        )
         with self._connection() as connection:
             reservations = connection.execute(
                 "SELECT json_extract(payload,'$.pre_inference_token_reservations') FROM run_events WHERE run_id=? AND event_type='run.queued' ORDER BY sequence LIMIT 1",

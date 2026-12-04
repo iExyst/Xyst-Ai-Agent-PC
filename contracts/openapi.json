@@ -19189,6 +19189,44 @@
                     "title": "Model",
                     "type": "string"
                   },
+                  "response_format": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "json_schema": {
+                            "anyOf": [
+                              {
+                                "additionalProperties": true,
+                                "type": "object"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "title": "Json Schema"
+                          },
+                          "type": {
+                            "enum": [
+                              "text",
+                              "json_object",
+                              "json_schema"
+                            ],
+                            "title": "Type",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "type"
+                        ],
+                        "title": "ChatResponseFormat",
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "stream": {
                     "default": false,
                     "title": "Stream",

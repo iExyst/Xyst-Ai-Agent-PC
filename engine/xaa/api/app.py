@@ -7035,6 +7035,7 @@ def create_app(
         *,
         request: Request | None = None,
         request_digest_override: str | None = None,
+        response_format: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         try:
             image_bytes: bytes | None = None
@@ -7284,6 +7285,7 @@ def create_app(
                 max_seconds=payload.max_seconds,
                 max_total_tokens=payload.max_total_tokens,
                 max_output_tokens=payload.max_output_tokens,
+                response_format=response_format,
                 pre_inference_token_reservations=payload.pre_inference_token_reservations,
                 file_checks=[check.model_dump() for check in payload.file_checks],
                 procedure_trial=payload.procedure_trial.model_dump()
@@ -8785,6 +8787,11 @@ def create_app(
             created_run = await _create_run_impl(
                 payload,
                 request_digest_override=request_digest_override if request_id is not None else None,
+                response_format=(
+                    parsed.response_format.model_dump(mode="json", exclude_none=True)
+                    if parsed.response_format is not None
+                    else None
+                ),
             )
         except HTTPException as exc:
             return JSONResponse(
@@ -8797,10 +8804,17 @@ def create_app(
         created_at = int(time.time())
 
         async def final_result() -> tuple[
-            dict[str, Any], list[dict[str, Any]], str | None, str | None
+            dict[str, Any], list[dict[str, Any]], str | None, str | None, str | None
         ]:
             run, events = await wait_for_compat_run(run_id)
             content, inference_id = final_assistant_text(events)
+            structured_output_error: str | None = None
+            if content is not None and parsed.response_format is not None:
+                try:
+                    parsed.validate_response_content(content)
+                except ValueError as exc:
+                    structured_output_error = str(exc)
+                    content = None
             if (
                 api_session_id is not None
                 and run["state"] in {RunState.COMPLETED.value, RunState.VERIFYING.value}
@@ -8820,17 +8834,18 @@ def create_app(
                         user_message=session_user_message,
                         assistant_message=content,
                     )
-            return run, events, content, inference_id
+            return run, events, content, inference_id, structured_output_error
 
         if not parsed.stream:
-            run, _events, content, _inference_id = await final_result()
+            run, _events, content, _inference_id, structured_output_error = await final_result()
             if (
                 run["state"] not in {RunState.COMPLETED.value, RunState.VERIFYING.value}
                 or content is None
             ):
                 return JSONResponse(
                     openai_error(
-                        "Coordinator run did not produce a text candidate.",
+                        structured_output_error
+                        or "Coordinator run did not produce a text candidate.",
                         str(run["state"]),
                         run_id=run_id,
                     ),
@@ -8861,7 +8876,7 @@ def create_app(
                 )
                 + "\n\n"
             )
-            run, events, content, inference_id = await final_result()
+            run, events, content, inference_id, structured_output_error = await final_result()
             if (
                 run["state"] not in {RunState.COMPLETED.value, RunState.VERIFYING.value}
                 or content is None
@@ -8879,7 +8894,8 @@ def create_app(
                         }
                     ],
                     "error": openai_error(
-                        "Coordinator run did not produce a text candidate.",
+                        structured_output_error
+                        or "Coordinator run did not produce a text candidate.",
                         str(run["state"]),
                         run_id=run_id,
                     )["error"],

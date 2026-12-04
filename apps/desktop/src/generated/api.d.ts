@@ -12514,6 +12514,17 @@ export interface operations {
                     }[];
                     /** Model */
                     model: string;
+                    response_format?: {
+                        /** Json Schema */
+                        json_schema?: {
+                            [key: string]: unknown;
+                        } | null;
+                        /**
+                         * Type
+                         * @enum {string}
+                         */
+                        type: "text" | "json_object" | "json_schema";
+                    } | null;
                     /**
                      * Stream
                      * @default false

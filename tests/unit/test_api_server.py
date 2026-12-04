@@ -13,7 +13,7 @@ from pydantic import SecretStr
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 from xaa.api.app import create_app
-from xaa.channels.api_server import stream_text_for_inference
+from xaa.channels.api_server import ChatResponseFormat, stream_text_for_inference
 from xaa.providers.lm_studio import LMStudioProvider, ModelCapabilities, ModelInfo
 from xaa.storage.cli_chat import CLIChatStore
 from xaa.storage.runs import RunStore
@@ -24,6 +24,7 @@ HEADERS = {"Authorization": f"Bearer {TOKEN}"}
 
 class FixtureProvider(LMStudioProvider):
     last_chat_messages: list[dict[str, Any]] | None = None
+    last_response_format: dict[str, Any] | None = None
 
     async def models(self) -> list[ModelInfo]:
         return [ModelInfo(id="fixture/model")]
@@ -34,11 +35,20 @@ class FixtureProvider(LMStudioProvider):
         model: str,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None = None,
+        response_format: dict[str, Any] | None = None,
         max_output_tokens: int | None = None,
         on_admission: Any = None,
         require_exact_context: bool = False,
     ) -> AsyncGenerator[str]:
-        del model, messages, tools, max_output_tokens, on_admission, require_exact_context
+        del (
+            model,
+            messages,
+            tools,
+            response_format,
+            max_output_tokens,
+            on_admission,
+            require_exact_context,
+        )
         yield '{"choices":[{"delta":{"content":"hello"}}]}'
         yield '{"choices":[{"delta":{"content":" world"}}]}'
 
@@ -48,18 +58,21 @@ class FixtureProvider(LMStudioProvider):
         model: str,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None = None,
+        response_format: dict[str, Any] | None = None,
         max_output_tokens: int | None = None,
         reasoning_effort: Any = None,
         on_admission: Any = None,
         require_exact_context: bool = False,
     ) -> dict[str, Any]:
         self.last_chat_messages = messages
+        self.last_response_format = response_format
+        content = '{"answer":"fixture"}' if response_format is not None else "hello world"
         del model, messages, tools, max_output_tokens, reasoning_effort, on_admission
         del require_exact_context
         return {
             "choices": [
                 {
-                    "message": {"role": "assistant", "content": "hello world"},
+                    "message": {"role": "assistant", "content": content},
                     "finish_reason": "stop",
                 }
             ],
@@ -72,6 +85,7 @@ class FixtureProvider(LMStudioProvider):
         model: str,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None = None,
+        response_format: dict[str, Any] | None = None,
         max_output_tokens: int | None = None,
         on_admission: Any = None,
         on_content: Any = None,
@@ -84,6 +98,7 @@ class FixtureProvider(LMStudioProvider):
             model=model,
             messages=messages,
             tools=tools,
+            response_format=response_format,
             max_output_tokens=max_output_tokens,
             on_admission=on_admission,
             require_exact_context=require_exact_context,
@@ -163,6 +178,76 @@ def test_openai_chat_completion_runs_through_durable_coordinator(
             "status": "verifying",
             "candidate_requires_owner_review": True,
         }
+
+
+def test_openai_chat_completion_passes_and_persists_structured_output_format(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-structured.sqlite3")
+    provider = FixtureProvider()
+    app = create_app(provider, SecretStr(TOKEN), store=store)
+    response_format = {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "answer",
+            "strict": True,
+            "schema": {
+                "type": "object",
+                "properties": {"answer": {"type": "string"}},
+                "required": ["answer"],
+                "additionalProperties": False,
+            },
+        },
+    }
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/chat/completions",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "messages": [{"role": "user", "content": "Return an answer."}],
+                "response_format": response_format,
+            },
+        )
+    assert response.status_code == 200, response.text
+    assert response.json()["choices"][0]["message"]["content"] == '{"answer":"fixture"}'
+    assert provider.last_response_format == response_format
+    run_id = response.json()["id"].removeprefix("chatcmpl-")
+    run = store.get_run(run_id)
+    assert run is not None
+    assert run["limits"]["response_format"] == response_format
+
+
+def test_chat_response_format_rejects_bad_output_and_remote_schema_refs() -> None:
+    fmt = ChatResponseFormat.model_validate(
+        {
+            "type": "json_schema",
+            "json_schema": {
+                "name": "answer",
+                "schema": {"type": "string"},
+            },
+        }
+    )
+    try:
+        fmt.validate_content("not JSON")
+    except ValueError as exc:
+        assert "valid JSON" in str(exc)
+    else:
+        raise AssertionError("invalid JSON output was accepted")
+    try:
+        ChatResponseFormat.model_validate(
+            {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "answer",
+                    "schema": {"$ref": "https://example.invalid/schema.json"},
+                },
+            }
+        )
+    except ValueError as exc:
+        assert "local references only" in str(exc)
+    else:
+        raise AssertionError("remote JSON Schema reference was accepted")
 
 
 def test_openai_chat_completion_accepts_one_bounded_inline_image(
@@ -1365,4 +1450,5 @@ def test_chat_completion_request_schema_is_published_in_openapi(workspace_tmp_pa
             "stream",
             "max_tokens",
             "max_completion_tokens",
+            "response_format",
         }

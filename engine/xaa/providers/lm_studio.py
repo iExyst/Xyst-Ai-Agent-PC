@@ -705,6 +705,7 @@ class LMStudioProvider:
         model: str,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None = None,
+        response_format: dict[str, Any] | None = None,
         max_output_tokens: int | None = None,
         reasoning_effort: ReasoningEffort | None = None,
         on_admission: AdmissionCallback | None = None,
@@ -733,6 +734,7 @@ class LMStudioProvider:
                 model=model,
                 messages=messages,
                 tools=prepared,
+                response_format=response_format,
                 reasoning_effort=reasoning_effort,
                 **options,
             )
@@ -1005,12 +1007,15 @@ class LMStudioProvider:
         model: str,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None = None,
+        response_format: dict[str, Any] | None = None,
         max_output_tokens: int | None = None,
         reasoning_effort: ReasoningEffort | None = None,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {"model": model, "messages": messages, "stream": False}
         if reasoning_effort is not None:
             payload["reasoning_effort"] = reasoning_effort
+        if response_format is not None:
+            payload["response_format"] = response_format
         if max_output_tokens is not None:
             self.output_options(max_output_tokens)
             payload[self._output_token_parameter] = max_output_tokens
@@ -1039,7 +1044,11 @@ class LMStudioProvider:
                     continue
                 raise ProviderError(
                     f"{self._provider_label} rejected chat request ({exc.response.status_code}). "
-                    "The selected model or server may not support tool calling."
+                    + (
+                        "The selected model or server may not support the requested structured-output format."
+                        if response_format is not None
+                        else "The selected model or server may not support tool calling."
+                    )
                 ) from exc
             except httpx.TransportError as exc:
                 if attempt == 0:
@@ -1076,6 +1085,7 @@ class LMStudioProvider:
         model: str,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None = None,
+        response_format: dict[str, Any] | None = None,
         max_output_tokens: int | None = None,
         on_admission: AdmissionCallback | None = None,
         on_content: Callable[[str], None] | None = None,
@@ -1089,6 +1099,7 @@ class LMStudioProvider:
             model=model,
             messages=messages,
             tools=tools,
+            response_format=response_format,
             on_admission=on_admission,
             require_exact_context=exact_context,
             **self.output_options(max_output_tokens),
@@ -1108,6 +1119,7 @@ class LMStudioProvider:
         model: str,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None = None,
+        response_format: dict[str, Any] | None = None,
         max_output_tokens: int | None = None,
         on_admission: AdmissionCallback | None = None,
         require_exact_context: bool = False,
@@ -1129,7 +1141,13 @@ class LMStudioProvider:
                 on_admission=on_admission,
                 require_exact_context=exact_context,
             )
-            generator = self._stream(model=model, messages=messages, tools=prepared, **options)
+            generator = self._stream(
+                model=model,
+                messages=messages,
+                tools=prepared,
+                response_format=response_format,
+                **options,
+            )
             try:
                 async for chunk in generator:
                     if counted is not None:
@@ -1151,9 +1169,12 @@ class LMStudioProvider:
         model: str,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None = None,
+        response_format: dict[str, Any] | None = None,
         max_output_tokens: int | None = None,
     ) -> AsyncGenerator[str]:
         payload: dict[str, Any] = {"model": model, "messages": messages, "stream": True}
+        if response_format is not None:
+            payload["response_format"] = response_format
         if max_output_tokens is not None:
             self.output_options(max_output_tokens)
             payload[self._output_token_parameter] = max_output_tokens
@@ -1172,6 +1193,16 @@ class LMStudioProvider:
         except httpx.TimeoutException as exc:
             raise ProviderError(
                 f"{self._provider_label} response stream timed out; retry or increase the server timeout."
+            ) from exc
+        except httpx.HTTPStatusError as exc:
+            detail = (
+                "The selected model or server may not support the requested structured-output format."
+                if response_format is not None
+                else "The selected model or server may not support streamed tool calling."
+            )
+            raise ProviderError(
+                f"{self._provider_label} rejected response stream ({exc.response.status_code}). "
+                f"{detail}"
             ) from exc
         except httpx.HTTPError as exc:
             raise ProviderError(

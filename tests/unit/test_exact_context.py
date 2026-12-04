@@ -5,13 +5,67 @@ from typing import Any
 
 import httpx
 import pytest
-from xaa.providers.lm_studio import ContextLimitError, LMStudioProvider
+from xaa.providers.lm_studio import ContextLimitError, LMStudioProvider, ProviderError
 from xaa.providers.tokenization import PromptCount, PromptCountError, PromptCountRequest
 from xaa.runtime.coordinator import Coordinator
 from xaa.runtime.specialists import SpecialistRunner
 from xaa.runtime.task_graph import TaskDefinition
 from xaa.storage.runs import RunStore
 from xaa.storage.tasks import TaskStore
+
+
+@pytest.mark.asyncio
+async def test_lm_studio_forwards_structured_output_in_chat_and_stream_requests() -> None:
+    payloads: list[dict[str, Any]] = []
+
+    async def respond(request: httpx.Request) -> httpx.Response:
+        payloads.append(json.loads(request.content))
+        if payloads[-1]["stream"]:
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                content='data: {"choices":[]}\n\ndata: [DONE]\n\n',
+            )
+        return httpx.Response(200, json={"choices": [{"message": {"content": "{}"}}]})
+
+    provider = LMStudioProvider(transport=httpx.MockTransport(respond))
+    response_format = {"type": "json_object"}
+    try:
+        await provider._chat(
+            model="fixture/model",
+            messages=[{"role": "user", "content": "Return JSON."}],
+            response_format=response_format,
+        )
+        async for _chunk in provider._stream(
+            model="fixture/model",
+            messages=[{"role": "user", "content": "Return JSON."}],
+            response_format=response_format,
+        ):
+            pass
+        assert [payload["response_format"] for payload in payloads] == [
+            response_format,
+            response_format,
+        ]
+        assert [payload["stream"] for payload in payloads] == [False, True]
+    finally:
+        await provider.close()
+
+
+@pytest.mark.asyncio
+async def test_lm_studio_explains_streamed_structured_output_rejection() -> None:
+    provider = LMStudioProvider(transport=httpx.MockTransport(lambda _request: httpx.Response(400)))
+    try:
+        with pytest.raises(
+            ProviderError, match="may not support the requested structured-output format"
+        ):
+            async for _chunk in provider._stream(
+                model="fixture/model",
+                messages=[{"role": "user", "content": "Return JSON."}],
+                response_format={"type": "json_object"},
+            ):
+                pass
+    finally:
+        await provider.close()
 
 
 @pytest.mark.asyncio

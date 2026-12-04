@@ -454,6 +454,9 @@ class Coordinator:
             )
         if require_exact:
             options["require_exact_context"] = True
+        response_format = run["limits"].get("response_format")
+        if isinstance(response_format, dict):
+            options["response_format"] = response_format
         if not self.stream_responses:
             try:
                 return await self.provider.chat(
