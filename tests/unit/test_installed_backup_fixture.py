@@ -41,6 +41,33 @@ def test_installed_backup_fixture_reconstructs_and_migrates_schema_35(workspace_
         assert "docker_sessions" not in tables
         assert "a2a_push_configs" not in tables
         assert "channel_identity_links" in tables
+        assert "openai_files" not in tables
+        assert "deleted_api_responses" not in tables
+        assert "ntfy_messages" not in tables
+        assert "ntfy_delivery_reconciliations" not in tables
+        assert "idempotent_schedule_requests" not in tables
+        assert "a2a_listener_settings" not in tables
+        assert "a2a_outbound_peers" not in tables
+        assert "a2a_outbound_tasks" not in tables
+        assert "task_identity_memories" not in tables
+        assert "skill_python_dependency_locks" not in tables
+        assert "skill_python_dependency_environments" not in tables
+        assert "skill_npm_dependency_locks" not in tables
+        assert "skill_npm_dependency_environments" not in tables
+        assert fixture["post_schema_35_tables_present"] == []
+        assert not any(fixture["post_schema_35_columns_present"].values())
+        for table, columns in {
+            "specialist_profiles": {
+                "procedure_skill_id",
+                "procedure_python_environment_digest",
+                "procedure_npm_environment_digest",
+            },
+            "schedules": {"name", "job_id"},
+            "tasks": {"procedure_snapshot"},
+            "artifacts": {"original_filename"},
+        }.items():
+            existing = {row[1] for row in connection.execute(f'PRAGMA table_info("{table}")')}
+            assert not columns & existing
 
     subprocess.run(
         [

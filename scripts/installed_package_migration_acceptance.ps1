@@ -73,7 +73,7 @@ try {
     uv run python scripts/installed_backup_fixture.py seed --directory $profileDirectory --report $fixturePath
     if ($LASTEXITCODE -ne 0) { throw 'Could not seed the populated schema-35 profile.' }
     $fixture = Get-Content -LiteralPath $fixturePath -Raw | ConvertFrom-Json
-    if ($fixture.seeded_schema_version -ne 35 -or $fixture.schema_downgrade_integrity -ne 'ok' -or $fixture.schema_downgrade_foreign_key_violations -ne 0) {
+    if ($fixture.seeded_schema_version -ne 35 -or $fixture.schema_downgrade_integrity -ne 'ok' -or $fixture.schema_downgrade_foreign_key_violations -ne 0 -or @($fixture.post_schema_35_tables_present).Count -ne 0 -or @($fixture.post_schema_35_columns_present.PSObject.Properties | Where-Object { @($_.Value).Count -ne 0 }).Count -ne 0) {
         throw 'The pre-install database is not a valid populated schema-35 profile.'
     }
     $report.seeded_schema_version = $fixture.seeded_schema_version

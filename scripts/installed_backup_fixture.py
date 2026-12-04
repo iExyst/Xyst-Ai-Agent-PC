@@ -19,6 +19,8 @@ def downgrade_to_schema_35(db: sqlite3.Connection) -> None:
     """Remove post-schema-35 structures from a freshly seeded current database."""
     for table in (
         "task_identity_memories",
+        "ntfy_delivery_reconciliations",
+        "ntfy_messages",
         "docker_sessions",
         "skill_python_dependency_locks",
         "skill_python_dependency_environments",
@@ -29,8 +31,11 @@ def downgrade_to_schema_35(db: sqlite3.Connection) -> None:
         "a2a_outbound_peers",
         "a2a_push_outbox",
         "a2a_push_configs",
+        "deleted_api_responses",
+        "openai_files",
     ):
         db.execute(f"DROP TABLE {table}")
+    db.execute("DROP INDEX IF EXISTS schedules_job_id_idx")
     for table, column in (
         ("specialist_profiles", "procedure_skill_id"),
         ("specialist_profiles", "procedure_python_environment_digest"),
@@ -42,7 +47,61 @@ def downgrade_to_schema_35(db: sqlite3.Connection) -> None:
         ("a2a_listener_settings", "tls_key_path"),
     ):
         db.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+    db.execute(
+        "CREATE TABLE schedules_schema35 ("
+        "id TEXT PRIMARY KEY,objective TEXT NOT NULL,recurrence TEXT NOT NULL,"
+        "mode TEXT NOT NULL DEFAULT 'observe',timezone TEXT NOT NULL,"
+        "missed_run_policy TEXT NOT NULL,overlap_policy TEXT NOT NULL,quiet_hours TEXT,"
+        "delivery_destination TEXT,failure_notification_destination TEXT,"
+        "enabled INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL)"
+    )
+    db.execute(
+        "INSERT INTO schedules_schema35 SELECT id,objective,recurrence,mode,timezone,"
+        "missed_run_policy,overlap_policy,quiet_hours,delivery_destination,"
+        "failure_notification_destination,enabled,created_at,updated_at FROM schedules"
+    )
+    db.execute("DROP TABLE schedules")
+    db.execute("ALTER TABLE schedules_schema35 RENAME TO schedules")
     db.execute("DROP TABLE a2a_listener_settings")
+    remaining_tables = {
+        row[0]
+        for row in db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+        )
+    }
+    post_35_tables = {
+        "a2a_listener_settings",
+        "a2a_outbound_peers",
+        "a2a_outbound_tasks",
+        "a2a_push_configs",
+        "a2a_push_outbox",
+        "deleted_api_responses",
+        "docker_sessions",
+        "idempotent_schedule_requests",
+        "ntfy_delivery_reconciliations",
+        "ntfy_messages",
+        "openai_files",
+        "skill_npm_dependency_environments",
+        "skill_npm_dependency_locks",
+        "skill_python_dependency_environments",
+        "skill_python_dependency_locks",
+        "task_identity_memories",
+    }
+    if remaining_tables & post_35_tables:
+        raise RuntimeError("Schema-35 fixture retains post-schema-35 tables.")
+    for table, columns in {
+        "specialist_profiles": {
+            "procedure_skill_id",
+            "procedure_python_environment_digest",
+            "procedure_npm_environment_digest",
+        },
+        "tasks": {"procedure_snapshot"},
+        "artifacts": {"original_filename"},
+        "schedules": {"name", "job_id"},
+    }.items():
+        remaining_columns = {row[1] for row in db.execute(f'PRAGMA table_info("{table}")')}
+        if remaining_columns & columns:
+            raise RuntimeError(f"Schema-35 fixture retains post-schema-35 columns in {table}.")
     db.execute("PRAGMA user_version=35")
 
 
@@ -353,7 +412,51 @@ def seed(directory: Path, report_path: Path) -> None:
         docker_session_table = db.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='docker_sessions'"
         ).fetchone()
-    if seeded_version != 35 or integrity != "ok" or foreign_keys:
+        post_35_tables = {
+            "a2a_listener_settings",
+            "a2a_outbound_peers",
+            "a2a_outbound_tasks",
+            "a2a_push_configs",
+            "a2a_push_outbox",
+            "deleted_api_responses",
+            "docker_sessions",
+            "idempotent_schedule_requests",
+            "ntfy_delivery_reconciliations",
+            "ntfy_messages",
+            "openai_files",
+            "skill_npm_dependency_environments",
+            "skill_npm_dependency_locks",
+            "skill_python_dependency_environments",
+            "skill_python_dependency_locks",
+            "task_identity_memories",
+        }
+        post_35_tables_present = sorted(
+            table
+            for table in post_35_tables
+            if db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
+            ).fetchone()
+        )
+        post_35_columns_present = {
+            table: sorted(columns & {row[1] for row in db.execute(f'PRAGMA table_info("{table}")')})
+            for table, columns in {
+                "specialist_profiles": {
+                    "procedure_skill_id",
+                    "procedure_python_environment_digest",
+                    "procedure_npm_environment_digest",
+                },
+                "schedules": {"name", "job_id"},
+                "tasks": {"procedure_snapshot"},
+                "artifacts": {"original_filename"},
+            }.items()
+        }
+    if (
+        seeded_version != 35
+        or integrity != "ok"
+        or foreign_keys
+        or post_35_tables_present
+        or any(post_35_columns_present.values())
+    ):
         raise RuntimeError("Could not construct a valid schema-35 installed upgrade fixture.")
     if docker_session_table is not None:
         raise RuntimeError(
@@ -363,6 +466,8 @@ def seed(directory: Path, report_path: Path) -> None:
     report["schema_downgrade_integrity"] = integrity
     report["schema_downgrade_foreign_key_violations"] = len(foreign_keys)
     report["docker_session_journal_absent_before_upgrade"] = docker_session_table is None
+    report["post_schema_35_tables_present"] = post_35_tables_present
+    report["post_schema_35_columns_present"] = post_35_columns_present
     report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
