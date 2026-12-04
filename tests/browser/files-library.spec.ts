@@ -4,7 +4,7 @@ import {navigateMainSection} from './navigation';
 test('local file library uploads, downloads exact content, and confirms deletion',async({page},testInfo)=>{
   const token='x'.repeat(32);
   const file={id:'file-0123456789abcdef0123456789abcdef',object:'file',bytes:5,created_at:1790000000,expires_at:null,filename:'notes.txt',purpose:'user_data',status:'processed'};
-  const uploaded={...file,id:'file-fedcba9876543210fedcba9876543210',bytes:12,filename:'reference.txt'};
+  const uploaded={...file,id:'file-fedcba9876543210fedcba9876543210',bytes:13,filename:'reference.txt'};
   let records=[file];
   let uploadBody='';
   let uploadContentType='';
@@ -33,6 +33,7 @@ test('local file library uploads, downloads exact content, and confirms deletion
       return route.fulfill({json:uploaded,headers});
     }
     if(url.pathname===`/v1/files/${file.id}/content`)return route.fulfill({status:200,body:'hello',headers:{...headers,'content-type':'text/plain','content-disposition':'attachment; filename=notes.txt'}});
+    if(url.pathname===`/v1/files/${uploaded.id}/content`)return route.fulfill({status:200,body:'reference doc',headers:{...headers,'content-type':'text/plain','content-disposition':'attachment; filename=reference.txt'}});
     if(url.pathname===`/v1/files/${file.id}`&&request.method()==='DELETE'){
       records=records.filter(record=>record.id!==file.id);
       return route.fulfill({json:{id:file.id,object:'file.deleted',deleted:true},headers});
@@ -64,6 +65,14 @@ test('local file library uploads, downloads exact content, and confirms deletion
   expect(uploadBody).toContain('filename="reference.txt"');
   await expect(library.getByRole('heading',{name:'reference.txt'})).toBeVisible();
 
+  await navigateMainSection(page,'New objective');
+  await page.getByText('Permissions, attachments and run limits',{exact:true}).click();
+  await page.getByRole('button',{name:'Choose from file library'}).click();
+  await page.getByLabel('Stored document').selectOption(uploaded.id);
+  await page.getByRole('button',{name:'Attach selected file'}).click();
+  await expect(page.getByText(/Attached: reference\.txt\./)).toBeVisible();
+
+  await navigateMainSection(page,'Files');
   await library.getByRole('button',{name:'Delete',exact:true}).nth(1).click();
   const confirmation=library.locator(`#delete-local-file-${file.id}`);
   await expect(confirmation).toBeVisible();
