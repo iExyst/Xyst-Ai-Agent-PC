@@ -2,12 +2,26 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 MAX_OPENAI_REQUEST_BYTES = 5 * 1024 * 1024
+MAX_RESPONSES_REQUEST_BYTES = 6 * 1024 * 1024
+MAX_RESPONSES_FILE_BYTES = 4 * 1024 * 1024
+RESPONSES_FILE_MEDIA_TYPES = frozenset(
+    {
+        "application/pdf",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "text/csv",
+        "text/markdown",
+        "text/plain",
+    }
+)
 
 
 class ChatTextPart(BaseModel):
@@ -66,11 +80,49 @@ class ResponsesImagePart(BaseModel):
         return value
 
 
+class ResponsesFilePart(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    type: Literal["input_file"]
+    filename: str = Field(min_length=1, max_length=255)
+    file_data: str = Field(min_length=1, max_length=5_600_000)
+
+    @field_validator("filename")
+    @classmethod
+    def valid_filename(cls, value: str) -> str:
+        if not value.strip() or any(
+            ord(character) < 32 or ord(character) == 127 for character in value
+        ):
+            raise ValueError("filename must be non-empty and contain no control characters")
+        return value
+
+    @field_validator("file_data")
+    @classmethod
+    def inline_document_only(cls, value: str) -> str:
+        header, separator, encoded = value.partition(",")
+        media_type = header.removeprefix("data:").removesuffix(";base64")
+        if (
+            not separator
+            or header != f"data:{media_type};base64"
+            or media_type not in RESPONSES_FILE_MEDIA_TYPES
+        ):
+            raise ValueError(
+                "Only inline PDF, DOCX, XLSX, CSV, text or Markdown files are supported."
+            )
+        try:
+            decoded = base64.b64decode(encoded, validate=True)
+        except (ValueError, binascii.Error):
+            raise ValueError("file_data must contain valid base64.") from None
+        if not decoded or len(decoded) > MAX_RESPONSES_FILE_BYTES:
+            raise ValueError("Inline files must be between 1 byte and 4 MiB.")
+        return value
+
+
 class ResponsesMessage(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     role: Literal["system", "developer", "user", "assistant"]
-    content: str | list[ResponsesTextPart | ResponsesImagePart] = Field(
+    content: str | list[ResponsesTextPart | ResponsesImagePart | ResponsesFilePart] = Field(
         min_length=1, max_length=32_000
     )
 
@@ -82,7 +134,7 @@ class ResponsesMessage(BaseModel):
             raise ValueError("A message may contain at most 50 content parts.")
         if not any(
             (isinstance(part, ResponsesTextPart) and part.text.strip())
-            or isinstance(part, ResponsesImagePart)
+            or isinstance(part, (ResponsesImagePart, ResponsesFilePart))
             for part in self.content
         ):
             raise ValueError("Message content must contain text or one image.")
@@ -102,6 +154,22 @@ class ResponsesMessage(BaseModel):
             (part.image_url for part in self.content if isinstance(part, ResponsesImagePart)), None
         )
 
+    @property
+    def file_data_url(self) -> str | None:
+        if isinstance(self.content, str):
+            return None
+        return next(
+            (part.file_data for part in self.content if isinstance(part, ResponsesFilePart)), None
+        )
+
+    @property
+    def file_name(self) -> str | None:
+        if isinstance(self.content, str):
+            return None
+        return next(
+            (part.filename for part in self.content if isinstance(part, ResponsesFilePart)), None
+        )
+
     def to_chat_message(self) -> ChatMessage:
         if isinstance(self.content, str):
             return ChatMessage(role=self.role, content=self.content)
@@ -109,13 +177,20 @@ class ResponsesMessage(BaseModel):
         for part in self.content:
             if isinstance(part, ResponsesTextPart):
                 parts.append(ChatTextPart(type="text", text=part.text))
-            else:
+            elif isinstance(part, ResponsesImagePart):
                 parts.append(
                     ChatImagePart(
                         type="image_url",
                         image_url=ChatImageURL(url=part.image_url, detail=part.detail),
                     )
                 )
+        if self.file_data_url is not None:
+            note = "[One document is attached separately for untrusted reference.]"
+            if parts:
+                message = ChatMessage(role=self.role, content=parts)
+                text = message.text_content
+                return ChatMessage(role=self.role, content=f"{text}\n{note}" if text else note)
+            return ChatMessage(role=self.role, content=note)
         return ChatMessage(role=self.role, content=parts)
 
 
@@ -232,7 +307,7 @@ class ChatCompletionRequest(BaseModel):
 
 
 class ResponsesRequest(BaseModel):
-    """Bounded text and inline-image subset of the OpenAI Responses contract."""
+    """Bounded text, inline-image and inline-document Responses request subset."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -250,6 +325,20 @@ class ResponsesRequest(BaseModel):
         return next(
             (message.image_data_url for message in self.input if message.image_data_url), None
         )
+
+    @property
+    def document_data_url(self) -> str | None:
+        if isinstance(self.input, str):
+            return None
+        return next(
+            (message.file_data_url for message in self.input if message.file_data_url), None
+        )
+
+    @property
+    def document_filename(self) -> str | None:
+        if isinstance(self.input, str):
+            return None
+        return next((message.file_name for message in self.input if message.file_name), None)
 
     @field_validator("model")
     @classmethod
@@ -269,16 +358,20 @@ class ResponsesRequest(BaseModel):
             if not self.input or len(self.input) > 100:
                 raise ValueError("input must contain 1–100 messages")
             messages = self.input
-        image_messages = [
-            index for index, message in enumerate(messages) if message.image_data_url is not None
+        attachment_locations = [
+            index
+            for index, message in enumerate(messages)
+            if isinstance(message.content, list)
+            for part in message.content
+            if isinstance(part, (ResponsesImagePart, ResponsesFilePart))
         ]
-        if image_messages and (
-            len(image_messages) != 1
-            or image_messages[0] != len(messages) - 1
+        if attachment_locations and (
+            len(attachment_locations) != 1
+            or attachment_locations[0] != len(messages) - 1
             or messages[-1].role != "user"
         ):
-            raise ValueError("Attach one image only to the final user message.")
-        if self.previous_response_id is not None and image_messages:
+            raise ValueError("Attach one image or file only to the final user message.")
+        if self.previous_response_id is not None and attachment_locations:
             raise ValueError("previous_response_id currently supports text-only turns.")
         if self.instructions is not None and not self.instructions.strip():
             raise ValueError("instructions must not be blank")

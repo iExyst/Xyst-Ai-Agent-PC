@@ -21,6 +21,8 @@ HEADERS = {"Authorization": f"Bearer {TOKEN}"}
 
 
 class FixtureProvider(LMStudioProvider):
+    last_chat_messages: list[dict[str, Any]] | None = None
+
     async def models(self) -> list[ModelInfo]:
         return [ModelInfo(id="fixture/model")]
 
@@ -49,6 +51,7 @@ class FixtureProvider(LMStudioProvider):
         on_admission: Any = None,
         require_exact_context: bool = False,
     ) -> dict[str, Any]:
+        self.last_chat_messages = messages
         del model, messages, tools, max_output_tokens, reasoning_effort, on_admission
         del require_exact_context
         return {
@@ -598,6 +601,168 @@ def test_openai_responses_accepts_one_inline_input_image(
         assert image not in run["objective"]
         with store.connection() as connection:
             assert connection.execute("SELECT count(*) FROM sessions").fetchone()[0] == 0
+
+
+def test_openai_responses_accepts_one_inline_document_as_untrusted_input(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-responses-document.sqlite3")
+    provider = FixtureProvider()
+    app = create_app(provider, SecretStr(TOKEN), store=store)
+    content = b"Quarterly status: all services are operational."
+    data_url = "data:text/plain;base64," + base64.b64encode(content).decode("ascii")
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/responses",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "input": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "input_text", "text": "Summarize this report."},
+                            {
+                                "type": "input_file",
+                                "filename": "quarterly.txt",
+                                "file_data": data_url,
+                            },
+                        ],
+                    }
+                ],
+            },
+        )
+        assert response.status_code == 200, response.text
+        run_id = response.json()["id"].removeprefix("resp-")
+        run = store.get_run(run_id)
+        assert run is not None
+        assert store.document_attachment(run_id) == (content, "text/plain", "quarterly.txt")
+        assert store.document_text(run_id) == content.decode()
+        assert data_url not in run["objective"]
+        assert "document is attached separately" in run["objective"]
+        assert provider.last_chat_messages is not None
+        provider_context = "\n".join(
+            str(message.get("content", "")) for message in provider.last_chat_messages
+        )
+        assert "BEGIN UNTRUSTED DOCUMENT" in provider_context
+        assert content.decode() in provider_context
+        with store.connection() as connection:
+            assert connection.execute("SELECT count(*) FROM sessions").fetchone()[0] == 0
+
+
+def test_openai_responses_rejects_remote_unscoped_and_multiple_inline_files(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-responses-file-reject.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    data_url = "data:text/plain;base64," + base64.b64encode(b"safe file").decode("ascii")
+    file_part = {"type": "input_file", "filename": "report.txt", "file_data": data_url}
+    with TestClient(app) as client:
+        remote = client.post(
+            "/v1/responses",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "input": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "input_file",
+                                "filename": "report.txt",
+                                "file_data": "https://example.com/report.txt",
+                            }
+                        ],
+                    }
+                ],
+            },
+        )
+        malformed = client.post(
+            "/v1/responses",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "input": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "input_file",
+                                "filename": "report.txt",
+                                "file_data": "data:text/plain;base64,%%%",
+                            }
+                        ],
+                    }
+                ],
+            },
+        )
+        oversized_data_url = "data:text/plain;base64," + base64.b64encode(
+            b"x" * (4 * 1024 * 1024 + 1)
+        ).decode("ascii")
+        oversized = client.post(
+            "/v1/responses",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "input": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "input_file",
+                                "filename": "oversized.txt",
+                                "file_data": oversized_data_url,
+                            }
+                        ],
+                    }
+                ],
+            },
+        )
+        historical = client.post(
+            "/v1/responses",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "input": [
+                    {"role": "user", "content": [file_part]},
+                    {"role": "user", "content": "Follow up."},
+                ],
+            },
+        )
+        duplicate = client.post(
+            "/v1/responses",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "input": [
+                    {"role": "user", "content": [file_part, file_part]},
+                ],
+            },
+        )
+        mixed = client.post(
+            "/v1/responses",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "input": [
+                    {
+                        "role": "user",
+                        "content": [
+                            file_part,
+                            {"type": "input_image", "image_url": png_data_url()},
+                        ],
+                    }
+                ],
+            },
+        )
+        assert remote.status_code == 400
+        assert malformed.status_code == 400
+        assert oversized.status_code == 400
+        assert historical.status_code == 400
+        assert duplicate.status_code == 400
+        assert mixed.status_code == 400
+        with store.connection() as connection:
+            assert connection.execute("SELECT count(*) FROM runs").fetchone()[0] == 0
 
 
 def test_openai_responses_rejects_remote_historical_and_chained_images(

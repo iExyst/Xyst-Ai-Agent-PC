@@ -19202,7 +19202,7 @@
             "application/json": {
               "schema": {
                 "additionalProperties": false,
-                "description": "Bounded text and inline-image subset of the OpenAI Responses contract.",
+                "description": "Bounded text, inline-image and inline-document Responses request subset.",
                 "properties": {
                   "input": {
                     "anyOf": [
@@ -19269,6 +19269,35 @@
                                           "image_url"
                                         ],
                                         "title": "ResponsesImagePart",
+                                        "type": "object"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "file_data": {
+                                            "maxLength": 5600000,
+                                            "minLength": 1,
+                                            "title": "File Data",
+                                            "type": "string"
+                                          },
+                                          "filename": {
+                                            "maxLength": 255,
+                                            "minLength": 1,
+                                            "title": "Filename",
+                                            "type": "string"
+                                          },
+                                          "type": {
+                                            "const": "input_file",
+                                            "title": "Type",
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "type",
+                                          "filename",
+                                          "file_data"
+                                        ],
+                                        "title": "ResponsesFilePart",
                                         "type": "object"
                                       }
                                     ]

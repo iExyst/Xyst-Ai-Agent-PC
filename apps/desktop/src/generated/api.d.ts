@@ -12523,6 +12523,16 @@ export interface operations {
                              * @constant
                              */
                             type: "input_image";
+                        } | {
+                            /** File Data */
+                            file_data: string;
+                            /** Filename */
+                            filename: string;
+                            /**
+                             * Type
+                             * @constant
+                             */
+                            type: "input_file";
                         })[];
                         /**
                          * Role
