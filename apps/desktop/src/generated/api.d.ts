@@ -12361,7 +12361,32 @@ export interface operations {
                     /** Messages */
                     messages: {
                         /** Content */
-                        content: string;
+                        content: string | ({
+                            /** Text */
+                            text: string;
+                            /**
+                             * Type
+                             * @constant
+                             */
+                            type: "text";
+                        } | {
+                            /** ChatImageURL */
+                            image_url: {
+                                /**
+                                 * Detail
+                                 * @default auto
+                                 * @constant
+                                 */
+                                detail?: "auto";
+                                /** Url */
+                                url: string;
+                            };
+                            /**
+                             * Type
+                             * @constant
+                             */
+                            type: "image_url";
+                        })[];
                         /**
                          * Role
                          * @enum {string}
@@ -12425,7 +12450,32 @@ export interface operations {
                     /** Input */
                     input: string | {
                         /** Content */
-                        content: string;
+                        content: string | ({
+                            /** Text */
+                            text: string;
+                            /**
+                             * Type
+                             * @constant
+                             */
+                            type: "text";
+                        } | {
+                            /** ChatImageURL */
+                            image_url: {
+                                /**
+                                 * Detail
+                                 * @default auto
+                                 * @constant
+                                 */
+                                detail?: "auto";
+                                /** Url */
+                                url: string;
+                            };
+                            /**
+                             * Type
+                             * @constant
+                             */
+                            type: "image_url";
+                        })[];
                         /**
                          * Role
                          * @enum {string}
