@@ -1318,6 +1318,7 @@ class RunStore:
         max_seconds: int = 900,
         max_total_tokens: int | None = None,
         max_output_tokens: int | None = None,
+        temperature: float | None = None,
         response_format: dict[str, Any] | None = None,
         pre_inference_token_reservations: bool = False,
         file_checks: list[dict[str, Any]] | None = None,
@@ -1489,6 +1490,12 @@ class RunStore:
             type(max_output_tokens) is not int or not 1 <= max_output_tokens <= 1_000_000
         ):
             raise ValueError("Output token limit must be an integer from 1 to 1000000.")
+        if temperature is not None and (
+            type(temperature) not in {float, int} or not 0 <= temperature <= 2
+        ):
+            raise ValueError("Temperature must be a finite number from 0 to 2.")
+        if temperature is not None:
+            temperature = float(temperature)
         if response_format is not None:
             from xaa.channels.api_server import ChatResponseFormat
 
@@ -1775,6 +1782,7 @@ class RunStore:
                     "state": RunState.QUEUED.value,
                     "max_total_tokens": max_total_tokens,
                     "max_output_tokens": max_output_tokens,
+                    "temperature": temperature,
                     "response_format": response_format,
                     "pre_inference_token_reservations": pre_inference_token_reservations,
                     "memory_scope": memory_scope,
@@ -2402,6 +2410,12 @@ class RunStore:
                 (run_id,),
             ).fetchone()
         run_limits["max_output_tokens"] = output[0] if output else None
+        with self._connection() as connection:
+            temperature = connection.execute(
+                "SELECT json_extract(payload,'$.temperature') FROM run_events WHERE run_id=? AND event_type='run.queued' ORDER BY sequence LIMIT 1",
+                (run_id,),
+            ).fetchone()
+        run_limits["temperature"] = temperature[0] if temperature else None
         with self._connection() as connection:
             structured_output = connection.execute(
                 "SELECT json_extract(payload,'$.response_format') FROM run_events WHERE run_id=? AND event_type='run.queued' ORDER BY sequence LIMIT 1",

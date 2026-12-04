@@ -3552,6 +3552,8 @@ export interface components {
             procedure_trial?: components["schemas"]["SkillTrial"] | null;
             /** Specialist Credential Grants */
             specialist_credential_grants?: components["schemas"]["SpecialistCredentialGrant"][];
+            /** Temperature */
+            temperature?: number | null;
             /** Transcription Model */
             transcription_model?: string | null;
             /**
@@ -4984,6 +4986,8 @@ export interface components {
              * @default false
              */
             pre_inference_token_reservations: boolean;
+            /** Temperature */
+            temperature?: number | null;
         };
         /** RunRecord */
         RunRecord: {
@@ -5802,6 +5806,8 @@ export interface components {
             max_seconds: number;
             /** Max Total Tokens */
             max_total_tokens?: number | null;
+            /** Temperature */
+            temperature?: number | null;
         };
         /** TaskCandidate */
         TaskCandidate: {
@@ -12530,6 +12536,8 @@ export interface operations {
                      * @default false
                      */
                     stream?: boolean;
+                    /** Temperature */
+                    temperature?: number | null;
                 };
             };
         };
@@ -12790,6 +12798,8 @@ export interface operations {
                      * @default false
                      */
                     stream?: boolean;
+                    /** Temperature */
+                    temperature?: number | null;
                     text?: {
                         /**
                          * ResponsesTextFormat

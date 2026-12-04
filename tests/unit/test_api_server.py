@@ -25,6 +25,7 @@ HEADERS = {"Authorization": f"Bearer {TOKEN}"}
 class FixtureProvider(LMStudioProvider):
     last_chat_messages: list[dict[str, Any]] | None = None
     last_response_format: dict[str, Any] | None = None
+    last_temperature: float | None = None
     invalid_structured_output: bool = False
 
     async def models(self) -> list[ModelInfo]:
@@ -38,6 +39,7 @@ class FixtureProvider(LMStudioProvider):
         tools: list[dict[str, Any]] | None = None,
         response_format: dict[str, Any] | None = None,
         max_output_tokens: int | None = None,
+        temperature: float | None = None,
         on_admission: Any = None,
         require_exact_context: bool = False,
     ) -> AsyncGenerator[str]:
@@ -46,6 +48,7 @@ class FixtureProvider(LMStudioProvider):
             messages,
             tools,
             max_output_tokens,
+            temperature,
             on_admission,
             require_exact_context,
         )
@@ -63,16 +66,18 @@ class FixtureProvider(LMStudioProvider):
         tools: list[dict[str, Any]] | None = None,
         response_format: dict[str, Any] | None = None,
         max_output_tokens: int | None = None,
+        temperature: float | None = None,
         reasoning_effort: Any = None,
         on_admission: Any = None,
         require_exact_context: bool = False,
     ) -> dict[str, Any]:
         self.last_chat_messages = messages
         self.last_response_format = response_format
+        self.last_temperature = temperature
         content = '{"answer":"fixture"}' if response_format is not None else "hello world"
         if response_format is not None and self.invalid_structured_output:
             content = "not JSON"
-        del model, messages, tools, max_output_tokens, reasoning_effort, on_admission
+        del model, messages, tools, max_output_tokens, temperature, reasoning_effort, on_admission
         del require_exact_context
         return {
             "choices": [
@@ -92,6 +97,7 @@ class FixtureProvider(LMStudioProvider):
         tools: list[dict[str, Any]] | None = None,
         response_format: dict[str, Any] | None = None,
         max_output_tokens: int | None = None,
+        temperature: float | None = None,
         on_admission: Any = None,
         on_content: Any = None,
         require_exact_context: bool = False,
@@ -108,6 +114,7 @@ class FixtureProvider(LMStudioProvider):
             tools=tools,
             response_format=response_format,
             max_output_tokens=max_output_tokens,
+            temperature=temperature,
             on_admission=on_admission,
             require_exact_context=require_exact_context,
         )
@@ -186,6 +193,28 @@ def test_openai_chat_completion_runs_through_durable_coordinator(
             "status": "verifying",
             "candidate_requires_owner_review": True,
         }
+
+
+def test_chat_completion_temperature_is_forwarded_and_persisted(workspace_tmp_path: Path) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-temperature.sqlite3")
+    provider = FixtureProvider()
+    app = create_app(provider, SecretStr(TOKEN), store=store)
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/chat/completions",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "messages": [{"role": "user", "content": "Say hello."}],
+                "temperature": 0.25,
+            },
+        )
+    assert response.status_code == 200, response.text
+    run_id = response.json()["id"].removeprefix("chatcmpl-")
+    run = store.get_run(run_id)
+    assert run is not None
+    assert run["limits"]["temperature"] == 0.25
+    assert provider.last_temperature == 0.25
 
 
 def test_openai_chat_completion_passes_and_persists_structured_output_format(
@@ -775,6 +804,27 @@ def test_openai_responses_runs_through_coordinator_and_requires_review(
                 "SELECT objective FROM runs WHERE id=?", (run_id,)
             ).fetchone()["objective"]
         assert "Keep the answer short." in objective
+
+
+def test_responses_temperature_is_forwarded_and_persisted(workspace_tmp_path: Path) -> None:
+    provider = FixtureProvider()
+    store = RunStore(workspace_tmp_path / "api-server-responses-temperature.sqlite3")
+    app = create_app(provider, SecretStr(TOKEN), store=store)
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/responses",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "input": "Say hello.",
+                "temperature": 0.75,
+            },
+        )
+    assert response.status_code == 200, response.text
+    run = store.get_run(response.json()["xaa"]["run_id"])
+    assert run is not None
+    assert run["limits"]["temperature"] == 0.75
+    assert provider.last_temperature == 0.75
 
 
 def test_openai_responses_chains_retained_text_turns(
@@ -1581,5 +1631,6 @@ def test_chat_completion_request_schema_is_published_in_openapi(workspace_tmp_pa
             "stream",
             "max_tokens",
             "max_completion_tokens",
+            "temperature",
             "response_format",
         }

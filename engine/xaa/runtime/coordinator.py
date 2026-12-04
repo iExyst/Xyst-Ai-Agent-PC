@@ -457,6 +457,9 @@ class Coordinator:
         response_format = run["limits"].get("response_format")
         if isinstance(response_format, dict):
             options["response_format"] = response_format
+        temperature = run["limits"].get("temperature")
+        if temperature is not None:
+            options["temperature"] = temperature
         if not self.stream_responses:
             try:
                 return await self.provider.chat(

@@ -171,6 +171,7 @@ def recover(root: Path, run_id: str) -> None:
                 tools: list[dict[str, Any]] | None = None,
                 response_format: dict[str, Any] | None = None,
                 max_output_tokens: int | None = None,
+                temperature: float | None = None,
                 reasoning_effort: ReasoningEffort | None = None,
                 on_admission: Callable[[int, int], None] | None = None,
                 require_exact_context: bool = False,

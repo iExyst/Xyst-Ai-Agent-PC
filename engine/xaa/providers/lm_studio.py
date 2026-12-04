@@ -707,6 +707,7 @@ class LMStudioProvider:
         tools: list[dict[str, Any]] | None = None,
         response_format: dict[str, Any] | None = None,
         max_output_tokens: int | None = None,
+        temperature: float | None = None,
         reasoning_effort: ReasoningEffort | None = None,
         on_admission: AdmissionCallback | None = None,
         require_exact_context: bool = False,
@@ -735,6 +736,7 @@ class LMStudioProvider:
                 messages=messages,
                 tools=prepared,
                 response_format=response_format,
+                temperature=temperature,
                 reasoning_effort=reasoning_effort,
                 **options,
             )
@@ -1009,6 +1011,7 @@ class LMStudioProvider:
         tools: list[dict[str, Any]] | None = None,
         response_format: dict[str, Any] | None = None,
         max_output_tokens: int | None = None,
+        temperature: float | None = None,
         reasoning_effort: ReasoningEffort | None = None,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {"model": model, "messages": messages, "stream": False}
@@ -1016,6 +1019,10 @@ class LMStudioProvider:
             payload["reasoning_effort"] = reasoning_effort
         if response_format is not None:
             payload["response_format"] = response_format
+        if temperature is not None:
+            if type(temperature) not in {float, int} or not 0 <= temperature <= 2:
+                raise ValueError("Temperature must be a finite number from 0 to 2.")
+            payload["temperature"] = float(temperature)
         if max_output_tokens is not None:
             self.output_options(max_output_tokens)
             payload[self._output_token_parameter] = max_output_tokens
@@ -1087,6 +1094,7 @@ class LMStudioProvider:
         tools: list[dict[str, Any]] | None = None,
         response_format: dict[str, Any] | None = None,
         max_output_tokens: int | None = None,
+        temperature: float | None = None,
         on_admission: AdmissionCallback | None = None,
         on_content: Callable[[str], None] | None = None,
         require_exact_context: bool = False,
@@ -1100,6 +1108,7 @@ class LMStudioProvider:
             messages=messages,
             tools=tools,
             response_format=response_format,
+            temperature=temperature,
             on_admission=on_admission,
             require_exact_context=exact_context,
             **self.output_options(max_output_tokens),
@@ -1121,6 +1130,7 @@ class LMStudioProvider:
         tools: list[dict[str, Any]] | None = None,
         response_format: dict[str, Any] | None = None,
         max_output_tokens: int | None = None,
+        temperature: float | None = None,
         on_admission: AdmissionCallback | None = None,
         require_exact_context: bool = False,
     ) -> AsyncGenerator[str]:
@@ -1146,6 +1156,7 @@ class LMStudioProvider:
                 messages=messages,
                 tools=prepared,
                 response_format=response_format,
+                temperature=temperature,
                 **options,
             )
             try:
@@ -1171,10 +1182,15 @@ class LMStudioProvider:
         tools: list[dict[str, Any]] | None = None,
         response_format: dict[str, Any] | None = None,
         max_output_tokens: int | None = None,
+        temperature: float | None = None,
     ) -> AsyncGenerator[str]:
         payload: dict[str, Any] = {"model": model, "messages": messages, "stream": True}
         if response_format is not None:
             payload["response_format"] = response_format
+        if temperature is not None:
+            if type(temperature) not in {float, int} or not 0 <= temperature <= 2:
+                raise ValueError("Temperature must be a finite number from 0 to 2.")
+            payload["temperature"] = float(temperature)
         if max_output_tokens is not None:
             self.output_options(max_output_tokens)
             payload[self._output_token_parameter] = max_output_tokens

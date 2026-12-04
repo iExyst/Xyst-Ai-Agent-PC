@@ -288,6 +288,7 @@ class CreateRunRequest(BaseModel):
     max_seconds: int = Field(default=900, ge=1, le=86400)
     max_total_tokens: int | None = Field(default=None, ge=1, le=100_000_000, strict=True)
     max_output_tokens: int | None = Field(default=None, ge=1, le=1_000_000, strict=True)
+    temperature: float | None = Field(default=None, ge=0, le=2, strict=True)
     pre_inference_token_reservations: bool = Field(
         default=False,
         strict=True,
@@ -7286,6 +7287,7 @@ def create_app(
                 max_seconds=payload.max_seconds,
                 max_total_tokens=payload.max_total_tokens,
                 max_output_tokens=payload.max_output_tokens,
+                temperature=payload.temperature,
                 response_format=response_format,
                 pre_inference_token_reservations=payload.pre_inference_token_reservations,
                 file_checks=[check.model_dump() for check in payload.file_checks],
@@ -8780,6 +8782,7 @@ def create_app(
                 model=parsed.model,
                 mode="observe",
                 max_output_tokens=parsed.output_limit,
+                temperature=parsed.temperature,
                 client_request_id=request_id,
             )
         except ValueError as exc:
@@ -9258,6 +9261,7 @@ def create_app(
                 model=parsed.model,
                 mode="observe",
                 max_output_tokens=parsed.max_output_tokens,
+                temperature=parsed.temperature,
                 client_request_id=request_id,
             )
             created_run = await _create_run_impl(

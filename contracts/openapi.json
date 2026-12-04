@@ -1563,6 +1563,19 @@
             "title": "Specialist Credential Grants",
             "type": "array"
           },
+          "temperature": {
+            "anyOf": [
+              {
+                "maximum": 2.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Temperature"
+          },
           "transcription_model": {
             "anyOf": [
               {
@@ -5888,6 +5901,19 @@
             "default": false,
             "title": "Pre Inference Token Reservations",
             "type": "boolean"
+          },
+          "temperature": {
+            "anyOf": [
+              {
+                "maximum": 2.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Temperature"
           }
         },
         "required": [
@@ -8389,6 +8415,19 @@
               }
             ],
             "title": "Max Total Tokens"
+          },
+          "temperature": {
+            "anyOf": [
+              {
+                "maximum": 2.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Temperature"
           }
         },
         "required": [
@@ -19231,6 +19270,19 @@
                     "default": false,
                     "title": "Stream",
                     "type": "boolean"
+                  },
+                  "temperature": {
+                    "anyOf": [
+                      {
+                        "maximum": 2.0,
+                        "minimum": 0.0,
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Temperature"
                   }
                 },
                 "required": [
@@ -19768,6 +19820,19 @@
                     "default": false,
                     "title": "Stream",
                     "type": "boolean"
+                  },
+                  "temperature": {
+                    "anyOf": [
+                      {
+                        "maximum": 2,
+                        "minimum": 0,
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Temperature"
                   },
                   "text": {
                     "anyOf": [

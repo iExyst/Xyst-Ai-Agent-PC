@@ -48,7 +48,11 @@ async def test_model_inventory_and_tool_diagnostic_use_compatible_api() -> None:
         body = json.loads(request.content)
         assert body["model"] == "fixture/model"
         assert "max_tokens" not in body
+        if not body.get("stream") and "temperature" in body:
+            assert body["temperature"] == 0.7
         if body.get("stream"):
+            if "temperature" in body:
+                assert body["temperature"] == 0.4
             assert body["max_completion_tokens"] == 8
             assert body["stream_options"] == {"include_usage": True}
             return httpx.Response(
@@ -61,7 +65,10 @@ async def test_model_inventory_and_tool_diagnostic_use_compatible_api() -> None:
                     "data: [DONE]\n\n"
                 ),
             )
-        assert body["max_completion_tokens"] == 512
+        if "temperature" in body:
+            assert body["max_completion_tokens"] == 8
+        else:
+            assert body["max_completion_tokens"] == 512
         if body.get("tools"):
             prompt = body["messages"][0]["content"]
             nonce = prompt.split("value ", 1)[1].split(",", 1)[0]
@@ -103,11 +110,20 @@ async def test_model_inventory_and_tool_diagnostic_use_compatible_api() -> None:
             model=models[0].id,
             messages=[{"role": "user", "content": "Say hello"}],
             max_output_tokens=8,
+            temperature=0.4,
             on_content=lambda _text: None,
         )
         assert streamed["choices"][0]["message"]["content"] == "Hello"
+        normal = await provider.chat(
+            model=models[0].id,
+            messages=[{"role": "user", "content": "fixture"}],
+            max_output_tokens=8,
+            temperature=0.7,
+        )
+        assert normal["choices"][0]["message"]["content"] == "fixture"
         assert [request.url.path for request in requests] == [
             "/v1/models",
+            "/v1/chat/completions",
             "/v1/chat/completions",
             "/v1/chat/completions",
             "/v1/chat/completions",

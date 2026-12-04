@@ -520,6 +520,7 @@ class ChatCompletionRequest(BaseModel):
     stream: bool = False
     max_tokens: int | None = Field(default=None, gt=0, le=1_000_000)
     max_completion_tokens: int | None = Field(default=None, gt=0, le=1_000_000)
+    temperature: float | None = Field(default=None, ge=0, le=2, strict=True)
     response_format: ChatResponseFormat | None = None
 
     @field_validator("model")
@@ -643,6 +644,7 @@ class ResponsesRequest(BaseModel):
     text: ResponsesTextConfig | None = None
     stream: bool = False
     max_output_tokens: int | None = Field(default=None, gt=0, le=1_000_000)
+    temperature: float | None = Field(default=None, ge=0, le=2, strict=True)
     previous_response_id: str | None = Field(default=None, min_length=1, max_length=128)
 
     @property
@@ -740,6 +742,7 @@ class ResponsesRequest(BaseModel):
             messages=messages,
             stream=self.stream,
             max_completion_tokens=self.max_output_tokens,
+            temperature=self.temperature,
             response_format=self.structured_output_format,
         )
 
