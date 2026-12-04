@@ -1,3 +1,7 @@
+# Current desktop package acceptance (2026-12-04)
+
+Focused Windows installer workflow [47264115089](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47264115089) passed on source head `91368f5d869cf3c1c58d582937e98666f1bfab1b`. The unsigned 0.1.1 x64 package passed build checks, frozen and installed AppContainer execution, packaged native desktop and recovery checks, upgrade from 0.1.0, standard-user install, installed boot/uninstall, cross-account Docker admission, and installed backup/restore. The **80,420,698-byte** setup SHA-256 `8eb5ea59c6da222df7fe863806ce0d8a859c25efdb08c7e9440089a5e4ecdcea` matches the downloaded manifest. Artifact [15808463959](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47264115089/artifacts/15808463959); hosted reports are available with the run. The package remains unsigned, and this does not establish independent customer-machine coverage, legal approval, live-model acceptance, physical microphone acceptance, or full Hermes parity.
+
 # Exact-head seconds-cron desktop and installer acceptance (2026-12-04)
 
 ## Release signing status
