@@ -95,6 +95,11 @@ test('local Files API client keeps multipart upload authenticated and downloads 
   assert.equal((await client.deleteLocalFile(record.id)).deleted,true);
 });
 
+test('local Files API client rejects malformed list responses without crashing the desktop',async()=>{
+  const client=new EngineClient('http://127.0.0.1:8765','x'.repeat(32),async()=>Response.json([]));
+  await assert.rejects(client.listLocalFiles(),/invalid list/);
+});
+
 test('Windows offline speech confidence rejection is shown on the objective form', async () => {
   const detail = 'Windows recognized this audio with low confidence. Speak clearly and try again, or select a local speech service.';
   const client = new EngineClient('http://127.0.0.1:8765', 'x'.repeat(32), async () =>

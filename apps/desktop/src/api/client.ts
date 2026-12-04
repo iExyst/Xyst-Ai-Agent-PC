@@ -668,7 +668,11 @@ export class EngineClient {
     return new Blob([content], {type: response.headers.get('content-type')?.split(';', 1)[0] ?? 'application/octet-stream'});
   }
 
-  listLocalFiles(signal?:AbortSignal):Promise<LocalFileList>{return this.#request('/v1/files?limit=32&order=desc&purpose=user_data',signal?{signal}:{});}
+  async listLocalFiles(signal?:AbortSignal):Promise<LocalFileList>{
+    const value=await this.#request<unknown>('/v1/files?limit=32&order=desc&purpose=user_data',signal?{signal}:{});
+    if(!value||typeof value!=='object'||!Array.isArray((value as {data?:unknown}).data))throw new Error('The local file library returned an invalid list. Refresh it or restart X.A.A.');
+    return value as LocalFileList;
+  }
 
   async uploadLocalFile(file:File,signal?:AbortSignal):Promise<LocalFileRecord>{
     const form=new FormData();form.set('file',file,file.name);form.set('purpose','user_data');
