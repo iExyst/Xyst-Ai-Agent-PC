@@ -593,6 +593,18 @@ def test_schema_fifty_two_adds_durable_schedule_job_identity(workspace_tmp_path)
         max_seconds=60,
     )
     assert schedule["name"] == "Keep the existing schedule label"
+    second_schedule = ScheduleStore(store).create(
+        objective="Keep a second schedule without an identity",
+        acceptance_criteria=[],
+        workspace=None,
+        model="fixture/model",
+        start_at=parse_local_time("2030-01-03T12:00"),
+        frequency="daily",
+        timezone="UTC",
+        missed_run_policy="skip",
+        max_iterations=4,
+        max_seconds=60,
+    )
     with store.connection() as connection:
         connection.execute("DROP TABLE schedules")
         connection.execute(
@@ -603,25 +615,26 @@ def test_schema_fifty_two_adds_durable_schedule_job_identity(workspace_tmp_path)
             "delivery_destination TEXT,failure_notification_destination TEXT,"
             "enabled INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL)"
         )
-        connection.execute(
-            "INSERT INTO schedules VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (
-                schedule["id"],
-                schedule["name"],
-                schedule["objective"],
-                json.dumps(schedule["recurrence"]),
-                schedule["mode"],
-                schedule["timezone"],
-                schedule["missed_run_policy"],
-                schedule["overlap_policy"],
-                schedule["quiet_hours"],
-                schedule["delivery_destination"],
-                schedule["failure_notification_destination"],
-                int(schedule["enabled"]),
-                schedule["created_at"],
-                schedule["updated_at"],
-            ),
-        )
+        for item in (schedule, second_schedule):
+            connection.execute(
+                "INSERT INTO schedules VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    item["id"],
+                    item["name"],
+                    item["objective"],
+                    json.dumps(item["recurrence"]),
+                    item["mode"],
+                    item["timezone"],
+                    item["missed_run_policy"],
+                    item["overlap_policy"],
+                    item["quiet_hours"],
+                    item["delivery_destination"],
+                    item["failure_notification_destination"],
+                    int(item["enabled"]),
+                    item["created_at"],
+                    item["updated_at"],
+                ),
+            )
         connection.execute("PRAGMA user_version=51")
 
     migrated = RunStore(database)
@@ -630,6 +643,21 @@ def test_schema_fifty_two_adds_durable_schedule_job_identity(workspace_tmp_path)
     assert result["name"] == "Keep the existing schedule label"
     assert result["job_id"] is None
     assert result["objective"] == schedule["objective"]
+    second_result = ScheduleStore(migrated).get(second_schedule["id"])
+    assert second_result is not None
+    assert second_result["job_id"] is None
+    with migrated.connection() as connection:
+        connection.execute(
+            "UPDATE schedules SET job_id='hermes-job-1' WHERE id=?", (schedule["id"],)
+        )
+        with pytest.raises(sqlite3.IntegrityError, match="UNIQUE constraint failed"):
+            connection.execute(
+                "UPDATE schedules SET job_id='hermes-job-1' WHERE id=?", (second_schedule["id"],)
+            )
+        connection.execute(
+            "UPDATE schedules SET job_id='hermes-job-2' WHERE id=?", (second_schedule["id"],)
+        )
+        assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
 
 
 def test_schema_thirteen_adds_durable_cli_chat_session_configuration(workspace_tmp_path):
