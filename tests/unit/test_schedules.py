@@ -5,9 +5,10 @@ from pathlib import Path
 from threading import Barrier
 from typing import Any, Literal
 
+import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
-from xaa.api.app import create_app
+from xaa.api.app import create_app, parse_hermes_job_schedule
 from xaa.channels.telegram import TelegramIdentity, TelegramStore
 from xaa.providers.lm_studio import LMStudioProvider, ModelInfo
 from xaa.runtime.coordinator import Coordinator
@@ -35,6 +36,23 @@ class ScheduleProvider(LMStudioProvider):
 
     async def close(self) -> None:
         return None
+
+
+def test_hermes_natural_weekday_schedules_map_to_cron() -> None:
+    examples = {
+        "every monday 9am": "0 9 * * 1",
+        "weekdays at 9am": "0 9 * * 1-5",
+        "every monday, wednesday at 9am": "0 9 * * 1,3",
+        "daily at 14:30": "30 14 * * *",
+        "every sunday and saturday at midnight": "0 0 * * 0,6",
+    }
+    for phrase, expected_cron in examples.items():
+        frequency, _start, expression, interval = parse_hermes_job_schedule(phrase, "UTC")
+        assert frequency == "cron"
+        assert expression == expected_cron
+        assert interval is None
+    with pytest.raises(ValueError, match="valid five-field cron schedule"):
+        parse_hermes_job_schedule("every someday at 9am", "UTC")
 
 
 def create_schedule(

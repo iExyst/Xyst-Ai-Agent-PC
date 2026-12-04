@@ -882,6 +882,11 @@ def parse_hermes_job_schedule(
         now = datetime.now(ZoneInfo(timezone)).replace(tzinfo=None, second=0, microsecond=0)
         first_run = croniter(value, now, max_years_between_matches=50).get_next(datetime)
         return "cron", first_run, value, None
+    natural_cron = _natural_schedule_to_cron(value)
+    if natural_cron is not None:
+        now = datetime.now(ZoneInfo(timezone)).replace(tzinfo=None, second=0, microsecond=0)
+        first_run = croniter(natural_cron, now, max_years_between_matches=50).get_next(datetime)
+        return "cron", first_run, natural_cron, None
     duration = value.lower()
     one_shot_delay = duration.startswith("in ")
     if one_shot_delay:
@@ -917,6 +922,84 @@ def parse_hermes_job_schedule(
     if local_instant(timestamp, timezone) is None:
         raise ValueError("This local job time does not exist because of a daylight-saving change.")
     return "once", timestamp, None, None
+
+
+def _natural_schedule_to_cron(schedule: str) -> str | None:
+    """Translate the pinned Hermes weekday/time phrase grammar into five-field cron."""
+    value = schedule.strip().lower()
+    if value.startswith("every "):
+        value = value[6:].strip()
+    tokens = value.replace(",", " ").split()
+    if not tokens:
+        return None
+    day_specs = {
+        "day": "*",
+        "daily": "*",
+        "everyday": "*",
+        "weekday": "1-5",
+        "weekdays": "1-5",
+        "weekend": "0,6",
+        "weekends": "0,6",
+    }
+    weekdays = {
+        "sunday": "0",
+        "sun": "0",
+        "monday": "1",
+        "mon": "1",
+        "tuesday": "2",
+        "tue": "2",
+        "tues": "2",
+        "wednesday": "3",
+        "wed": "3",
+        "weds": "3",
+        "thursday": "4",
+        "thu": "4",
+        "thur": "4",
+        "thurs": "4",
+        "friday": "5",
+        "fri": "5",
+        "saturday": "6",
+        "sat": "6",
+    }
+    day_field = day_specs.get(tokens[0])
+    index = 1
+    if day_field is None:
+        day_values: list[str] = []
+        index = len(tokens)
+        for token_index, token in enumerate(tokens):
+            if token == "and":
+                continue
+            mapped = weekdays.get(token)
+            if mapped is None:
+                index = token_index
+                break
+            if mapped not in day_values:
+                day_values.append(mapped)
+        if not day_values:
+            return None
+        day_field = ",".join(day_values)
+    time_tokens = tokens[index:]
+    if time_tokens and time_tokens[0] == "at":
+        time_tokens = time_tokens[1:]
+    clock = " ".join(time_tokens).replace(" ", "")
+    if clock in {"noon", "midday"}:
+        hour, minute = 12, 0
+    elif clock == "midnight":
+        hour, minute = 0, 0
+    else:
+        match = re.fullmatch(r"(\d{1,2})(?::(\d{2}))?(am|pm)?", clock)
+        if match is None:
+            return None
+        hour = int(match.group(1))
+        minute = int(match.group(2) or "0")
+        meridiem = match.group(3)
+        if meridiem:
+            if not 1 <= hour <= 12:
+                return None
+            hour = hour % 12 + (12 if meridiem == "pm" else 0)
+        if hour > 23 or minute > 59:
+            return None
+    return f"{minute} {hour} * * {day_field}"
 
 
 class HermesJobPatchRequest(BaseModel):
