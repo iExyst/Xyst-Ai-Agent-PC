@@ -7,6 +7,7 @@ import base64
 import binascii
 import hashlib
 import hmac
+import ipaddress
 import json
 import logging
 import os
@@ -20,12 +21,15 @@ from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
+from io import BytesIO
 from pathlib import Path
 from typing import Any, Literal, cast
+from urllib.parse import urlsplit
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import httpx
+import python_multipart
 from croniter import croniter
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
 from fastapi import Path as PathParameter
@@ -42,6 +46,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from python_multipart.exceptions import MultipartParseError
 from starlette.middleware.cors import CORSMiddleware
 
 from xaa.api.contracts import (
@@ -160,7 +165,7 @@ from xaa.runtime.execution_readiness import (
     SkillNodeRuntimeReadinessResult,
 )
 from xaa.runtime.file_handles import opened_file_path
-from xaa.runtime.local_transcription import TranscriptionError
+from xaa.runtime.local_transcription import MAX_AUDIO_BYTES, TranscriptionError, validate_wav
 from xaa.runtime.mcp_manager import MCPConnectionError, MCPManager
 from xaa.runtime.owned_transport import EnvironmentInUseError, TransportError
 from xaa.runtime.project_validation import (
@@ -340,7 +345,43 @@ def validate_attachment_filenames(payload: CreateRunRequest) -> None:
         raise ValueError("An audio filename requires an audio attachment.")
 
 
-async def transcribe_audio_attachment(payload: CreateRunRequest) -> tuple[bytes, str]:
+MAX_TRANSCRIPTION_REQUEST_BYTES = MAX_AUDIO_BYTES + 64 * 1024
+
+
+def transcription_url_targets_listener(url: str | None, request: Request | None) -> bool:
+    """Return true only when a configured loopback target is this request's listener."""
+    if url is None or request is None:
+        return False
+    try:
+        parsed = urlsplit(url)
+        target_host = parsed.hostname
+        target_port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        server_value = request.scope.get("server")
+        if not isinstance(server_value, tuple):
+            return False
+        server = cast(tuple[object, ...], server_value)
+        if (
+            target_host is None
+            or len(server) < 2
+            or not isinstance(server[0], str)
+            or not isinstance(server[1], int)
+            or parsed.scheme != request.scope.get("scheme")
+            or target_port != server[1]
+        ):
+            return False
+        target_address = ipaddress.ip_address(target_host)
+        server_address = ipaddress.ip_address(server[0])
+    except (ValueError, TypeError):
+        return False
+    return target_address.is_loopback and (
+        target_address == server_address
+        or (target_address.version == server_address.version and server_address.is_unspecified)
+    )
+
+
+async def transcribe_audio_attachment(
+    payload: CreateRunRequest, *, headers: dict[str, str] | None = None
+) -> tuple[bytes, str]:
     """Decode and transcribe one WAV attachment using the explicitly selected local path."""
     if payload.audio is None or not payload.audio.startswith("data:audio/wav;base64,"):
         raise ValueError("Run audio must be a PCM WAV data URL.")
@@ -366,6 +407,7 @@ async def transcribe_audio_attachment(payload: CreateRunRequest) -> tuple[bytes,
             decoded_audio,
             payload.transcription_url,
             model=payload.transcription_model or "whisper-1",
+            headers=headers,
         )
     return decoded_audio, transcript
 
@@ -6972,7 +7014,10 @@ def create_app(
         return Response(status_code=204)
 
     async def _create_run_impl(
-        payload: CreateRunRequest, *, request_digest_override: str | None = None
+        payload: CreateRunRequest,
+        *,
+        request: Request | None = None,
+        request_digest_override: str | None = None,
     ) -> dict[str, Any]:
         try:
             image_bytes: bytes | None = None
@@ -6991,7 +7036,14 @@ def create_app(
                 raise ValueError("Attach one image, document or audio file per run.")
             validate_attachment_filenames(payload)
             if payload.audio is not None:
-                decoded_audio, document_text = await transcribe_audio_attachment(payload)
+                transcription_headers = (
+                    {"Authorization": f"Bearer {expected}"}
+                    if transcription_url_targets_listener(payload.transcription_url, request)
+                    else None
+                )
+                decoded_audio, document_text = await transcribe_audio_attachment(
+                    payload, headers=transcription_headers
+                )
                 document_bytes = decoded_audio
                 document_type = "audio/wav"
             elif (
@@ -7286,9 +7338,9 @@ def create_app(
 
     @app.post("/runs", status_code=status.HTTP_201_CREATED, response_model=RunRecord)
     async def create_run(
-        payload: CreateRunRequest, _: None = Depends(authenticate)
+        payload: CreateRunRequest, request: Request, _: None = Depends(authenticate)
     ) -> dict[str, Any]:
-        return await _create_run_impl(payload)
+        return await _create_run_impl(payload, request=request)
 
     @app.get("/runs/{run_id}", response_model=RunRecord)
     async def get_run(run_id: str, _: None = Depends(authenticate)) -> dict[str, Any]:
@@ -8649,6 +8701,144 @@ def create_app(
         if external_session_id is not None:
             response.headers["X-Hermes-Session-Id"] = external_session_id
         return response
+
+    @app.post(
+        "/v1/audio/transcriptions",
+        response_model=None,
+        openapi_extra={
+            "requestBody": {
+                "required": True,
+                "content": {
+                    "multipart/form-data": {
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "file": {"type": "string", "format": "binary"},
+                                "model": {"type": "string", "enum": ["whisper-1"]},
+                                "response_format": {
+                                    "type": "string",
+                                    "enum": ["json", "text"],
+                                    "default": "json",
+                                },
+                            },
+                            "required": ["file", "model"],
+                            "additionalProperties": False,
+                        },
+                    }
+                },
+            }
+        },
+    )
+    async def openai_compatible_audio_transcription(
+        request: Request, _: None = Depends(authenticate)
+    ) -> Response:
+        content_type = request.headers.get("content-type", "")
+        if content_type.partition(";")[0].strip().lower() != "multipart/form-data":
+            return JSONResponse(
+                openai_error("Audio requests must use multipart/form-data.", "invalid_request"),
+                400,
+            )
+        raw = bytearray()
+        try:
+            async for chunk in request.stream():
+                raw.extend(chunk)
+                if len(raw) > MAX_TRANSCRIPTION_REQUEST_BYTES:
+                    return JSONResponse(
+                        openai_error(
+                            "Audio request exceeds 4 MiB plus multipart overhead.", "body_too_large"
+                        ),
+                        413,
+                    )
+        except (OSError, RuntimeError):
+            return JSONResponse(
+                openai_error("Could not read audio request body.", "invalid_request"), 400
+            )
+
+        fields: dict[str, str] = {}
+        audio_files: list[bytes] = []
+
+        def collect_field(field: Any) -> None:
+            name_value = field.field_name
+            value = field.value
+            if not isinstance(name_value, bytes) or not isinstance(value, bytes):
+                raise TypeError("Audio form fields must have names and values.")
+            try:
+                name = name_value.decode("ascii")
+                decoded = value.decode("utf-8", errors="strict")
+            except UnicodeDecodeError:
+                raise ValueError("Audio form fields must use valid UTF-8.") from None
+            if name not in {"model", "response_format"} or name in fields:
+                raise ValueError("Only one model and response_format field are supported.")
+            fields[name] = decoded
+            if len(decoded) > (256 if name == "model" else 16):
+                raise ValueError(f"Audio form field '{name}' exceeds its length limit.")
+
+        def collect_file(upload: Any) -> None:
+            if upload.field_name != b"file" or audio_files:
+                raise ValueError("Provide exactly one file field.")
+            file_object = upload.file_object
+            file_object.seek(0)
+            audio_files.append(file_object.read(MAX_AUDIO_BYTES + 1))
+
+        try:
+            python_multipart.parse_form(
+                {
+                    "Content-Type": content_type.encode("latin-1"),
+                    "Content-Length": str(len(raw)).encode("ascii"),
+                },
+                BytesIO(raw),
+                collect_field,
+                collect_file,
+                chunk_size=64 * 1024,
+            )
+        except (MultipartParseError, ValueError, TypeError):
+            return JSONResponse(
+                openai_error(
+                    "Audio multipart form is malformed or unsupported.", "invalid_request"
+                ),
+                400,
+            )
+        if len(audio_files) != 1:
+            return JSONResponse(openai_error("One WAV file is required.", "invalid_request"), 400)
+        audio = audio_files[0]
+        if len(audio) > MAX_AUDIO_BYTES:
+            return JSONResponse(
+                openai_error("WAV file exceeds the 4 MiB limit.", "body_too_large"), 413
+            )
+        if fields.get("model") != "whisper-1":
+            return JSONResponse(
+                openai_error(
+                    "This local endpoint supports the compatibility model 'whisper-1'.",
+                    "model_not_found",
+                ),
+                400,
+            )
+        response_format = fields.get("response_format", "json")
+        if response_format not in {"json", "text"}:
+            return JSONResponse(
+                openai_error("response_format must be 'json' or 'text'.", "invalid_request"), 400
+            )
+        try:
+            validate_wav(audio)
+        except TranscriptionError as exc:
+            return JSONResponse(openai_error(str(exc), "invalid_audio"), 422)
+        if os.name != "nt":
+            return JSONResponse(
+                openai_error(
+                    "Windows offline speech recognition is unavailable on this host.",
+                    "transcription_unavailable",
+                ),
+                503,
+            )
+        try:
+            from xaa.runtime.windows_speech import transcribe_windows_wav
+
+            transcript = await transcribe_windows_wav(audio)
+        except TranscriptionError as exc:
+            return JSONResponse(openai_error(str(exc), "transcription_unavailable"), 503)
+        if response_format == "text":
+            return Response(content=transcript, media_type="text/plain")
+        return JSONResponse({"text": transcript})
 
     @app.post(
         "/v1/responses",

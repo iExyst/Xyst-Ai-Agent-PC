@@ -3,7 +3,9 @@ from __future__ import annotations
 import base64
 import io
 import json
+import socket
 import threading
+import time
 import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -199,3 +201,199 @@ def test_low_confidence_windows_transcript_creates_no_run_or_artifacts(
     assert "low confidence" in response.json()["detail"]
     with store.connection() as connection:
         assert connection.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 0
+
+
+def test_openai_audio_transcriptions_uses_bounded_windows_offline_speech(
+    workspace_tmp_path,
+    monkeypatch,
+) -> None:
+    from xaa.runtime import windows_speech
+
+    source_audio = wav_data()
+    received: list[bytes] = []
+
+    async def transcribe(audio: bytes) -> str:
+        received.append(audio)
+        return "fixture transcript"
+
+    monkeypatch.setattr(windows_speech, "transcribe_windows_wav", transcribe)
+    store = RunStore(workspace_tmp_path / "openai-audio.sqlite3")
+    token = "openai-audio-test-token-long-enough-for-validation"
+    with TestClient(create_app(QuietProvider(), SecretStr(token), store=store)) as client:
+        unauthorized = client.post(
+            "/v1/audio/transcriptions",
+            files={"file": ("recording.wav", source_audio, "audio/wav")},
+            data={"model": "whisper-1"},
+        )
+        response = client.post(
+            "/v1/audio/transcriptions",
+            headers={"Authorization": f"Bearer {token}"},
+            files={"file": ("recording.wav", source_audio, "audio/wav")},
+            data={"model": "whisper-1", "response_format": "json"},
+        )
+        text_response = client.post(
+            "/v1/audio/transcriptions",
+            headers={"Authorization": f"Bearer {token}"},
+            files={"file": ("recording.wav", source_audio, "audio/wav")},
+            data={"model": "whisper-1", "response_format": "text"},
+        )
+    assert unauthorized.status_code == 401
+    assert response.status_code == 200, response.text
+    assert response.json() == {"text": "fixture transcript"}
+    assert text_response.status_code == 200
+    assert text_response.text == "fixture transcript"
+    assert received == [source_audio, source_audio]
+    with store.connection() as connection:
+        assert connection.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 0
+
+
+def test_openai_audio_transcriptions_rejects_unhandled_contract_and_bad_audio(
+    workspace_tmp_path,
+    monkeypatch,
+) -> None:
+    from xaa.runtime import windows_speech
+
+    async def transcribe(_audio: bytes) -> str:
+        raise AssertionError("invalid audio must fail before speech recognition")
+
+    monkeypatch.setattr(windows_speech, "transcribe_windows_wav", transcribe)
+    token = "openai-audio-validation-token-long-enough"
+    headers = {"Authorization": f"Bearer {token}"}
+    app = create_app(
+        QuietProvider(),
+        SecretStr(token),
+        store=RunStore(workspace_tmp_path / "openai-audio-validation.sqlite3"),
+    )
+    with TestClient(app) as client:
+        invalid_model = client.post(
+            "/v1/audio/transcriptions",
+            headers=headers,
+            files={"file": ("recording.wav", wav_data(), "audio/wav")},
+            data={"model": "unavailable-model"},
+        )
+        unsupported_format = client.post(
+            "/v1/audio/transcriptions",
+            headers=headers,
+            files={"file": ("recording.wav", wav_data(), "audio/wav")},
+            data={"model": "whisper-1", "response_format": "verbose_json"},
+        )
+        unsupported_field = client.post(
+            "/v1/audio/transcriptions",
+            headers=headers,
+            files={"file": ("recording.wav", wav_data(), "audio/wav")},
+            data={"model": "whisper-1", "language": "en"},
+        )
+        invalid_wav = client.post(
+            "/v1/audio/transcriptions",
+            headers=headers,
+            files={"file": ("recording.wav", b"not a wave", "audio/wav")},
+            data={"model": "whisper-1"},
+        )
+        oversized = client.post(
+            "/v1/audio/transcriptions",
+            headers=headers,
+            files={"file": ("recording.wav", b"0" * (4 * 1024 * 1024 + 1), "audio/wav")},
+            data={"model": "whisper-1"},
+        )
+    assert invalid_model.status_code == 400
+    assert unsupported_format.status_code == 400
+    assert unsupported_field.status_code == 400
+    assert invalid_wav.status_code == 422
+    assert oversized.status_code == 413
+
+
+def test_transcription_authentication_is_sent_only_to_the_current_api_listener() -> None:
+    from starlette.requests import Request
+    from xaa.api.app import transcription_url_targets_listener
+
+    def make_request(host: str, port: int) -> Request:
+        return Request(
+            {
+                "type": "http",
+                "http_version": "1.1",
+                "method": "POST",
+                "scheme": "http",
+                "path": "/runs",
+                "raw_path": b"/runs",
+                "query_string": b"",
+                "headers": [],
+                "server": (host, port),
+                "client": ("127.0.0.1", 40000),
+            }
+        )
+
+    request = make_request("127.0.0.1", 8000)
+    assert transcription_url_targets_listener(
+        "http://127.0.0.1:8000/v1/audio/transcriptions", request
+    )
+    assert not transcription_url_targets_listener(
+        "http://127.0.0.1:8001/v1/audio/transcriptions", request
+    )
+    assert not transcription_url_targets_listener(
+        "http://127.0.0.2:8000/v1/audio/transcriptions", request
+    )
+    assert not transcription_url_targets_listener(
+        "http://127.0.0.1:8000/v1/audio/transcriptions", None
+    )
+    assert transcription_url_targets_listener(
+        "http://127.0.0.1:8000/v1/audio/transcriptions", make_request("0.0.0.0", 8000)
+    )
+    assert not transcription_url_targets_listener(
+        "http://127.0.0.1:8000/v1/audio/transcriptions", make_request("::", 8000)
+    )
+
+
+def test_default_transcription_url_authenticates_to_the_xaa_listener(
+    workspace_tmp_path,
+    monkeypatch,
+) -> None:
+    import httpx
+    import uvicorn
+    from xaa.runtime import windows_speech
+
+    source_audio = wav_data()
+    received: list[bytes] = []
+
+    async def transcribe(audio: bytes) -> str:
+        received.append(audio)
+        return "local speech fixture"
+
+    monkeypatch.setattr(windows_speech, "transcribe_windows_wav", transcribe)
+    token = "self-transcription-token-that-is-long-enough"
+    store = RunStore(workspace_tmp_path / "self-transcription.sqlite3")
+    app = create_app(QuietProvider(), SecretStr(token), store=store)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    server = uvicorn.Server(
+        uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error", lifespan="on")
+    )
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        deadline = time.monotonic() + 10
+        while not server.started and thread.is_alive() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert server.started, "X.A.A. loopback server did not start"
+        endpoint = f"http://127.0.0.1:{port}/v1/audio/transcriptions"
+        response = httpx.post(
+            f"http://127.0.0.1:{port}/runs",
+            headers={"Authorization": f"Bearer {token}"},
+            json={
+                "objective": "Summarize the local recording",
+                "audio": "data:audio/wav;base64," + base64.b64encode(source_audio).decode("ascii"),
+                "transcription_url": endpoint,
+                "transcription_model": "whisper-1",
+            },
+            timeout=20,
+        )
+        assert response.status_code == 201, response.text
+        assert received == [source_audio]
+        artifacts = store.list_artifacts(response.json()["id"])
+        assert [item["media_type"] for item in artifacts] == ["audio/wav", "text/plain"]
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)
+        if thread.is_alive():
+            server.force_exit = True
+            thread.join(timeout=2)

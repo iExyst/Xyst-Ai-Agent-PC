@@ -76,6 +76,7 @@ async def transcribe_wav(
     endpoint: str,
     *,
     model: str = "whisper-1",
+    headers: dict[str, str] | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> str:
     validate_wav(audio)
@@ -100,6 +101,7 @@ async def transcribe_wav(
             client.stream(
                 "POST",
                 url,
+                headers=headers,
                 data={"model": model, "response_format": "json"},
                 files={"file": ("audio.wav", audio, "audio/wav")},
             ) as response,

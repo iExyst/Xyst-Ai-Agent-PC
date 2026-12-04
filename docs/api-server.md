@@ -28,6 +28,10 @@ Non-streaming requests return the final persisted assistant text. With `stream: 
 
 `DELETE /v1/responses/{response_id}` requires the same bearer token and revokes that response ID: subsequent retrieval and `previous_response_id` chaining return not found. The local coordinator run and its audit events remain in the database; deleting the API response ID does not erase run history.
 
+## Audio transcription
+
+`POST /v1/audio/transcriptions` accepts authenticated `multipart/form-data` with one PCM WAV `file`, required compatibility `model: "whisper-1"`, and optional `response_format: "json"` or `"text"`. The request is limited to a 4 MiB WAV plus 64 KiB multipart overhead; WAV duration is limited to 10 minutes. Windows uses the installed System.Speech recognizer locally. The compatibility model name does not select or download a Whisper model. Other audio formats, model IDs, and form fields are rejected. JSON returns `{"text":"…"}`; text format returns `text/plain`. The route is available on the authenticated loopback API and is the built-in target for the desktop's default local transcription URL. When `/runs` calls this exact same API listener, X.A.A. forwards its bearer only to that listener; other configured loopback transcription services receive no X.A.A. API credentials. This route does not capture a microphone or send audio to a cloud service.
+
 When a candidate is awaiting independent owner review, the response includes `xaa.status: "verifying"` and `xaa.candidate_requires_owner_review: true`. This is not an accepted or verified result. `GET /v1/runs/{run_id}` reports the current coordinator state, and `DELETE /v1/runs/{run_id}` requests cancellation. Both routes require the same bearer token.
 
 ## Parity limits

@@ -18926,6 +18926,62 @@
         "summary": "System Resources"
       }
     },
+    "/v1/audio/transcriptions": {
+      "post": {
+        "operationId": "openai_compatible_audio_transcription_v1_audio_transcriptions_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "file": {
+                    "format": "binary",
+                    "type": "string"
+                  },
+                  "model": {
+                    "enum": [
+                      "whisper-1"
+                    ],
+                    "type": "string"
+                  },
+                  "response_format": {
+                    "default": "json",
+                    "enum": [
+                      "json",
+                      "text"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "file",
+                  "model"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Openai Compatible Audio Transcription"
+      }
+    },
     "/v1/chat/completions": {
       "post": {
         "operationId": "openai_compatible_chat_completion_v1_chat_completions_post",

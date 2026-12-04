@@ -47,7 +47,7 @@ export function VoiceTranscriptionSettings({
             placeholder="whisper-1"
           />
         </label>
-        <p>Enter the model identifier your local transcription service expects. Requires an OpenAI-compatible transcription service running on this computer. X.A.A. accepts loopback addresses only; it does not download models or provide cloud fallback.</p>
+        <p>Enter the model identifier your local transcription service expects. The default X.A.A. endpoint uses Windows offline speech on this computer and accepts the compatibility name `whisper-1`; it does not download a model or use cloud fallback. Other configured services must be OpenAI-compatible and on a loopback address.</p>
       </>}
     <p>Transcript text is untrusted reference material.</p>
   </>;
