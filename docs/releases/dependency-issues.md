@@ -1,5 +1,9 @@
 # Dependency issues
 
+## Re-audit current locked dependencies (2026-12-04)
+
+The unchanged lockfiles scan clean for known vulnerabilities: `uv audit --locked` reports zero vulnerabilities and adverse statuses across 83 Python packages; `npm audit --json` reports zero findings across 95 dependencies; Cargo Audit reports zero vulnerabilities across all 411 locked crates with the Windows target selected. Its advisory database was updated `2026-12-03T12:26:27-05:00`. It still reports informational unmaintained notices for `chrono` and `proc-macro-error` and an unsoundness notice for `glib`; Windows-target reverse-dependency checks show no active dependents for those crates. Raw outputs and the summary are preserved under `.acceptance/dependency-security-20261204/`. This covers advisory data for locked dependencies, not complete source review, license compatibility, or legal approval.
+
 ## Re-audit current locked dependencies (2026-11-30)
 
 `uv audit --locked --output-format json` reports zero vulnerabilities and adverse statuses across 81 audited Python packages. `npm audit --json` reports zero findings across 95 dependencies. Cargo Audit reports zero vulnerabilities across the 411-package desktop lock, both unfiltered and filtered to `x86_64-pc-windows-msvc`. The advisory database used by this run was updated `2026-11-29T23:07:58+01:00`. It retains informational unmaintained advisories for `chrono` and `proc-macro-error` and an unsoundness advisory for `glib`; `cargo tree --locked --target x86_64-pc-windows-msvc -i` confirms no Windows-target dependents for these crates. Raw JSON and stderr are preserved under `.acceptance/dependency-security-20261130/`. These scans cover locked-package advisory data, not complete source review, license compatibility or legal approval.
