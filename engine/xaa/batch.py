@@ -15,6 +15,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 MAX_BATCH_BYTES = 1_048_576
+MAX_BATCH_MANIFEST_BYTES = 8 * 1024 * 1024
 MAX_BATCH_CASES = 32
 MAX_TRAJECTORY_BYTES = 10 * 1024 * 1024
 MAX_TRAINING_EXPORT_BYTES = 10 * 1024 * 1024
@@ -235,9 +236,20 @@ class BatchManifest(BaseModel):
     evaluation_summary: BatchEvaluationSummary = Field(default_factory=BatchEvaluationSummary)
 
 
+def _read_bounded_bytes(path: Path, limit: int) -> bytes:
+    """Read at most one byte beyond a persisted-input limit."""
+    with path.open("rb") as source:
+        content = source.read(limit + 1)
+    if len(content) > limit:
+        raise ValueError(f"{path.name} exceeds its {limit}-byte limit.")
+    return content
+
+
 def score_trajectory(case: BatchCase, content: bytes) -> list[BatchCheckResult]:
     if not case.checks:
         return []
+    if not content or len(content) > MAX_TRAJECTORY_BYTES:
+        raise ValueError("Trajectory is empty or exceeds the 10 MiB limit.")
     trajectory = _TrajectoryDocument.model_validate_json(content)
     final_content = ""
     tool_names: set[str] = set()
@@ -288,7 +300,7 @@ def score_trajectory(case: BatchCase, content: bytes) -> list[BatchCheckResult]:
 
 
 def load_batch(path: Path) -> tuple[BatchInput, str]:
-    raw = path.read_bytes()
+    raw = _read_bounded_bytes(path, MAX_BATCH_BYTES)
     if not raw or len(raw) > MAX_BATCH_BYTES:
         raise ValueError("Batch input must be between 1 byte and 1 MiB.")
     try:
@@ -303,6 +315,8 @@ def load_batch(path: Path) -> tuple[BatchInput, str]:
 def _write_manifest(path: Path, manifest: BatchManifest) -> None:
     temporary = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
     encoded = manifest.model_dump_json(indent=2).encode("utf-8") + b"\n"
+    if len(encoded) > MAX_BATCH_MANIFEST_BYTES:
+        raise ValueError("Batch checkpoint exceeds the 8 MiB limit.")
     try:
         with temporary.open("xb") as output:
             output.write(encoded)
@@ -320,11 +334,14 @@ def export_training_jsonl(batch_dir: Path, output_path: Path) -> dict[str, Any]:
         raise ValueError("Batch path must be a directory.")
     manifest_path = root / "batch.json"
     try:
-        manifest = BatchManifest.model_validate_json(manifest_path.read_bytes())
-    except (OSError, ValidationError) as exc:
+        manifest = BatchManifest.model_validate_json(
+            _read_bounded_bytes(manifest_path, MAX_BATCH_MANIFEST_BYTES)
+        )
+    except (OSError, ValueError, ValidationError) as exc:
         raise ValueError("Cannot export training data: batch checkpoint is invalid.") from exc
 
-    rows: list[str] = []
+    rows: list[bytes] = []
+    payload_size = 0
     included_case_ids: list[str] = []
     skipped: dict[str, int] = {}
     for case in manifest.cases:
@@ -338,7 +355,12 @@ def export_training_jsonl(batch_dir: Path, output_path: Path) -> dict[str, Any]:
             trajectory_path = (root / case.trajectory.path).resolve(strict=True)
             if not trajectory_path.is_relative_to(root):
                 raise ValueError(f"Trajectory path escapes batch output for case {case.id}.")
-            content = trajectory_path.read_bytes()
+            try:
+                content = _read_bounded_bytes(trajectory_path, MAX_TRAJECTORY_BYTES)
+            except ValueError as exc:
+                raise ValueError(
+                    f"Trajectory integrity check failed for case {case.id}: file exceeds 10 MiB."
+                ) from exc
             if (
                 not content
                 or len(content) > MAX_TRAJECTORY_BYTES
@@ -372,18 +394,21 @@ def export_training_jsonl(batch_dir: Path, output_path: Path) -> dict[str, Any]:
                 if not objective or not final_content.strip():
                     reason = "empty_text"
                 else:
-                    rows.append(
-                        json.dumps(
-                            {
-                                "messages": [
-                                    {"role": "user", "content": objective},
-                                    {"role": "assistant", "content": final_content},
-                                ]
-                            },
-                            ensure_ascii=False,
-                            separators=(",", ":"),
-                        )
-                    )
+                    row = json.dumps(
+                        {
+                            "messages": [
+                                {"role": "user", "content": objective},
+                                {"role": "assistant", "content": final_content},
+                            ]
+                        },
+                        ensure_ascii=False,
+                        separators=(",", ":"),
+                    ).encode("utf-8")
+                    next_size = payload_size + len(row) + (1 if rows else 0) + 1
+                    if next_size > MAX_TRAINING_EXPORT_BYTES:
+                        raise ValueError("Training export exceeds the 10 MiB limit.")
+                    rows.append(row)
+                    payload_size = next_size
                     included_case_ids.append(case.id)
                     continue
         skipped[reason] = skipped.get(reason, 0) + 1
@@ -392,7 +417,7 @@ def export_training_jsonl(batch_dir: Path, output_path: Path) -> dict[str, Any]:
         raise ValueError(
             "No user-accepted, check-passing, text-only examples are eligible for training export."
         )
-    payload = ("\n".join(rows) + "\n").encode("utf-8")
+    payload = b"\n".join(rows) + b"\n"
     if len(payload) > MAX_TRAINING_EXPORT_BYTES:
         raise ValueError("Training export exceeds the 10 MiB limit.")
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -453,8 +478,10 @@ def execute_batch(
                 "Batch output directory already exists; pass --resume to continue its checkpoint."
             )
         try:
-            manifest = BatchManifest.model_validate_json(manifest_path.read_bytes())
-        except (OSError, ValidationError) as exc:
+            manifest = BatchManifest.model_validate_json(
+                _read_bounded_bytes(manifest_path, MAX_BATCH_MANIFEST_BYTES)
+            )
+        except (OSError, ValueError, ValidationError) as exc:
             raise ValueError(
                 "Cannot resume: output directory has no valid batch checkpoint."
             ) from exc

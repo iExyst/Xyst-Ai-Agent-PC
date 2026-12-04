@@ -606,6 +606,60 @@ def test_training_export_rejects_trajectory_integrity_mismatch(workspace_tmp_pat
         export_training_jsonl(batch_dir, workspace_tmp_path / "out.jsonl")
 
 
+def test_training_export_bounds_trajectory_read_before_loading_full_file(
+    workspace_tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    batch_dir = workspace_tmp_path / "batch"
+    _training_fixture(batch_dir)
+    monkeypatch.setattr(batch_module, "MAX_TRAJECTORY_BYTES", 32)
+    output = workspace_tmp_path / "out.jsonl"
+
+    with pytest.raises(ValueError, match="exceeds 10 MiB"):
+        export_training_jsonl(batch_dir, output)
+    assert not output.exists()
+
+
+def test_training_export_bounds_manifest_read_before_validation(
+    workspace_tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    batch_dir = workspace_tmp_path / "batch"
+    _training_fixture(batch_dir)
+    monkeypatch.setattr(batch_module, "MAX_BATCH_MANIFEST_BYTES", 32)
+    output = workspace_tmp_path / "out.jsonl"
+
+    with pytest.raises(ValueError, match="checkpoint is invalid"):
+        export_training_jsonl(batch_dir, output)
+    assert not output.exists()
+
+
+def test_batch_checkpoint_write_rejects_manifest_above_its_bound(
+    workspace_tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    batch_dir = workspace_tmp_path / "batch"
+    _training_fixture(batch_dir)
+    manifest_path = batch_dir / "batch.json"
+    manifest = BatchManifest.model_validate_json(manifest_path.read_bytes())
+    monkeypatch.setattr(batch_module, "MAX_BATCH_MANIFEST_BYTES", 1)
+
+    with pytest.raises(ValueError, match="checkpoint exceeds"):
+        batch_module._write_manifest(manifest_path, manifest)
+    assert manifest_path.exists()
+    assert not list(batch_dir.glob(".*.tmp"))
+
+
+def test_training_export_stops_accumulating_at_output_limit(
+    workspace_tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    batch_dir = workspace_tmp_path / "batch"
+    _training_fixture(batch_dir)
+    monkeypatch.setattr(batch_module, "MAX_TRAINING_EXPORT_BYTES", 32)
+    output = workspace_tmp_path / "out.jsonl"
+
+    with pytest.raises(ValueError, match="Training export exceeds"):
+        export_training_jsonl(batch_dir, output)
+    assert not output.exists()
+
+
 @pytest.mark.parametrize("format_version", [None, 2])
 def test_training_export_rejects_missing_or_unsupported_trajectory_version(
     workspace_tmp_path: Path, format_version: int | None
@@ -670,6 +724,17 @@ def test_batch_input_rejects_duplicate_case_ids(workspace_tmp_path: Path) -> Non
         encoding="utf-8",
     )
     with pytest.raises(ValueError, match="unique, bounded cases"):
+        load_batch(path)
+
+
+def test_batch_input_read_is_bounded_before_json_validation(
+    workspace_tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = workspace_tmp_path / "oversized-batch.json"
+    path.write_bytes(b"x" * 32)
+    monkeypatch.setattr(batch_module, "MAX_BATCH_BYTES", 16)
+
+    with pytest.raises(ValueError, match="16-byte limit"):
         load_batch(path)
 
 
