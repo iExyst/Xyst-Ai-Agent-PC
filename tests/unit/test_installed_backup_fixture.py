@@ -94,9 +94,7 @@ def test_installed_backup_fixture_reconstructs_and_migrates_populated_schema_1(
         assert connection.execute("PRAGMA user_version").fetchone()[0] == 1
         assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
-        tool_call_columns = {
-            row[1] for row in connection.execute("PRAGMA table_info(tool_calls)")
-        }
+        tool_call_columns = {row[1] for row in connection.execute("PRAGMA table_info(tool_calls)")}
         assert "provider_call_id" not in tool_call_columns
 
     subprocess.run(

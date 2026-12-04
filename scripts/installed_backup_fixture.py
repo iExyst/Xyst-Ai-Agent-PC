@@ -124,9 +124,7 @@ def seed_schema_1(directory: Path, report_path: Path) -> None:
     )
     run_id = str(run["id"])
     artifact = next(
-        item
-        for item in store.list_artifacts(run_id)
-        if item["provenance"] == "user.input_document"
+        item for item in store.list_artifacts(run_id) if item["provenance"] == "user.input_document"
     )
     lease = store.acquire_lease(run_id, "schema-1-migration-fixture")
     if lease is None:
@@ -229,8 +227,7 @@ def verify_schema_1(directory: Path, fixture_path: Path, report_path: Path) -> N
         "current_schema_after_upgrade": schema_version == DATABASE_SCHEMA_VERSION,
         "run_preserved": run is not None
         and run["objective"] == "Preserve schema-1 history through installed migration",
-        "task_preserved": bool(tasks)
-        and tasks[0]["objective"] == "Preserve the schema-1 task",
+        "task_preserved": bool(tasks) and tasks[0]["objective"] == "Preserve the schema-1 task",
         "schedule_preserved": schedule is not None
         and schedule["objective"] == "Preserve the schema-1 schedule",
         "attachment_bytes_preserved": attachment == expected_attachment,
@@ -240,8 +237,7 @@ def verify_schema_1(directory: Path, fixture_path: Path, report_path: Path) -> N
         and tuple(tool_call) == ("legacy-call", "legacy-call"),
         "legacy_approval_reference_preserved": approval is not None
         and approval["tool_call_id"] == "legacy-call",
-        "preference_preserved": memory is not None
-        and memory["content"] == "Keep answers concise",
+        "preference_preserved": memory is not None and memory["content"] == "Keep answers concise",
         "database_integrity_ok": integrity == "ok",
         "foreign_key_check_empty": not foreign_keys,
     }
