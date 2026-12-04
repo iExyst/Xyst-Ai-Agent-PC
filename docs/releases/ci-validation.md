@@ -1,5 +1,10 @@
 # Hosted Windows source checks
 
+## Full exact-head acceptance dispatch (2026-12-04)
+
+The `acceptance=all` option now enables all five jobs, including every WSL sub-acceptance. Run [47432878455](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47432878455) passed on `d5fff190603865294a34d65558f18a0aa450def0`: Windows source (**2,078 passed, 51 skipped**), installer and lifecycle, schema 1/35 installed migrations, Docker (**21/21**), and all WSL workspace, ntfy, offline Node/Python, specialist, and credential suppression checks. This workflow change was also validated by the dispatched run itself; reports and installer are preserved in [`.acceptance/hosted-all-47432878455/`](../../.acceptance/hosted-all-47432878455/). No live model or physical microphone acceptance ran.
+
+
 Exact-source Windows run [47057541115](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47057541115) passed on `ded78a3ba10208e975a23bd916e51bb0f929c00c`: **2,018 passed, 51 skipped in 732.61 seconds**. Ruff, formatting, strict Pyright, API contracts and generated types, desktop/browser checks, pinned inventories, synthetic Telegram WAV/Ogg ingress, official A2A SDK interoperability, and recovery acceptance passed. The Windows installer run for the same exact head is recorded in [windows-installer.md](windows-installer.md). No live model inference or physical-microphone capture ran.
 
 Exact-source Windows run [47052781132](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47052781132) passed on `aebc25ce19f10daaeeda7b025d9937b9ad01bd69`: **2,017 passed, 51 skipped in 730.28 seconds**. Ruff, format, strict Pyright, OpenAPI export/audit, generated TypeScript, desktop/browser acceptance, Hermes inventory checks, synthetic Telegram WAV/Ogg ingress, A2A SDK interoperability, and process recovery all passed. The preceding run [47049975620](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47049975620) had 2,016 passing tests and one failure because the schema crash-injection test hard-coded version 49 after the database advanced to version 50; the test now targets `DATABASE_SCHEMA_VERSION`. No live-model inference or physical-microphone capture ran.
