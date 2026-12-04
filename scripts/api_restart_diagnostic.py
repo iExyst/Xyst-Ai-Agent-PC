@@ -66,6 +66,7 @@ class RestartDiagnosticProvider(LMStudioProvider):
         model: str,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None = None,
+        response_format: dict[str, Any] | None = None,
         max_output_tokens: int | None = None,
         reasoning_effort: ReasoningEffort | None = None,
         on_admission: Any = None,
