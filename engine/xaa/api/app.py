@@ -97,6 +97,7 @@ from xaa.channels.api_server import (
     MAX_CHAT_COMPLETION_REQUEST_BYTES,
     MAX_RESPONSES_REQUEST_BYTES,
     ChatMessage,
+    ChatResponseFormat,
     chat_completion_json_schema,
     final_assistant_text,
     parse_chat_completion,
@@ -9262,6 +9263,11 @@ def create_app(
             created_run = await _create_run_impl(
                 payload,
                 request_digest_override=request_digest_override if request_id is not None else None,
+                response_format=(
+                    parsed.structured_output_format.model_dump(mode="json", exclude_none=True)
+                    if parsed.structured_output_format is not None
+                    else None
+                ),
             )
         except HTTPException as exc:
             return JSONResponse(
@@ -9301,22 +9307,31 @@ def create_app(
             )
 
         async def final_result() -> tuple[
-            dict[str, Any], list[dict[str, Any]], str | None, str | None
+            dict[str, Any], list[dict[str, Any]], str | None, str | None, str | None
         ]:
             run, events = await wait_for_compat_run(run_id)
             content, inference_id = final_assistant_text(events)
-            return run, events, content, inference_id
+            structured_output_error: str | None = None
+            response_format = parsed.structured_output_format
+            if content is not None and response_format is not None:
+                try:
+                    response_format.validate_content(content)
+                except ValueError as exc:
+                    structured_output_error = str(exc)
+                    content = None
+            return run, events, content, inference_id, structured_output_error
 
         if not parsed.stream:
-            run, _events, content, _inference_id = await final_result()
+            run, _events, content, _inference_id, structured_output_error = await final_result()
             if (
                 run["state"] not in {RunState.COMPLETED.value, RunState.VERIFYING.value}
                 or content is None
             ):
                 return JSONResponse(
                     openai_error(
-                        "Coordinator run did not produce a text candidate.",
-                        str(run["state"]),
+                        structured_output_error
+                        or "Coordinator run did not produce a text candidate.",
+                        "invalid_response_format" if structured_output_error else str(run["state"]),
                         run_id=run_id,
                     ),
                     502,
@@ -9369,7 +9384,7 @@ def create_app(
                     "part": {"type": "output_text", "text": "", "annotations": []},
                 },
             )
-            run, events, content, inference_id = await final_result()
+            run, events, content, inference_id, structured_output_error = await final_result()
             if (
                 run["state"] not in {RunState.COMPLETED.value, RunState.VERIFYING.value}
                 or content is None
@@ -9382,8 +9397,11 @@ def create_app(
                     "model": parsed.model,
                     "output": [],
                     "error": {
-                        "code": str(run["state"]),
-                        "message": "Coordinator run did not produce a text candidate.",
+                        "code": "invalid_response_format"
+                        if structured_output_error
+                        else str(run["state"]),
+                        "message": structured_output_error
+                        or "Coordinator run did not produce a text candidate.",
                     },
                 }
                 yield event_frame("response.failed", {"response": failure})
@@ -9474,6 +9492,12 @@ def create_app(
             return JSONResponse(openai_error("Response not found.", "response_not_found"), 404)
         events = run_store.list_events(run_id)
         content, _inference_id = final_assistant_text(events)
+        stored_format = run["limits"].get("response_format")
+        if content is not None and isinstance(stored_format, dict):
+            try:
+                ChatResponseFormat.model_validate(stored_format).validate_content(content)
+            except ValueError:
+                content = None
         run_status = str(run["state"])
         if run_status in {RunState.COMPLETED.value, RunState.VERIFYING.value}:
             status_value = "completed" if content is not None else "failed"

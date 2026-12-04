@@ -25,6 +25,7 @@ HEADERS = {"Authorization": f"Bearer {TOKEN}"}
 class FixtureProvider(LMStudioProvider):
     last_chat_messages: list[dict[str, Any]] | None = None
     last_response_format: dict[str, Any] | None = None
+    invalid_structured_output: bool = False
 
     async def models(self) -> list[ModelInfo]:
         return [ModelInfo(id="fixture/model")]
@@ -44,13 +45,15 @@ class FixtureProvider(LMStudioProvider):
             model,
             messages,
             tools,
-            response_format,
             max_output_tokens,
             on_admission,
             require_exact_context,
         )
-        yield '{"choices":[{"delta":{"content":"hello"}}]}'
-        yield '{"choices":[{"delta":{"content":" world"}}]}'
+        if response_format is not None:
+            yield '{"choices":[{"delta":{"content":"{\\"answer\\":\\"fixture\\"}"}}]}'
+        else:
+            yield '{"choices":[{"delta":{"content":"hello"}}]}'
+            yield '{"choices":[{"delta":{"content":" world"}}]}'
 
     async def chat(
         self,
@@ -67,6 +70,8 @@ class FixtureProvider(LMStudioProvider):
         self.last_chat_messages = messages
         self.last_response_format = response_format
         content = '{"answer":"fixture"}' if response_format is not None else "hello world"
+        if response_format is not None and self.invalid_structured_output:
+            content = "not JSON"
         del model, messages, tools, max_output_tokens, reasoning_effort, on_admission
         del require_exact_context
         return {
@@ -92,8 +97,11 @@ class FixtureProvider(LMStudioProvider):
         require_exact_context: bool = False,
     ) -> dict[str, Any]:
         if on_content is not None:
-            on_content("hello")
-            on_content(" world")
+            if response_format is None:
+                on_content("hello")
+                on_content(" world")
+            else:
+                on_content('{"answer":"fixture"}')
         return await self.chat(
             model=model,
             messages=messages,
@@ -921,6 +929,129 @@ def test_openai_responses_stream_uses_response_event_framing(
         assert '"delta": " world"' in response.text
         assert "event: response.completed" in response.text
         assert '"candidate_requires_owner_review": true' in response.text
+
+
+def test_openai_responses_applies_bounded_structured_output(
+    workspace_tmp_path: Path,
+) -> None:
+    provider = FixtureProvider()
+    store = RunStore(workspace_tmp_path / "api-server-responses-structured.sqlite3")
+    app = create_app(provider, SecretStr(TOKEN), store=store)
+    schema = {
+        "type": "object",
+        "properties": {"answer": {"type": "string"}},
+        "required": ["answer"],
+        "additionalProperties": False,
+    }
+    body = {
+        "model": "fixture/model",
+        "input": "Return a short JSON answer.",
+        "text": {
+            "format": {
+                "type": "json_schema",
+                "name": "answer",
+                "strict": True,
+                "schema": schema,
+            }
+        },
+    }
+    with TestClient(app) as client:
+        response = client.post("/v1/responses", headers=HEADERS, json=body)
+        assert response.status_code == 200, response.text
+        payload = response.json()
+        assert payload["output"][0]["content"][0]["text"] == '{"answer":"fixture"}'
+        assert provider.last_response_format == {
+            "type": "json_schema",
+            "json_schema": {"name": "answer", "strict": True, "schema": schema},
+        }
+        retrieved = client.get(f"/v1/responses/{payload['id']}", headers=HEADERS)
+        assert retrieved.status_code == 200, retrieved.text
+        assert retrieved.json()["output"][0]["content"][0]["text"] == '{"answer":"fixture"}'
+
+
+def test_openai_responses_streams_and_rejects_structured_output_failures(
+    workspace_tmp_path: Path,
+) -> None:
+    schema = {"type": "object", "properties": {"answer": {"type": "string"}}}
+    valid_provider = FixtureProvider()
+    valid_app = create_app(
+        valid_provider,
+        SecretStr(TOKEN),
+        store=RunStore(workspace_tmp_path / "api-server-responses-structured-stream.sqlite3"),
+        stream_responses=True,
+    )
+    with TestClient(valid_app) as client:
+        response = client.post(
+            "/v1/responses",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "input": "Return JSON.",
+                "text": {"format": {"type": "json_object"}},
+                "stream": True,
+            },
+        )
+        assert response.status_code == 200, response.text
+        assert '"delta": "{\\"answer\\":\\"fixture\\"}"' in response.text
+        assert "event: response.completed" in response.text
+
+    invalid_provider = FixtureProvider()
+    invalid_provider.invalid_structured_output = True
+    invalid_app = create_app(
+        invalid_provider,
+        SecretStr(TOKEN),
+        store=RunStore(workspace_tmp_path / "api-server-responses-invalid-structured.sqlite3"),
+        stream_responses=True,
+    )
+    with TestClient(invalid_app) as client:
+        response = client.post(
+            "/v1/responses",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "input": "Return JSON.",
+                "text": {
+                    "format": {
+                        "type": "json_schema",
+                        "name": "answer",
+                        "schema": schema,
+                    }
+                },
+                "stream": True,
+            },
+        )
+        assert response.status_code == 200, response.text
+        assert "event: response.failed" in response.text
+        assert '"code": "invalid_response_format"' in response.text
+        assert "event: response.output_text.delta" not in response.text
+
+
+def test_openai_responses_rejects_remote_structured_output_schema(
+    workspace_tmp_path: Path,
+) -> None:
+    app = create_app(
+        FixtureProvider(),
+        SecretStr(TOKEN),
+        store=RunStore(workspace_tmp_path / "api-server-responses-structured-reject.sqlite3"),
+    )
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/responses",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "input": "Return JSON.",
+                "text": {
+                    "format": {
+                        "type": "json_schema",
+                        "name": "answer",
+                        "schema": {"$ref": "https://example.invalid/schema.json"},
+                    }
+                },
+            },
+        )
+        assert response.status_code == 400
+        assert "local references only" in response.json()["error"]["message"]
 
 
 def test_openai_responses_accepts_one_inline_input_image(

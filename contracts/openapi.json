@@ -19768,6 +19768,88 @@
                     "default": false,
                     "title": "Stream",
                     "type": "boolean"
+                  },
+                  "text": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "format": {
+                            "additionalProperties": false,
+                            "description": "Supported Responses API text output formats, mapped to the chat contract.",
+                            "properties": {
+                              "description": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "title": "Description"
+                              },
+                              "name": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "title": "Name"
+                              },
+                              "schema": {
+                                "anyOf": [
+                                  {
+                                    "additionalProperties": true,
+                                    "type": "object"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "title": "Schema"
+                              },
+                              "strict": {
+                                "anyOf": [
+                                  {
+                                    "type": "boolean"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "title": "Strict"
+                              },
+                              "type": {
+                                "enum": [
+                                  "text",
+                                  "json_object",
+                                  "json_schema"
+                                ],
+                                "title": "Type",
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "type"
+                            ],
+                            "title": "ResponsesTextFormat",
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "format"
+                        ],
+                        "title": "ResponsesTextConfig",
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 },
                 "required": [

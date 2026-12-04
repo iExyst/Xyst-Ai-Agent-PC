@@ -130,6 +130,49 @@ class ChatResponseFormat(BaseModel):
                 ) from exc
 
 
+class ResponsesTextFormat(BaseModel):
+    """Supported Responses API text output formats, mapped to the chat contract."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    type: Literal["text", "json_object", "json_schema"]
+    name: str | None = None
+    description: str | None = None
+    strict: bool | None = None
+    schema_value: dict[str, Any] | None = Field(default=None, alias="schema")
+
+    @model_validator(mode="after")
+    def valid_format(self) -> ResponsesTextFormat:
+        if self.type == "json_schema":
+            if self.name is None or self.schema_value is None:
+                raise ValueError("text.format json_schema requires name and schema fields.")
+            self.to_chat_response_format()
+        elif any(
+            value is not None
+            for value in (self.name, self.description, self.strict, self.schema_value)
+        ):
+            raise ValueError(
+                "text.format name, description, strict, and schema require json_schema."
+            )
+        return self
+
+    def to_chat_response_format(self) -> ChatResponseFormat:
+        if self.type != "json_schema":
+            return ChatResponseFormat(type=self.type)
+        value: dict[str, Any] = {"name": self.name, "schema": self.schema_value}
+        if self.description is not None:
+            value["description"] = self.description
+        if self.strict is not None:
+            value["strict"] = self.strict
+        return ChatResponseFormat.model_validate({"type": "json_schema", "json_schema": value})
+
+
+class ResponsesTextConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    format: ResponsesTextFormat
+
+
 class ChatTextPart(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -597,9 +640,16 @@ class ResponsesRequest(BaseModel):
     model: str = Field(min_length=1, max_length=256)
     input: str | list[ResponsesMessage] = Field(min_length=1, max_length=96_000)
     instructions: str | None = Field(default=None, max_length=32_000)
+    text: ResponsesTextConfig | None = None
     stream: bool = False
     max_output_tokens: int | None = Field(default=None, gt=0, le=1_000_000)
     previous_response_id: str | None = Field(default=None, min_length=1, max_length=128)
+
+    @property
+    def structured_output_format(self) -> ChatResponseFormat | None:
+        if self.text is None:
+            return None
+        return self.text.format.to_chat_response_format()
 
     @property
     def image_data_url(self) -> str | None:
@@ -690,6 +740,7 @@ class ResponsesRequest(BaseModel):
             messages=messages,
             stream=self.stream,
             max_completion_tokens=self.max_output_tokens,
+            response_format=self.structured_output_format,
         )
 
 

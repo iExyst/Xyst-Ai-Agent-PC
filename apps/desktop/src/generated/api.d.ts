@@ -12790,6 +12790,29 @@ export interface operations {
                      * @default false
                      */
                     stream?: boolean;
+                    text?: {
+                        /**
+                         * ResponsesTextFormat
+                         * @description Supported Responses API text output formats, mapped to the chat contract.
+                         */
+                        format: {
+                            /** Description */
+                            description?: string | null;
+                            /** Name */
+                            name?: string | null;
+                            /** Schema */
+                            schema?: {
+                                [key: string]: unknown;
+                            } | null;
+                            /** Strict */
+                            strict?: boolean | null;
+                            /**
+                             * Type
+                             * @enum {string}
+                             */
+                            type: "text" | "json_object" | "json_schema";
+                        };
+                    } | null;
                 };
             };
         };
