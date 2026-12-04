@@ -47,6 +47,8 @@ uv run xaa batch cases.json --output .xaa-batch-results --model MODEL_ID --works
 
 The first command requires a new output directory. Resume requires identical input bytes and run settings. The manifest is checkpointed atomically, each run submission has an idempotency key, and trajectories are capped at 10 MiB each. `batch.json` records run states, evaluation totals, trajectory paths, byte sizes, and SHA-256 hashes. Trajectories use the authenticated redacted run-export API and must declare `format_version: 1`; batch scoring rejects missing or unsupported versions.
 
+Input JSON is capped at 1 MiB while it is read. Checkpoints are capped at 8 MiB on both write and resume; trajectory files are read up to the 10 MiB limit plus one byte so oversized files are rejected before full loading. Training JSONL output is capped at 10 MiB as rows are accumulated, before any output file is created.
+
 ## Reviewed text-only training export
 
 After reviewing and accepting a candidate in the desktop, refresh its batch checkpoint with the same `xaa batch ... --resume` command. Export eligible cases locally, without an API token:
