@@ -2,7 +2,10 @@ from pathlib import Path
 
 import pytest
 from xaa.storage.openai_files import (
+    MAX_OPENAI_FILE_BYTES,
     MAX_OPENAI_FILE_COUNT,
+    MAX_OPENAI_FILES_BYTES,
+    OpenAIFileLimitError,
     OpenAIFileStore,
 )
 from xaa.storage.restore import restore_database
@@ -72,3 +75,26 @@ def test_openai_file_store_rejects_invalid_inputs_and_enforces_count(
         files.create(filename="overflow.txt", media_type="text/plain", content=b"x")
     assert files.delete(created[0]["id"])
     assert files.create(filename="after-delete.txt", media_type="text/plain", content=b"x")
+
+
+def test_openai_file_store_enforces_exact_aggregate_byte_limit(
+    workspace_tmp_path: Path,
+) -> None:
+    files = OpenAIFileStore(RunStore(workspace_tmp_path / "files-total-limit.sqlite3"))
+    payload = b"x" * MAX_OPENAI_FILE_BYTES
+    file_count_at_limit = MAX_OPENAI_FILES_BYTES // MAX_OPENAI_FILE_BYTES
+
+    created = [
+        files.create(
+            filename=f"bounded-{index}.txt",
+            media_type="text/plain",
+            content=payload,
+        )
+        for index in range(file_count_at_limit)
+    ]
+
+    assert len(created) == 16
+    assert sum(item["bytes"] for item in created) == MAX_OPENAI_FILES_BYTES
+    with pytest.raises(OpenAIFileLimitError, match="64 MiB"):
+        files.create(filename="overflow.txt", media_type="text/plain", content=b"x")
+    assert len(files.list(limit=MAX_OPENAI_FILE_COUNT)["data"]) == file_count_at_limit
