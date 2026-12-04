@@ -1,6 +1,6 @@
 ## Verify stored-file bytes in the submitted run (2026-12-04)
 
-Extended `tests/browser/files-library.spec.ts` beyond the library UI: after selecting a saved document, the deterministic desktop flow creates a run and asserts the authenticated request carries the exact base64 bytes, original filename, workspace, and selected model. The updated browser acceptance passes locally (**1 test**); it does not call a model. Exact-head hosted source acceptance is pending. The project estimate remains approximately **71%** because this closes a verification detail within Phase 6, not the full fresh-user LM Studio workspace-task gate.
+Extended `tests/browser/files-library.spec.ts` beyond the library UI: after selecting a saved document, the deterministic desktop flow creates a run and asserts the authenticated request carries the exact base64 bytes, original filename, workspace, and selected model. The updated browser acceptance passes locally (**1 test**) and on exact-head Windows source workflow [47380244795](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47380244795) at `962f44ef6bca7448cd377c46313520b8b9e8b8b0`; its focused file-library browser step passed (**1 test**). It does not call a model. The project estimate remains approximately **71%** because this closes a verification detail within Phase 6, not the full fresh-user LM Studio workspace-task gate.
 
 ## Attach locally stored documents from the task composer (2026-12-04)
 
