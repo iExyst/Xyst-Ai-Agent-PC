@@ -23,7 +23,7 @@ from xaa.runtime.states import ALLOWED_TRANSITIONS, RunState
 from xaa.storage.artifact_names import safe_upload_filename
 from xaa.storage.conversation_index import install_index
 
-DATABASE_SCHEMA_VERSION = 52
+DATABASE_SCHEMA_VERSION = 53
 
 
 def _is_normalized_relative_workspace_path(path: str) -> bool:
@@ -411,6 +411,18 @@ class RunStore:
                     run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
                     deleted_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS openai_files (
+                    id TEXT PRIMARY KEY,
+                    filename TEXT NOT NULL,
+                    media_type TEXT NOT NULL,
+                    purpose TEXT NOT NULL CHECK(purpose = 'user_data'),
+                    data BLOB NOT NULL,
+                    size_bytes INTEGER NOT NULL CHECK(size_bytes BETWEEN 1 AND 4194304),
+                    sha256 TEXT NOT NULL,
+                    created_at INTEGER NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS openai_files_created_idx
+                    ON openai_files(created_at DESC, id DESC);
                 CREATE TABLE IF NOT EXISTS sessions (
                     id TEXT PRIMARY KEY,
                     channel TEXT NOT NULL,

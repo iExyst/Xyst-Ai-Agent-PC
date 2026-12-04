@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+import re
 from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
@@ -62,12 +63,15 @@ class ChatImagePart(BaseModel):
 class ChatFile(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    filename: str = Field(min_length=1, max_length=255)
-    file_data: str = Field(min_length=1, max_length=5_600_000)
+    filename: str | None = Field(default=None, min_length=1, max_length=255)
+    file_data: str | None = Field(default=None, min_length=1, max_length=5_600_000)
+    file_id: str | None = Field(default=None, min_length=1, max_length=128)
 
     @field_validator("filename")
     @classmethod
-    def valid_filename(cls, value: str) -> str:
+    def valid_filename(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         ResponsesFilePart.valid_filename(value)
         if not value.lower().endswith(".pdf"):
             raise ValueError("Chat Completions accepts only PDF filenames.")
@@ -75,11 +79,30 @@ class ChatFile(BaseModel):
 
     @field_validator("file_data")
     @classmethod
-    def inline_pdf_only(cls, value: str) -> str:
+    def inline_pdf_only(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         ResponsesFilePart.inline_document_only(value)
         if not value.startswith("data:application/pdf;base64,"):
             raise ValueError("Chat Completions accepts only inline PDF files.")
         return value
+
+    @field_validator("file_id")
+    @classmethod
+    def valid_local_file_id(cls, value: str | None) -> str | None:
+        if value is not None and not re.fullmatch(r"file-[0-9a-f]{32}", value):
+            raise ValueError("file_id must be a local Files API identifier.")
+        return value
+
+    @model_validator(mode="after")
+    def valid_source(self) -> ChatFile:
+        if (self.file_data is None) == (self.file_id is None):
+            raise ValueError("Provide exactly one of file_data or file_id.")
+        if self.file_data is not None and self.filename is None:
+            raise ValueError("filename is required for inline PDF data.")
+        if self.filename is not None and not self.filename.lower().endswith(".pdf"):
+            raise ValueError("Chat Completions accepts only PDF filenames.")
+        return self
 
 
 class ChatFilePart(BaseModel):
@@ -114,12 +137,15 @@ class ResponsesFilePart(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     type: Literal["input_file"]
-    filename: str = Field(min_length=1, max_length=255)
-    file_data: str = Field(min_length=1, max_length=5_600_000)
+    filename: str | None = Field(default=None, min_length=1, max_length=255)
+    file_data: str | None = Field(default=None, min_length=1, max_length=5_600_000)
+    file_id: str | None = Field(default=None, min_length=1, max_length=128)
 
     @field_validator("filename")
     @classmethod
-    def valid_filename(cls, value: str) -> str:
+    def valid_filename(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         if not value.strip() or any(
             ord(character) < 32 or ord(character) == 127 for character in value
         ):
@@ -128,7 +154,9 @@ class ResponsesFilePart(BaseModel):
 
     @field_validator("file_data")
     @classmethod
-    def inline_document_only(cls, value: str) -> str:
+    def inline_document_only(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         header, separator, encoded = value.partition(",")
         media_type = header.removeprefix("data:").removesuffix(";base64")
         if (
@@ -146,6 +174,21 @@ class ResponsesFilePart(BaseModel):
         if not decoded or len(decoded) > MAX_RESPONSES_FILE_BYTES:
             raise ValueError("Inline files must be between 1 byte and 4 MiB.")
         return value
+
+    @field_validator("file_id")
+    @classmethod
+    def valid_local_file_id(cls, value: str | None) -> str | None:
+        if value is not None and not re.fullmatch(r"file-[0-9a-f]{32}", value):
+            raise ValueError("file_id must be a local Files API identifier.")
+        return value
+
+    @model_validator(mode="after")
+    def valid_source(self) -> ResponsesFilePart:
+        if (self.file_data is None) == (self.file_id is None):
+            raise ValueError("Provide exactly one of file_data or file_id.")
+        if self.file_data is not None and self.filename is None:
+            raise ValueError("filename is required for inline file data.")
+        return self
 
 
 class ResponsesMessage(BaseModel):
@@ -197,8 +240,30 @@ class ResponsesMessage(BaseModel):
         if isinstance(self.content, str):
             return None
         return next(
-            (part.filename for part in self.content if isinstance(part, ResponsesFilePart)), None
+            (
+                part.filename
+                for part in self.content
+                if isinstance(part, ResponsesFilePart) and part.filename is not None
+            ),
+            None,
         )
+
+    @property
+    def file_id(self) -> str | None:
+        if isinstance(self.content, str):
+            return None
+        return next(
+            (
+                part.file_id
+                for part in self.content
+                if isinstance(part, ResponsesFilePart) and part.file_id is not None
+            ),
+            None,
+        )
+
+    @property
+    def has_file_input(self) -> bool:
+        return self.file_data_url is not None or self.file_id is not None
 
     def to_chat_message(self) -> ChatMessage:
         if isinstance(self.content, str):
@@ -214,7 +279,7 @@ class ResponsesMessage(BaseModel):
                         image_url=ChatImageURL(url=part.image_url, detail=part.detail),
                     )
                 )
-        if self.file_data_url is not None:
+        if self.has_file_input:
             note = "[One document is attached separately for untrusted reference.]"
             if parts:
                 message = ChatMessage(role=self.role, content=parts)
@@ -265,8 +330,30 @@ class ChatMessage(BaseModel):
         if isinstance(self.content, str):
             return None
         return next(
-            (part.file.file_data for part in self.content if isinstance(part, ChatFilePart)), None
+            (
+                part.file.file_data
+                for part in self.content
+                if isinstance(part, ChatFilePart) and part.file.file_data is not None
+            ),
+            None,
         )
+
+    @property
+    def document_file_id(self) -> str | None:
+        if isinstance(self.content, str):
+            return None
+        return next(
+            (
+                part.file.file_id
+                for part in self.content
+                if isinstance(part, ChatFilePart) and part.file.file_id is not None
+            ),
+            None,
+        )
+
+    @property
+    def has_document_attachment(self) -> bool:
+        return self.document_data_url is not None or self.document_file_id is not None
 
     @property
     def document_filename(self) -> str | None:
@@ -332,7 +419,7 @@ class ChatCompletionRequest(BaseModel):
             messages[-1]["content"] = (
                 f"{current_text}\n{image_note}" if current_text else image_note
             )
-        if self.document_data_url is not None:
+        if any(message.has_document_attachment for message in self.messages):
             file_note = "[One PDF is attached separately for untrusted reference.]"
             current_text = messages[-1]["content"]
             messages[-1]["content"] = f"{current_text}\n{file_note}" if current_text else file_note
@@ -363,6 +450,17 @@ class ChatCompletionRequest(BaseModel):
             (message.document_data_url for message in self.messages if message.document_data_url),
             None,
         )
+
+    @property
+    def document_file_id(self) -> str | None:
+        return next(
+            (message.document_file_id for message in self.messages if message.document_file_id),
+            None,
+        )
+
+    @property
+    def has_document_attachment(self) -> bool:
+        return self.document_data_url is not None or self.document_file_id is not None
 
     @property
     def document_filename(self) -> str | None:
@@ -399,6 +497,16 @@ class ResponsesRequest(BaseModel):
         return next(
             (message.file_data_url for message in self.input if message.file_data_url), None
         )
+
+    @property
+    def document_file_id(self) -> str | None:
+        if isinstance(self.input, str):
+            return None
+        return next((message.file_id for message in self.input if message.file_id), None)
+
+    @property
+    def has_document_attachment(self) -> bool:
+        return self.document_data_url is not None or self.document_file_id is not None
 
     @property
     def document_filename(self) -> str | None:

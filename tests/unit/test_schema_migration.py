@@ -9,10 +9,40 @@ import pytest
 from xaa.runtime.task_graph import TaskDefinition
 from xaa.storage.backup_bundle import create_backup_bundle, restore_backup_bundle
 from xaa.storage.mcp import MCPRegistry, MCPServerSpec
+from xaa.storage.openai_files import OpenAIFileStore
 from xaa.storage.restore import restore_database
 from xaa.storage.runs import DATABASE_SCHEMA_VERSION, RunStore, utc_now
 from xaa.storage.schedules import ScheduleStore, parse_local_time
 from xaa.storage.tasks import TaskStore
+
+
+def test_schema_fifty_two_adds_local_files_table_without_losing_history(workspace_tmp_path):
+    database = workspace_tmp_path / "schema-fifty-two-openai-files.sqlite3"
+    store = RunStore(database)
+    run = store.create_run(
+        objective="Keep run history while adding local uploaded files",
+        acceptance_criteria=["Preserve run and event data"],
+        workspace=None,
+        mode="observe",
+        model=None,
+    )
+    events = store.list_events(run["id"])
+    with store.connection() as connection:
+        connection.execute("DROP TABLE openai_files")
+        connection.execute("PRAGMA user_version=52")
+
+    migrated = RunStore(database)
+    assert migrated.get_run(run["id"]) == run
+    assert migrated.list_events(run["id"]) == events
+    file = OpenAIFileStore(migrated).create(
+        filename="retained.txt", media_type="text/plain", content=b"migration test"
+    )
+    with migrated.connection() as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == DATABASE_SCHEMA_VERSION
+        assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+    stored = OpenAIFileStore(migrated).content(file["id"])
+    assert stored is not None and stored[1] == b"migration test"
 
 
 def test_schema_forty_eight_adds_ntfy_delivery_journal_without_data_loss(workspace_tmp_path):

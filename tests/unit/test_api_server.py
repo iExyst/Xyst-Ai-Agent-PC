@@ -248,6 +248,122 @@ def test_openai_chat_completion_accepts_one_inline_pdf_without_persisting_base64
         assert data_url not in session["messages"][0]["content"]
 
 
+def test_openai_files_api_lifecycle_and_uploaded_file_id_inputs(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-files.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    text_content = b"Quarterly status: all services are operational."
+    pdf_content, _pdf_url = pdf_data_url()
+    with TestClient(app) as client:
+        assert client.get("/v1/files", headers=HEADERS).status_code == 200
+        assert client.post("/v1/files").status_code == 401
+        invalid_purpose = client.post(
+            "/v1/files",
+            headers=HEADERS,
+            data={"purpose": "fine-tune"},
+            files={"file": ("quarterly.txt", text_content, "text/plain")},
+        )
+        unsupported_type = client.post(
+            "/v1/files",
+            headers=HEADERS,
+            data={"purpose": "user_data"},
+            files={"file": ("archive.zip", b"not supported", "application/zip")},
+        )
+        assert invalid_purpose.status_code == 400
+        assert unsupported_type.status_code == 400
+
+        uploaded_text = client.post(
+            "/v1/files",
+            headers=HEADERS,
+            data={"purpose": "user_data"},
+            files={"file": ("quarterly.txt", text_content, "text/plain")},
+        )
+        assert uploaded_text.status_code == 200, uploaded_text.text
+        text_file = uploaded_text.json()
+        assert text_file["object"] == "file"
+        assert text_file["purpose"] == "user_data"
+        assert text_file["filename"] == "quarterly.txt"
+        assert text_file["bytes"] == len(text_content)
+        assert client.get(f"/v1/files/{text_file['id']}/content", headers=HEADERS).content == (
+            text_content
+        )
+        listed = client.get("/v1/files?purpose=user_data&order=asc", headers=HEADERS)
+        assert listed.status_code == 200
+        assert [item["id"] for item in listed.json()["data"]] == [text_file["id"]]
+
+        response = client.post(
+            "/v1/responses",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "input": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "input_text", "text": "Summarize the report."},
+                            {"type": "input_file", "file_id": text_file["id"]},
+                        ],
+                    }
+                ],
+            },
+        )
+        assert response.status_code == 200, response.text
+        responses_run_id = response.json()["id"].removeprefix("resp-")
+        assert store.document_attachment(responses_run_id) == (
+            text_content,
+            "text/plain",
+            "quarterly.txt",
+        )
+
+        uploaded_pdf = client.post(
+            "/v1/files",
+            headers=HEADERS,
+            data={"purpose": "user_data"},
+            files={"file": ("report.pdf", pdf_content, "application/pdf")},
+        )
+        assert uploaded_pdf.status_code == 200, uploaded_pdf.text
+        pdf_file = uploaded_pdf.json()
+        completion = client.post(
+            "/v1/chat/completions",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": "Summarize this PDF."},
+                            {"type": "file", "file": {"file_id": pdf_file["id"]}},
+                        ],
+                    }
+                ],
+            },
+        )
+        assert completion.status_code == 200, completion.text
+        chat_run_id = completion.json()["id"].removeprefix("chatcmpl-")
+        assert store.document_attachment(chat_run_id) == (
+            pdf_content,
+            "application/pdf",
+            "report.pdf",
+        )
+
+        deleted = client.delete(f"/v1/files/{text_file['id']}", headers=HEADERS)
+        assert deleted.json() == {
+            "id": text_file["id"],
+            "object": "file.deleted",
+            "deleted": True,
+        }
+        assert client.get(f"/v1/files/{text_file['id']}", headers=HEADERS).status_code == 404
+        # Each admitted run owns a managed copy of its attachment; deleting a reusable
+        # upload does not erase input evidence that the run already captured.
+        assert store.document_attachment(responses_run_id) == (
+            text_content,
+            "text/plain",
+            "quarterly.txt",
+        )
+
+
 def test_openai_chat_completion_rejects_non_pdf_and_remote_file_inputs(
     workspace_tmp_path: Path,
 ) -> None:

@@ -24,7 +24,7 @@ from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
 from typing import Any, Literal, cast
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -200,6 +200,11 @@ from xaa.storage.commands import CommandJournal
 from xaa.storage.history import latest_unfinished_run, list_runs
 from xaa.storage.mcp import MCPRegistry, MCPServerSpec
 from xaa.storage.memory import MemoryStore
+from xaa.storage.openai_files import (
+    MAX_OPENAI_FILE_BYTES,
+    OpenAIFileLimitError,
+    OpenAIFileStore,
+)
 from xaa.storage.runs import InvalidTransition, LeaseLost, RunStore, utc_now
 from xaa.storage.schedules import (
     ScheduleStore,
@@ -347,6 +352,16 @@ def validate_attachment_filenames(payload: CreateRunRequest) -> None:
 
 
 MAX_TRANSCRIPTION_REQUEST_BYTES = MAX_AUDIO_BYTES + 64 * 1024
+MAX_OPENAI_FILE_REQUEST_BYTES = MAX_OPENAI_FILE_BYTES + 64 * 1024
+OPENAI_FILE_MEDIA_BY_SUFFIX = {
+    ".pdf": "application/pdf",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".csv": "text/csv",
+    ".txt": "text/plain",
+    ".md": "text/markdown",
+    ".markdown": "text/markdown",
+}
 
 
 def transcription_url_targets_listener(url: str | None, request: Request | None) -> bool:
@@ -1415,6 +1430,7 @@ def create_app(
             )
 
     run_store = store or RunStore()
+    openai_file_store = OpenAIFileStore(run_store)
     outbound_a2a = a2a_outbound_client or A2AOutboundClient()
     system_resource_monitor = SystemResourceMonitor()
     channel_identity_links = ChannelIdentityLinks(run_store)
@@ -8267,6 +8283,181 @@ def create_app(
             record = transition_run(run_id, RunState.CANCELLED, "user_requested")
         return record
 
+    @app.post(
+        "/v1/files",
+        response_model=None,
+        openapi_extra={
+            "requestBody": {
+                "required": True,
+                "content": {
+                    "multipart/form-data": {
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "file": {"type": "string", "format": "binary"},
+                                "purpose": {"type": "string", "enum": ["user_data"]},
+                            },
+                            "required": ["file", "purpose"],
+                            "additionalProperties": False,
+                        }
+                    }
+                },
+            },
+            "responses": {"200": {"description": "The stored local file metadata."}},
+        },
+    )
+    async def openai_files_create(request: Request, _: None = Depends(authenticate)) -> Response:
+        content_type = request.headers.get("content-type", "")
+        if content_type.partition(";")[0].strip().lower() != "multipart/form-data":
+            return JSONResponse(
+                openai_error("File uploads must use multipart/form-data.", "invalid_request"),
+                400,
+            )
+        raw = bytearray()
+        try:
+            async for chunk in request.stream():
+                if len(raw) + len(chunk) > MAX_OPENAI_FILE_REQUEST_BYTES:
+                    return JSONResponse(
+                        openai_error(
+                            "File upload exceeds 4 MiB plus multipart overhead.", "body_too_large"
+                        ),
+                        413,
+                    )
+                raw.extend(chunk)
+        except (OSError, RuntimeError):
+            return JSONResponse(
+                openai_error("Could not read file upload body.", "invalid_request"), 400
+            )
+
+        fields: dict[str, str] = {}
+        uploaded_files: list[tuple[str, bytes]] = []
+
+        def collect_file(upload: Any) -> None:
+            if upload.field_name != b"file" or uploaded_files:
+                raise ValueError("Provide exactly one file field.")
+            filename_value = upload.file_name
+            if not isinstance(filename_value, bytes):
+                raise TypeError("File upload must include a filename.")
+            try:
+                filename = filename_value.decode("utf-8", errors="strict")
+            except UnicodeDecodeError:
+                raise ValueError("Filename must be valid UTF-8.") from None
+            file_object = upload.file_object
+            file_object.seek(0)
+            uploaded_files.append((filename, file_object.read(MAX_OPENAI_FILE_BYTES + 1)))
+
+        def collect_field(field: Any) -> None:
+            if not isinstance(field.field_name, bytes) or not isinstance(field.value, bytes):
+                raise TypeError("File form fields must use valid UTF-8.")
+            try:
+                name = field.field_name.decode("ascii")
+                value = field.value.decode("utf-8", errors="strict")
+            except UnicodeDecodeError:
+                raise ValueError("File form fields must use valid UTF-8.") from None
+            if name != "purpose" or name in fields or len(value) > 32:
+                raise ValueError("Only one purpose field is supported.")
+            fields[name] = value
+
+        try:
+            python_multipart.parse_form(
+                {
+                    "Content-Type": content_type.encode("latin-1"),
+                    "Content-Length": str(len(raw)).encode("ascii"),
+                },
+                BytesIO(raw),
+                collect_field,
+                collect_file,
+                chunk_size=64 * 1024,
+            )
+        except (MultipartParseError, ValueError, TypeError, AttributeError):
+            return JSONResponse(
+                openai_error("File multipart form is malformed or unsupported.", "invalid_request"),
+                400,
+            )
+        if fields.get("purpose") != "user_data":
+            return JSONResponse(
+                openai_error(
+                    "The local Files API supports purpose 'user_data' only.", "invalid_request"
+                ),
+                400,
+            )
+        if len(uploaded_files) != 1:
+            return JSONResponse(
+                openai_error("Exactly one file is required.", "invalid_request"), 400
+            )
+        filename, content = uploaded_files[0]
+        if len(content) > MAX_OPENAI_FILE_BYTES:
+            return JSONResponse(
+                openai_error("File exceeds the 4 MiB limit.", "file_too_large"), 413
+            )
+        media_type = OPENAI_FILE_MEDIA_BY_SUFFIX.get(Path(filename).suffix.casefold())
+        if media_type is None:
+            return JSONResponse(
+                openai_error(
+                    "Only PDF, DOCX, XLSX, CSV, TXT, and Markdown files are supported.",
+                    "unsupported_file",
+                ),
+                400,
+            )
+        try:
+            record = openai_file_store.create(
+                filename=filename, media_type=media_type, content=content
+            )
+        except OpenAIFileLimitError as exc:
+            return JSONResponse(openai_error(str(exc), "file_too_large"), 413)
+        except ValueError as exc:
+            return JSONResponse(openai_error(str(exc), "invalid_file"), 400)
+        return JSONResponse(record)
+
+    @app.get("/v1/files", response_model=None)
+    async def openai_files_list(
+        after: str | None = None,
+        limit: int = Query(default=10_000, ge=1, le=10_000),
+        order: Literal["asc", "desc"] = "desc",
+        purpose: str | None = None,
+        _: None = Depends(authenticate),
+    ) -> Response:
+        try:
+            return JSONResponse(
+                openai_file_store.list(after=after, limit=limit, order=order, purpose=purpose)
+            )
+        except ValueError as exc:
+            return JSONResponse(openai_error(str(exc), "invalid_request"), 400)
+
+    @app.get("/v1/files/{file_id}/content", response_model=None)
+    async def openai_files_content(file_id: str, _: None = Depends(authenticate)) -> Response:
+        try:
+            item = openai_file_store.content(file_id)
+        except RuntimeError as exc:
+            return JSONResponse(openai_error(str(exc), "file_integrity_error"), 500)
+        if item is None:
+            return JSONResponse(openai_error("File not found.", "file_not_found"), 404)
+        record, content = item
+        return Response(
+            content=content,
+            media_type=OPENAI_FILE_MEDIA_BY_SUFFIX.get(
+                Path(str(record["filename"])).suffix.casefold(), "application/octet-stream"
+            ),
+            headers={
+                "Content-Disposition": (
+                    "attachment; filename*=utf-8''" + quote(str(record["filename"]), safe="")
+                )
+            },
+        )
+
+    @app.get("/v1/files/{file_id}", response_model=None)
+    async def openai_files_retrieve(file_id: str, _: None = Depends(authenticate)) -> Response:
+        record = openai_file_store.get(file_id)
+        if record is None:
+            return JSONResponse(openai_error("File not found.", "file_not_found"), 404)
+        return JSONResponse(record)
+
+    @app.delete("/v1/files/{file_id}", response_model=None)
+    async def openai_files_delete(file_id: str, _: None = Depends(authenticate)) -> Response:
+        if not openai_file_store.delete(file_id):
+            return JSONResponse(openai_error("File not found.", "file_not_found"), 404)
+        return JSONResponse({"id": file_id, "object": "file.deleted", "deleted": True})
+
     @app.get("/v1/models", response_model=None)
     async def openai_compatible_models(
         _: None = Depends(authenticate),
@@ -8454,6 +8645,35 @@ def create_app(
                 openai_error(str(exc) or "Invalid JSON body.", "invalid_request"), 400
             )
         raw_chat_request = parsed.model_dump(mode="json")
+        chat_document_data = parsed.document_data_url
+        chat_document_filename = parsed.document_filename
+        if parsed.document_file_id is not None:
+            try:
+                stored_file = openai_file_store.content(parsed.document_file_id)
+            except RuntimeError as exc:
+                return JSONResponse(openai_error(str(exc), "file_integrity_error"), 500)
+            if stored_file is None:
+                return JSONResponse(openai_error("File not found.", "file_not_found"), 404)
+            file_metadata, file_content = stored_file
+            stored_filename = str(file_metadata["filename"])
+            if chat_document_filename is not None and chat_document_filename != stored_filename:
+                return JSONResponse(
+                    openai_error("filename does not match the uploaded file ID.", "invalid_file"),
+                    400,
+                )
+            media_type = OPENAI_FILE_MEDIA_BY_SUFFIX.get(Path(stored_filename).suffix.casefold())
+            if media_type != "application/pdf":
+                return JSONResponse(
+                    openai_error(
+                        "Chat Completions accepts only uploaded PDF file IDs.",
+                        "unsupported_file",
+                    ),
+                    400,
+                )
+            chat_document_data = "data:application/pdf;base64," + base64.b64encode(
+                file_content
+            ).decode("ascii")
+            chat_document_filename = stored_filename
         try:
             models = await provider.models()
         except (ProviderError, httpx.HTTPError):
@@ -8479,7 +8699,7 @@ def create_app(
                 if session_user_message
                 else "[One image was attached and is not retained in session text.]"
             )
-        if parsed.document_data_url is not None:
+        if parsed.has_document_attachment:
             session_user_message = (
                 f"{session_user_message}\n[One PDF was attached and is not retained in session text.]"
                 if session_user_message
@@ -8552,8 +8772,8 @@ def create_app(
             payload = CreateRunRequest(
                 objective=parsed.coordinator_objective(),
                 image=parsed.image_data_url,
-                document=parsed.document_data_url,
-                document_filename=parsed.document_filename,
+                document=chat_document_data,
+                document_filename=chat_document_filename,
                 model=parsed.model,
                 mode="observe",
                 max_output_tokens=parsed.output_limit,
@@ -8898,7 +9118,7 @@ def create_app(
             raw_input_messages_count = len(raw_input_messages) if raw_input_messages else 1
             raw_input_role = raw_input_messages[0].role if raw_input_messages else "user"
             raw_input_has_attachment = any(
-                message.image_data_url is not None or message.file_data_url is not None
+                message.image_data_url is not None or message.has_file_input
                 for message in raw_input_messages
             )
             response_messages = list(new_messages)
@@ -8953,6 +9173,34 @@ def create_app(
                 openai_error(str(exc) or "Invalid Responses API request.", "invalid_request"),
                 400,
             )
+        responses_document_data = parsed.document_data_url
+        responses_document_filename = parsed.document_filename
+        if parsed.document_file_id is not None:
+            try:
+                stored_file = openai_file_store.content(parsed.document_file_id)
+            except RuntimeError as exc:
+                return JSONResponse(openai_error(str(exc), "file_integrity_error"), 500)
+            if stored_file is None:
+                return JSONResponse(openai_error("File not found.", "file_not_found"), 404)
+            file_metadata, file_content = stored_file
+            stored_filename = str(file_metadata["filename"])
+            if (
+                responses_document_filename is not None
+                and responses_document_filename != stored_filename
+            ):
+                return JSONResponse(
+                    openai_error("filename does not match the uploaded file ID.", "invalid_file"),
+                    400,
+                )
+            media_type = OPENAI_FILE_MEDIA_BY_SUFFIX.get(Path(stored_filename).suffix.casefold())
+            if media_type is None:
+                return JSONResponse(
+                    openai_error("Stored file type is unsupported.", "unsupported_file"), 400
+                )
+            responses_document_data = f"data:{media_type};base64," + base64.b64encode(
+                file_content
+            ).decode("ascii")
+            responses_document_filename = stored_filename
         try:
             models = await provider.models()
         except (ProviderError, httpx.HTTPError):
@@ -8988,8 +9236,8 @@ def create_app(
             payload = CreateRunRequest(
                 objective=objective,
                 image=parsed.image_data_url,
-                document=parsed.document_data_url,
-                document_filename=parsed.document_filename,
+                document=responses_document_data,
+                document_filename=responses_document_filename,
                 model=parsed.model,
                 mode="observe",
                 max_output_tokens=parsed.max_output_tokens,

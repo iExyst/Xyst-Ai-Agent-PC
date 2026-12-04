@@ -19096,22 +19096,45 @@
                                         "additionalProperties": false,
                                         "properties": {
                                           "file_data": {
-                                            "maxLength": 5600000,
-                                            "minLength": 1,
-                                            "title": "File Data",
-                                            "type": "string"
+                                            "anyOf": [
+                                              {
+                                                "maxLength": 5600000,
+                                                "minLength": 1,
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ],
+                                            "title": "File Data"
+                                          },
+                                          "file_id": {
+                                            "anyOf": [
+                                              {
+                                                "maxLength": 128,
+                                                "minLength": 1,
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ],
+                                            "title": "File Id"
                                           },
                                           "filename": {
-                                            "maxLength": 255,
-                                            "minLength": 1,
-                                            "title": "Filename",
-                                            "type": "string"
+                                            "anyOf": [
+                                              {
+                                                "maxLength": 255,
+                                                "minLength": 1,
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ],
+                                            "title": "Filename"
                                           }
                                         },
-                                        "required": [
-                                          "filename",
-                                          "file_data"
-                                        ],
                                         "title": "ChatFile",
                                         "type": "object"
                                       },
@@ -19199,6 +19222,267 @@
           }
         ],
         "summary": "Openai Compatible Chat Completion"
+      }
+    },
+    "/v1/files": {
+      "get": {
+        "operationId": "openai_files_list_v1_files_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "After"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 10000,
+              "maximum": 10000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "default": "desc",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "title": "Order",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "purpose",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Purpose"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Openai Files List"
+      },
+      "post": {
+        "operationId": "openai_files_create_v1_files_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "file": {
+                    "format": "binary",
+                    "type": "string"
+                  },
+                  "purpose": {
+                    "enum": [
+                      "user_data"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "file",
+                  "purpose"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "The stored local file metadata."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Openai Files Create"
+      }
+    },
+    "/v1/files/{file_id}": {
+      "delete": {
+        "operationId": "openai_files_delete_v1_files__file_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "title": "File Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Openai Files Delete"
+      },
+      "get": {
+        "operationId": "openai_files_retrieve_v1_files__file_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "title": "File Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Openai Files Retrieve"
+      }
+    },
+    "/v1/files/{file_id}/content": {
+      "get": {
+        "operationId": "openai_files_content_v1_files__file_id__content_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "title": "File Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Openai Files Content"
       }
     },
     "/v1/models": {
@@ -19314,16 +19598,43 @@
                                         "additionalProperties": false,
                                         "properties": {
                                           "file_data": {
-                                            "maxLength": 5600000,
-                                            "minLength": 1,
-                                            "title": "File Data",
-                                            "type": "string"
+                                            "anyOf": [
+                                              {
+                                                "maxLength": 5600000,
+                                                "minLength": 1,
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ],
+                                            "title": "File Data"
+                                          },
+                                          "file_id": {
+                                            "anyOf": [
+                                              {
+                                                "maxLength": 128,
+                                                "minLength": 1,
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ],
+                                            "title": "File Id"
                                           },
                                           "filename": {
-                                            "maxLength": 255,
-                                            "minLength": 1,
-                                            "title": "Filename",
-                                            "type": "string"
+                                            "anyOf": [
+                                              {
+                                                "maxLength": 255,
+                                                "minLength": 1,
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ],
+                                            "title": "Filename"
                                           },
                                           "type": {
                                             "const": "input_file",
@@ -19332,9 +19643,7 @@
                                           }
                                         },
                                         "required": [
-                                          "type",
-                                          "filename",
-                                          "file_data"
+                                          "type"
                                         ],
                                         "title": "ResponsesFilePart",
                                         "type": "object"
