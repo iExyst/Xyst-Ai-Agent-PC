@@ -3554,6 +3554,8 @@ export interface components {
             specialist_credential_grants?: components["schemas"]["SpecialistCredentialGrant"][];
             /** Temperature */
             temperature?: number | null;
+            /** Top P */
+            top_p?: number | null;
             /** Transcription Model */
             transcription_model?: string | null;
             /**
@@ -4988,6 +4990,8 @@ export interface components {
             pre_inference_token_reservations: boolean;
             /** Temperature */
             temperature?: number | null;
+            /** Top P */
+            top_p?: number | null;
         };
         /** RunRecord */
         RunRecord: {
@@ -5808,6 +5812,8 @@ export interface components {
             max_total_tokens?: number | null;
             /** Temperature */
             temperature?: number | null;
+            /** Top P */
+            top_p?: number | null;
         };
         /** TaskCandidate */
         TaskCandidate: {
@@ -12538,6 +12544,8 @@ export interface operations {
                     stream?: boolean;
                     /** Temperature */
                     temperature?: number | null;
+                    /** Top P */
+                    top_p?: number | null;
                 };
             };
         };
@@ -12823,6 +12831,8 @@ export interface operations {
                             type: "text" | "json_object" | "json_schema";
                         };
                     } | null;
+                    /** Top P */
+                    top_p?: number | null;
                 };
             };
         };

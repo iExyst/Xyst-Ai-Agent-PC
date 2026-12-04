@@ -1319,6 +1319,7 @@ class RunStore:
         max_total_tokens: int | None = None,
         max_output_tokens: int | None = None,
         temperature: float | None = None,
+        top_p: float | None = None,
         response_format: dict[str, Any] | None = None,
         pre_inference_token_reservations: bool = False,
         file_checks: list[dict[str, Any]] | None = None,
@@ -1496,6 +1497,10 @@ class RunStore:
             raise ValueError("Temperature must be a finite number from 0 to 2.")
         if temperature is not None:
             temperature = float(temperature)
+        if top_p is not None and (type(top_p) not in {float, int} or not 0 <= top_p <= 1):
+            raise ValueError("top_p must be a finite number from 0 to 1.")
+        if top_p is not None:
+            top_p = float(top_p)
         if response_format is not None:
             from xaa.channels.api_server import ChatResponseFormat
 
@@ -1783,6 +1788,7 @@ class RunStore:
                     "max_total_tokens": max_total_tokens,
                     "max_output_tokens": max_output_tokens,
                     "temperature": temperature,
+                    "top_p": top_p,
                     "response_format": response_format,
                     "pre_inference_token_reservations": pre_inference_token_reservations,
                     "memory_scope": memory_scope,
@@ -2416,6 +2422,12 @@ class RunStore:
                 (run_id,),
             ).fetchone()
         run_limits["temperature"] = temperature[0] if temperature else None
+        with self._connection() as connection:
+            top_p = connection.execute(
+                "SELECT json_extract(payload,'$.top_p') FROM run_events WHERE run_id=? AND event_type='run.queued' ORDER BY sequence LIMIT 1",
+                (run_id,),
+            ).fetchone()
+        run_limits["top_p"] = top_p[0] if top_p else None
         with self._connection() as connection:
             structured_output = connection.execute(
                 "SELECT json_extract(payload,'$.response_format') FROM run_events WHERE run_id=? AND event_type='run.queued' ORDER BY sequence LIMIT 1",

@@ -50,9 +50,11 @@ async def test_model_inventory_and_tool_diagnostic_use_compatible_api() -> None:
         assert "max_tokens" not in body
         if not body.get("stream") and "temperature" in body:
             assert body["temperature"] == 0.7
+            assert body["top_p"] == 0.8
         if body.get("stream"):
             if "temperature" in body:
                 assert body["temperature"] == 0.4
+                assert body["top_p"] == 0.6
             assert body["max_completion_tokens"] == 8
             assert body["stream_options"] == {"include_usage": True}
             return httpx.Response(
@@ -111,6 +113,7 @@ async def test_model_inventory_and_tool_diagnostic_use_compatible_api() -> None:
             messages=[{"role": "user", "content": "Say hello"}],
             max_output_tokens=8,
             temperature=0.4,
+            top_p=0.6,
             on_content=lambda _text: None,
         )
         assert streamed["choices"][0]["message"]["content"] == "Hello"
@@ -119,6 +122,7 @@ async def test_model_inventory_and_tool_diagnostic_use_compatible_api() -> None:
             messages=[{"role": "user", "content": "fixture"}],
             max_output_tokens=8,
             temperature=0.7,
+            top_p=0.8,
         )
         assert normal["choices"][0]["message"]["content"] == "fixture"
         assert [request.url.path for request in requests] == [

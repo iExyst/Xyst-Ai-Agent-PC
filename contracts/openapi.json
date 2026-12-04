@@ -1576,6 +1576,19 @@
             ],
             "title": "Temperature"
           },
+          "top_p": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top P"
+          },
           "transcription_model": {
             "anyOf": [
               {
@@ -5914,6 +5927,19 @@
               }
             ],
             "title": "Temperature"
+          },
+          "top_p": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top P"
           }
         },
         "required": [
@@ -8428,6 +8454,19 @@
               }
             ],
             "title": "Temperature"
+          },
+          "top_p": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top P"
           }
         },
         "required": [
@@ -19283,6 +19322,19 @@
                       }
                     ],
                     "title": "Temperature"
+                  },
+                  "top_p": {
+                    "anyOf": [
+                      {
+                        "maximum": 1.0,
+                        "minimum": 0.0,
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Top P"
                   }
                 },
                 "required": [
@@ -19915,6 +19967,19 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "top_p": {
+                    "anyOf": [
+                      {
+                        "maximum": 1,
+                        "minimum": 0,
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Top P"
                   }
                 },
                 "required": [

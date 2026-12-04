@@ -460,6 +460,9 @@ class Coordinator:
         temperature = run["limits"].get("temperature")
         if temperature is not None:
             options["temperature"] = temperature
+        top_p = run["limits"].get("top_p")
+        if top_p is not None:
+            options["top_p"] = top_p
         if not self.stream_responses:
             try:
                 return await self.provider.chat(
