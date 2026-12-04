@@ -46,6 +46,222 @@ def downgrade_to_schema_35(db: sqlite3.Connection) -> None:
     db.execute("PRAGMA user_version=35")
 
 
+def downgrade_to_schema_1(db: sqlite3.Connection) -> None:
+    """Reconstruct the populated schema-1 core from a current fixture database."""
+    db.execute("PRAGMA foreign_keys=OFF")
+    for row in db.execute("SELECT name FROM sqlite_master WHERE type='trigger'").fetchall():
+        db.execute(f'DROP TRIGGER "{row["name"]}"')
+    if db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='conversation_fts'"
+    ).fetchone():
+        db.execute("DROP TABLE conversation_fts")
+    legacy_tables = {
+        "runs",
+        "run_limits",
+        "run_checks",
+        "run_events",
+        "sessions",
+        "messages",
+        "tasks",
+        "task_dependencies",
+        "task_leases",
+        "tool_calls",
+        "artifacts",
+        "approvals",
+        "memories",
+        "skills",
+        "skill_versions",
+        "schedules",
+        "schedule_executions",
+        "channel_bindings",
+        "provider_profiles",
+    }
+    tables = {
+        row["name"]
+        for row in db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+        ).fetchall()
+    }
+    if not legacy_tables.issubset(tables):
+        raise RuntimeError("The schema-1 fixture is missing a legacy core table.")
+    for table in tables - legacy_tables:
+        db.execute(f'DROP TABLE "{table}"')
+    for table, columns in {
+        "tasks": (
+            "procedure_snapshot",
+            "input_artifacts",
+            "expected_outputs",
+            "identity_instructions",
+            "identity_name",
+        ),
+        "artifacts": ("original_filename",),
+        "memories": ("source_uri",),
+        "schedules": ("failure_notification_destination", "mode"),
+    }.items():
+        existing = {row["name"] for row in db.execute(f'PRAGMA table_info("{table}")')}
+        for column in columns:
+            if column in existing:
+                db.execute(f'ALTER TABLE "{table}" DROP COLUMN "{column}"')
+    db.execute("DROP INDEX tool_calls_run_provider_idx")
+    db.execute("ALTER TABLE tool_calls DROP COLUMN provider_call_id")
+    db.execute("PRAGMA user_version=1")
+
+
+def seed_schema_1(directory: Path, report_path: Path) -> None:
+    directory.mkdir(parents=True, exist_ok=False)
+    store = RunStore(directory / "xaa.sqlite3")
+    attachment_bytes = b"schema-1 installed migration attachment\n\x00\xff"
+    run = store.create_run(
+        objective="Preserve schema-1 history through installed migration",
+        acceptance_criteria=["Preserve run, task, schedule, attachment, and approval history"],
+        workspace=None,
+        mode="observe",
+        model=None,
+        document_bytes=attachment_bytes,
+        document_media_type="application/pdf",
+        document_text="Schema-1 migration evidence",
+        document_filename="legacy-acceptance.pdf",
+    )
+    run_id = str(run["id"])
+    artifact = next(
+        item
+        for item in store.list_artifacts(run_id)
+        if item["provenance"] == "user.input_document"
+    )
+    lease = store.acquire_lease(run_id, "schema-1-migration-fixture")
+    if lease is None:
+        raise RuntimeError("Could not lease the schema-1 migration fixture run.")
+    TaskStore(store).save_plan(
+        run_id,
+        lease,
+        [TaskDefinition(id="legacy-task", objective="Preserve the schema-1 task")],
+    )
+    schedule = ScheduleStore(store).create(
+        objective="Preserve the schema-1 schedule",
+        acceptance_criteria=[],
+        workspace=None,
+        model="fixture/no-inference",
+        start_at=parse_local_time("2030-01-02T12:00"),
+        frequency="daily",
+        timezone="UTC",
+        missed_run_policy="skip",
+        max_iterations=4,
+        max_seconds=60,
+    )
+    now = datetime.now(UTC).isoformat()
+    with store.connection() as connection:
+        connection.execute(
+            "INSERT INTO memories(id,kind,scope,content,provenance,confidence,created_at,updated_at,schema_version) "
+            "VALUES ('legacy-preference', 'preference', 'local-user', 'Keep answers concise', 'user', 1.0, ?, ?, 1)",
+            (now, now),
+        )
+        downgrade_to_schema_1(connection)
+        connection.execute(
+            "INSERT INTO tool_calls VALUES (?,NULL,?,?,?,?,?,'completed',?,NULL,?,?)",
+            (
+                "legacy-call",
+                run_id,
+                "read",
+                "1",
+                "{}",
+                "legacy-action",
+                json.dumps({"content": "legacy evidence"}),
+                now,
+                now,
+            ),
+        )
+        connection.execute(
+            "INSERT INTO approvals VALUES (?,?,?,'workspace.read','Legacy action',NULL,NULL,NULL,?)",
+            ("legacy-approval", run_id, "legacy-call", now),
+        )
+        store.record_event(
+            connection,
+            run_id,
+            "tool.completed",
+            {"call_id": "legacy-call", "internal": False},
+        )
+        if connection.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+            raise RuntimeError("The reconstructed schema-1 fixture failed SQLite integrity.")
+        if connection.execute("PRAGMA foreign_key_check").fetchall():
+            raise RuntimeError("The reconstructed schema-1 fixture has foreign-key errors.")
+    report = {
+        "seeded_schema_version": 1,
+        "run_id": run_id,
+        "task_id": f"{run_id}:legacy-task",
+        "schedule_id": schedule["id"],
+        "artifact_id": artifact["id"],
+        "artifact_hex": attachment_bytes.hex(),
+        "artifact_sha256": hashlib.sha256(attachment_bytes).hexdigest(),
+        "attachment_size_bytes": len(attachment_bytes),
+    }
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+
+
+def verify_schema_1(directory: Path, fixture_path: Path, report_path: Path) -> None:
+    fixture: dict[str, Any] = json.loads(fixture_path.read_text(encoding="utf-8"))
+    store = RunStore(directory / "xaa.sqlite3")
+    run_id = str(fixture["run_id"])
+    run = store.get_run(run_id)
+    tasks = TaskStore(store).records(run_id)
+    schedule = ScheduleStore(store).get(str(fixture["schedule_id"]))
+    artifact = store.get_artifact(str(fixture["artifact_id"]))
+    if artifact is None:
+        raise AssertionError("Schema-1 artifact metadata was not preserved.")
+    attachment_path = directory / "artifacts" / str(artifact["storage_key"])
+    attachment: bytes = attachment_path.read_bytes()
+    expected_attachment = bytes.fromhex(str(fixture["artifact_hex"]))
+    with store.connection() as connection:
+        schema_version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+        integrity = str(connection.execute("PRAGMA integrity_check").fetchone()[0])
+        foreign_keys = connection.execute("PRAGMA foreign_key_check").fetchall()
+        tool_call = connection.execute(
+            "SELECT id,provider_call_id FROM tool_calls WHERE id='legacy-call'"
+        ).fetchone()
+        approval = connection.execute(
+            "SELECT tool_call_id FROM approvals WHERE id='legacy-approval'"
+        ).fetchone()
+        memory = connection.execute(
+            "SELECT content FROM memories WHERE id='legacy-preference'"
+        ).fetchone()
+    checks: dict[str, bool] = {
+        "seeded_from_schema_1": fixture.get("seeded_schema_version") == 1,
+        "current_schema_after_upgrade": schema_version == DATABASE_SCHEMA_VERSION,
+        "run_preserved": run is not None
+        and run["objective"] == "Preserve schema-1 history through installed migration",
+        "task_preserved": bool(tasks)
+        and tasks[0]["objective"] == "Preserve the schema-1 task",
+        "schedule_preserved": schedule is not None
+        and schedule["objective"] == "Preserve the schema-1 schedule",
+        "attachment_bytes_preserved": attachment == expected_attachment,
+        "attachment_digest_preserved": hashlib.sha256(attachment).hexdigest()
+        == str(fixture["artifact_sha256"]),
+        "legacy_tool_call_reference_preserved": tool_call is not None
+        and tuple(tool_call) == ("legacy-call", "legacy-call"),
+        "legacy_approval_reference_preserved": approval is not None
+        and approval["tool_call_id"] == "legacy-call",
+        "preference_preserved": memory is not None
+        and memory["content"] == "Keep answers concise",
+        "database_integrity_ok": integrity == "ok",
+        "foreign_key_check_empty": not foreign_keys,
+    }
+    if not all(checks.values()):
+        raise AssertionError(f"Schema-1 installed migration verification failed: {checks}")
+    report: dict[str, Any] = {
+        "passed": True,
+        "seeded_schema_version": 1,
+        "current_schema_version": schema_version,
+        "run_id": run_id,
+        "attachment_sha256": str(fixture["artifact_sha256"]),
+        "attachment_size_bytes": len(attachment),
+        "database_integrity": integrity,
+        "foreign_key_violations": len(foreign_keys),
+        "checks": checks,
+    }
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+
+
 def seed(directory: Path, report_path: Path) -> None:
     directory.mkdir(parents=True, exist_ok=True)
     if any((directory / name).exists() for name in ("xaa.sqlite3", "artifacts", "backups")):
@@ -243,11 +459,22 @@ def main() -> None:
     verify_parser.add_argument("--directory", type=Path, required=True)
     verify_parser.add_argument("--fixture", type=Path, required=True)
     verify_parser.add_argument("--report", type=Path, required=True)
+    seed_v1_parser = subparsers.add_parser("seed-schema-1")
+    seed_v1_parser.add_argument("--directory", type=Path, required=True)
+    seed_v1_parser.add_argument("--report", type=Path, required=True)
+    verify_v1_parser = subparsers.add_parser("verify-schema-1")
+    verify_v1_parser.add_argument("--directory", type=Path, required=True)
+    verify_v1_parser.add_argument("--fixture", type=Path, required=True)
+    verify_v1_parser.add_argument("--report", type=Path, required=True)
     args = parser.parse_args()
     if args.action == "seed":
         seed(args.directory, args.report)
-    else:
+    elif args.action == "verify":
         verify(args.directory, args.fixture, args.report)
+    elif args.action == "seed-schema-1":
+        seed_schema_1(args.directory, args.report)
+    else:
+        verify_schema_1(args.directory, args.fixture, args.report)
 
 
 if __name__ == "__main__":

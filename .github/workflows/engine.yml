@@ -89,7 +89,7 @@ jobs:
           if ((Get-FileHash -LiteralPath $utilityPath -Algorithm SHA1).Hash -ne '75197FEE3C6A814FE035788D1C34EAD39349B860') { throw 'Tauri NSIS utility DLL SHA-1 mismatch.' }
       - name: Build the unsigned Windows package
         run: uv run python scripts/build_installer.py
-      - name: Verify installed package migration from a populated schema-35 profile
+      - name: Verify installed package migrations from populated schema-1 and schema-35 profiles
         shell: pwsh
         run: ./scripts/installed_package_migration_acceptance.ps1 -AcceptanceId $env:GITHUB_RUN_ID
       - uses: actions/upload-artifact@v4
