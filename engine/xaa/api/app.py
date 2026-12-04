@@ -871,8 +871,8 @@ class HermesJobCreateRequest(BaseModel):
 
 def parse_hermes_job_schedule(
     schedule: str, timezone: str
-) -> tuple[Literal["cron", "once", "interval"], datetime, str | None, int | None]:
-    """Parse cron, local ISO one-shot, and elapsed-time interval job schedules."""
+) -> tuple[Literal["cron", "once", "once_utc", "interval"], datetime, str | None, int | None]:
+    """Parse cron, local/absolute one-shots, and elapsed-time interval job schedules."""
     value = schedule.strip()
     try:
         ZoneInfo(timezone)
@@ -883,6 +883,9 @@ def parse_hermes_job_schedule(
         first_run = croniter(value, now, max_years_between_matches=50).get_next(datetime)
         return "cron", first_run, value, None
     duration = value.lower()
+    one_shot_delay = duration.startswith("in ")
+    if one_shot_delay:
+        duration = duration[3:].strip()
     if duration.startswith("every "):
         duration = duration[6:].strip()
     match = re.fullmatch(
@@ -894,8 +897,10 @@ def parse_hermes_job_schedule(
         multiplier = {"m": 1, "h": 60, "d": 1440}[match.group("unit")[0]]
         interval_minutes = count * multiplier
         if not 1 <= interval_minutes <= 5_256_000:
-            raise ValueError("Interval schedules must be between 1 minute and 10 years.")
+            raise ValueError("Duration schedules must be between 1 minute and 10 years.")
         first_run = datetime.now(UTC).replace(tzinfo=None) + timedelta(minutes=interval_minutes)
+        if one_shot_delay:
+            return "once_utc", first_run, None, None
         return "interval", first_run, None, interval_minutes
     try:
         timestamp = datetime.fromisoformat(value)
@@ -904,7 +909,8 @@ def parse_hermes_job_schedule(
             "Provide a valid five-field cron schedule or local ISO timestamp."
         ) from exc
     if timestamp.tzinfo is not None:
-        raise ValueError("ISO job timestamps must be local; use the timezone field for the zone.")
+        timestamp = timestamp.astimezone(UTC).replace(tzinfo=None, microsecond=0)
+        return "once_utc", timestamp, None, None
     timestamp = timestamp.replace(second=0, microsecond=0)
     from xaa.storage.schedules import local_instant
 
@@ -5672,7 +5678,7 @@ def create_app(
         saved_destination = schedule.get("delivery_destination")
         destination_parts = str(saved_destination).split(":") if saved_destination else []
         next_run_at = str(recurrence["next_at"])
-        if recurrence.get("frequency") == "interval":
+        if recurrence.get("frequency") in {"interval", "once_utc"}:
             next_run_at = (
                 datetime.fromisoformat(next_run_at)
                 .replace(tzinfo=UTC)

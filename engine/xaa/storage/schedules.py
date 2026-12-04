@@ -16,7 +16,7 @@ from croniter import croniter
 from xaa.runtime.states import RunState
 from xaa.storage.runs import RunStore, utc_now
 
-ScheduleFrequency = Literal["once", "daily", "weekly", "cron", "interval"]
+ScheduleFrequency = Literal["once", "once_utc", "daily", "weekly", "cron", "interval"]
 OccurrenceOutcome = Literal["run", "missed", "overlap_skipped", "dst_skipped"]
 MAX_SCHEDULE_DELIVERY_ATTEMPTS = 3
 _QUIET_HOURS = re.compile(r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]-(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
@@ -167,12 +167,14 @@ class ScheduleStore:
                 raise ValueError("An interval recurrence cannot include a cron expression.")
             if start_at.tzinfo is not None:
                 raise ValueError("Interval start times must be represented as naive UTC.")
+        elif frequency == "once_utc" and start_at.tzinfo is not None:
+            raise ValueError("Absolute one-shot times must be represented as naive UTC.")
         elif cron_expression is not None:
             raise ValueError("A cron expression is valid only for cron recurrence.")
         if mode == "authorized_automation" and not workspace:
             raise ValueError("Authorized automation requires an explicitly selected workspace.")
         quiet_hours = validate_quiet_hours(quiet_hours)
-        if frequency != "interval" and local_instant(start_at, timezone) is None:
+        if frequency not in {"interval", "once_utc"} and local_instant(start_at, timezone) is None:
             raise ValueError("This local time does not exist because of a daylight-saving change.")
         if (
             idempotency_key is not None
@@ -188,7 +190,7 @@ class ScheduleStore:
             "mode": mode,
             "model": model,
             "start_at": start_at.isoformat(
-                timespec="seconds" if frequency == "interval" else "minutes"
+                timespec="seconds" if frequency in {"interval", "once_utc"} else "minutes"
             ),
             "frequency": frequency,
             "cron_expression": cron_expression,
@@ -235,7 +237,7 @@ class ScheduleStore:
         recurrence: dict[str, Any] = {
             "frequency": frequency,
             "next_at": start_at.isoformat(
-                timespec="seconds" if frequency == "interval" else "minutes"
+                timespec="seconds" if frequency in {"interval", "once_utc"} else "minutes"
             ),
             "acceptance_criteria": acceptance_criteria,
             "workspace": workspace,
@@ -575,7 +577,7 @@ class ScheduleStore:
                 start_at = updates["schedule_start_at"]
                 cron_expression = updates["schedule_cron_expression"]
                 interval_minutes = updates.get("schedule_interval_minutes")
-                if frequency not in {"once", "cron", "interval"} or not isinstance(
+                if frequency not in {"once", "once_utc", "cron", "interval"} or not isinstance(
                     start_at, datetime
                 ):
                     raise ValueError("Job schedule is invalid.")
@@ -586,19 +588,24 @@ class ScheduleStore:
                     or start_at.tzinfo is not None
                 ):
                     raise ValueError("Interval recurrence must be between 1 minute and 10 years.")
+                if frequency == "once_utc" and start_at.tzinfo is not None:
+                    raise ValueError("Absolute one-shot times must be represented as naive UTC.")
                 if frequency == "cron" and (
                     not isinstance(cron_expression, str)
                     or not croniter.is_valid(cron_expression)
                     or not croniter.match(cron_expression, start_at)
                 ):
                     raise ValueError("Job schedule must be a valid five-field cron expression.")
-                if frequency != "interval" and local_instant(start_at, schedule_timezone) is None:
+                if (
+                    frequency not in {"interval", "once_utc"}
+                    and local_instant(start_at, schedule_timezone) is None
+                ):
                     raise ValueError("Job schedule time does not exist in its timezone.")
                 recurrence["frequency"] = frequency
                 recurrence["cron_expression"] = cron_expression
                 recurrence["interval_minutes"] = interval_minutes
                 recurrence["next_at"] = start_at.isoformat(
-                    timespec="seconds" if frequency == "interval" else "minutes"
+                    timespec="seconds" if frequency in {"interval", "once_utc"} else "minutes"
                 )
                 display = updates.get("schedule_display")
                 if isinstance(display, str):

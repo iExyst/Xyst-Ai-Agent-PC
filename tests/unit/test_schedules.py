@@ -97,6 +97,18 @@ def test_interval_due_occurrence_uses_elapsed_utc_through_dst_fallback() -> None
     )
 
 
+def test_absolute_one_shot_due_occurrence_uses_utc_independent_of_job_timezone() -> None:
+    recurrence = {"next_at": "2030-01-02T17:30:00", "frequency": "once_utc"}
+    due = due_occurrence(
+        recurrence, "America/Los_Angeles", datetime(2030, 1, 2, 17, 30, tzinfo=UTC)
+    )
+    assert due == (
+        datetime(2030, 1, 2, 17, 30),
+        datetime(2030, 1, 2, 17, 30, tzinfo=UTC),
+        1,
+    )
+
+
 def test_interval_dispatch_advances_on_utc_and_preserves_subminute_anchor(
     workspace_tmp_path: Path,
 ) -> None:
@@ -1200,16 +1212,47 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
         assert (
             client.post(f"/api/jobs/{one_shot_job['id']}/pause", headers=HEADERS).status_code == 200
         )
-        invalid_one_shot = client.post(
+        offset_one_shot = client.post(
             "/api/jobs",
             headers=HEADERS,
             json={
-                "name": "Offset time rejected",
+                "name": "Offset time preserved",
                 "schedule": "2030-01-02T12:30:00-05:00",
-                "prompt": "Must specify timezone separately.",
+                "prompt": "Preserve the explicit instant.",
+                "timezone": "America/New_York",
             },
         )
-        assert invalid_one_shot.status_code == 422
+        assert offset_one_shot.status_code == 201, offset_one_shot.text
+        offset_job = offset_one_shot.json()["job"]
+        assert offset_job["schedule"] == "2030-01-02T12:30:00-05:00"
+        assert offset_job["next_run_at"] == "2030-01-02T12:30:00-05:00"
+        offset_saved = ScheduleStore(store).get_by_job_id(offset_job["id"])
+        assert offset_saved is not None
+        assert offset_saved["recurrence"]["frequency"] == "once_utc"
+        assert offset_saved["recurrence"]["next_at"] == "2030-01-02T17:30:00"
+        delay_job = client.post(
+            "/api/jobs",
+            headers=HEADERS,
+            json={
+                "name": "Relative delay",
+                "schedule": "in 30m",
+                "prompt": "Run once after the delay.",
+            },
+        )
+        assert delay_job.status_code == 201, delay_job.text
+        delay_saved = ScheduleStore(store).get_by_job_id(delay_job.json()["job"]["id"])
+        assert delay_saved is not None
+        assert delay_saved["recurrence"]["frequency"] == "once_utc"
+        assert delay_job.json()["job"]["schedule"] == "in 30m"
+        assert (
+            client.post(f"/api/jobs/{offset_job['id']}/pause", headers=HEADERS).status_code == 200
+        )
+        assert (
+            client.post(
+                f"/api/jobs/{delay_job.json()['job']['id']}/pause", headers=HEADERS
+            ).status_code
+            == 200
+        )
         interval_job = client.post(
             "/api/jobs",
             headers=HEADERS,
@@ -1373,7 +1416,7 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
         assert paused.status_code == 200 and paused.json()["job"]["enabled"] is False
         assert client.get("/api/jobs", headers=HEADERS).json() == {"jobs": []}
         assert (
-            len(client.get("/api/jobs?include_disabled=true", headers=HEADERS).json()["jobs"]) == 4
+            len(client.get("/api/jobs?include_disabled=true", headers=HEADERS).json()["jobs"]) == 6
         )
         resumed = client.post(f"/api/jobs/{job_id}/resume", headers=HEADERS)
         assert resumed.status_code == 200 and resumed.json()["job"]["enabled"] is True

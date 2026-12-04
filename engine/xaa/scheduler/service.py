@@ -23,6 +23,7 @@ from xaa.storage.schedules import (
 
 logger = logging.getLogger(__name__)
 MISSED_GRACE = timedelta(seconds=60)
+ONESHOT_MISSED_GRACE = timedelta(seconds=120)
 MAX_DST_CATCHUP_LOOKBACK = 8
 
 
@@ -34,6 +35,8 @@ def _occurrence_at(start: datetime, frequency: str, index: int) -> datetime:
         return start + timedelta(weeks=index)
     if frequency == "once":
         return start
+    if frequency == "once_utc":
+        return start
     raise ValueError("Unsupported saved schedule frequency.")
 
 
@@ -43,18 +46,18 @@ def due_occurrence(
     """Return the latest due occurrence, its UTC instant and missed count."""
     frequency = recurrence["frequency"]
     current_instant = now.astimezone(UTC)
-    if frequency == "interval":
+    if frequency in {"interval", "once_utc"}:
         start = datetime.fromisoformat(str(recurrence["next_at"]))
-        interval_minutes = recurrence.get("interval_minutes")
-        if (
-            start.tzinfo is not None
-            or not isinstance(interval_minutes, int)
-            or not 1 <= interval_minutes <= 5_256_000
-        ):
-            raise ValueError("Unsupported saved interval recurrence.")
+        if start.tzinfo is not None:
+            raise ValueError("Unsupported saved UTC recurrence.")
         start_instant = start.replace(tzinfo=UTC)
         if start_instant > current_instant:
             return None
+        if frequency == "once_utc":
+            return start, start_instant, 1
+        interval_minutes = recurrence.get("interval_minutes")
+        if not isinstance(interval_minutes, int) or not 1 <= interval_minutes <= 5_256_000:
+            raise ValueError("Unsupported saved interval recurrence.")
         interval = timedelta(minutes=interval_minutes)
         count = int((current_instant - start_instant) // interval) + 1
         latest_instant = start_instant + (interval * (count - 1))
@@ -178,10 +181,11 @@ class ScheduleService:
                         outcome = "run"
                 else:
                     late_by = current - instant
+                    grace = (
+                        ONESHOT_MISSED_GRACE if frequency in {"once", "once_utc"} else MISSED_GRACE
+                    )
                     outcome = (
-                        "missed"
-                        if policy == "skip" and (late_by > MISSED_GRACE or count > 1)
-                        else "run"
+                        "missed" if policy == "skip" and (late_by > grace or count > 1) else "run"
                     )
                 next_at = (
                     advance_local(
@@ -190,7 +194,7 @@ class ScheduleService:
                         str(recurrence["cron_expression"]) if frequency == "cron" else None,
                         int(recurrence["interval_minutes"]) if frequency == "interval" else None,
                     )
-                    if frequency != "once"
+                    if frequency not in {"once", "once_utc"}
                     else None
                 )
                 occurrence_id = f"{schedule['id']}:{occurrence.isoformat(timespec='minutes')}"
