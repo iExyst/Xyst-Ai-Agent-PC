@@ -35,7 +35,7 @@
       "sha256": "59ecf3dd7b1f9a1df66b6834d9100763075f7e58b9de41d031d80d638d046410",
       "phase": 3,
       "status": "implemented",
-      "evidence_level": "bounded local Docker Engine transport implemented; live Docker 28.0.4 acceptance passed 21 integration tests",
+      "evidence_level": "bounded local Docker Engine transport implemented; exact-head acceptance [47417302620] passed 21 integration tests on Docker Engine 28.0.4 and pinned python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7",
       "xaa_module": "engine/xaa/runtime/docker_local_transport.py, docker_execution_policy.py, docker_resource_budget.py, storage/docker_sessions.py",
       "dependencies": "Docker executable, live daemon, explicitly selected image and verified host mount/resource policy.",
       "acceptance": "EXEC-DOCKER plus EXEC-COMMON-1 through EXEC-COMMON-8"
