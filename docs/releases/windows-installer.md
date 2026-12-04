@@ -1,5 +1,9 @@
 # Exact-head seconds-cron desktop and installer acceptance (2026-12-04)
 
+## Release signing status
+
+GitHub CLI is authenticated to this repository, but it has no Actions signing secrets; `XAA_UPGRADE_BASELINE_TAG` is the only configured Actions variable. Neither Windows certificate store on the build host contains a code-signing certificate. The only published release is the unsigned `xaa-upgrade-baseline-0.1.0` development pre-release. Authenticode signing remains an external credential blocker; no signed release has been produced.
+
 The seconds-cron implementation source workflow [47250056827](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47250056827) passed on `985fa06442792e0e67ba2f6dd4b0b435df14b374`: **2,045 tests passed, 51 skipped** in 559.14 seconds. Exact-UI-head source workflow [47254117418](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47254117418) passed on `91a0e944af928643c0e16ea9a2af78459f89e39c`; its browser check passed both Automations cases, TypeScript passed, and Python tests were skipped by the path filter because that commit changed only desktop UI and browser tests. Exact-head installer workflow [47254129015](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47254129015) passed the unsigned 0.1.1 x64 lifecycle, including upgrade from 0.1.0, user data and settings preservation, boot, notices, backup/restore, standard-user install, and uninstall. Setup is **80,421,541 bytes**, SHA-256 `d9869d8528236fa22c3bd9b67346e0ffc9d6486cc799a1dddaa2b06c954565b0`, matching the manifest. Package and reports are preserved in [`.acceptance/hosted-installer-47254129015/`](../../.acceptance/hosted-installer-47254129015/). No live model inference or physical microphone capture ran. Installer signing, legal review, and remaining release gates are open.
 
 # Exact-head repeat-limit package acceptance (2026-12-04)
