@@ -501,6 +501,82 @@ def test_schema_twenty_seven_preserves_existing_schedule_delivery_target(workspa
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
 
 
+def test_schema_fifty_migrates_schedule_names_and_job_identity_without_data_loss(
+    workspace_tmp_path,
+):
+    database = workspace_tmp_path / "schema-fifty-schedule-name.sqlite3"
+    store = RunStore(database)
+    objective = "Keep this schedule objective intact: " + ("existing schedule details " * 12)
+    schedule = ScheduleStore(store).create(
+        objective=objective,
+        acceptance_criteria=["Retain its scheduled work"],
+        workspace=None,
+        model="fixture/model",
+        start_at=parse_local_time("2030-01-02T12:00"),
+        frequency="daily",
+        timezone="UTC",
+        missed_run_policy="skip",
+        max_iterations=4,
+        max_seconds=60,
+    )
+    run = store.create_run(
+        objective="Preserve unrelated run history",
+        acceptance_criteria=[],
+        workspace=None,
+        mode="observe",
+        model=None,
+    )
+    events = store.list_events(run["id"])
+    with store.connection() as connection:
+        row = connection.execute("SELECT * FROM schedules WHERE id=?", (schedule["id"],)).fetchone()
+        connection.execute("DROP TABLE schedules")
+        connection.execute(
+            "CREATE TABLE schedules ("
+            "id TEXT PRIMARY KEY,objective TEXT NOT NULL,recurrence TEXT NOT NULL,"
+            "mode TEXT NOT NULL DEFAULT 'observe',timezone TEXT NOT NULL,"
+            "missed_run_policy TEXT NOT NULL,overlap_policy TEXT NOT NULL,quiet_hours TEXT,"
+            "delivery_destination TEXT,failure_notification_destination TEXT,"
+            "enabled INTEGER NOT NULL DEFAULT 1,created_at TEXT NOT NULL,updated_at TEXT NOT NULL)"
+        )
+        connection.execute(
+            "INSERT INTO schedules VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                row["id"],
+                row["objective"],
+                row["recurrence"],
+                row["mode"],
+                row["timezone"],
+                row["missed_run_policy"],
+                row["overlap_policy"],
+                row["quiet_hours"],
+                row["delivery_destination"],
+                row["failure_notification_destination"],
+                row["enabled"],
+                row["created_at"],
+                row["updated_at"],
+            ),
+        )
+        connection.execute("PRAGMA user_version=50")
+
+    migrated = RunStore(database)
+    result = ScheduleStore(migrated).get(schedule["id"])
+    assert result is not None
+    assert result["name"] == objective[:200]
+    assert result["job_id"] is None
+    assert result["objective"] == objective
+    assert result["recurrence"] == schedule["recurrence"]
+    assert result["timezone"] == schedule["timezone"]
+    assert migrated.get_run(run["id"]) == run
+    assert migrated.list_events(run["id"]) == events
+    with migrated.connection() as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == DATABASE_SCHEMA_VERSION
+        assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='index' AND name='schedules_job_id_idx'"
+        ).fetchone()
+
+
 def test_schema_fifty_two_adds_durable_schedule_job_identity(workspace_tmp_path):
     database = workspace_tmp_path / "schema-fifty-one-schedule-job-id.sqlite3"
     store = RunStore(database)
