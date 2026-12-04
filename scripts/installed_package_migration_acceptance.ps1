@@ -27,6 +27,12 @@ $report = @{
     model_inference_requested = $false
     physical_microphone_used = $false
     desktop_launched = $false
+    files_api_uploaded = $false
+    files_api_listed = $false
+    files_api_metadata_retrieved = $false
+    files_api_content_verified = $false
+    files_api_deleted = $false
+    files_api_deleted_file_returns_404 = $false
     engine_sha256 = $manifest.artifacts.engine.sha256
     installer_sha256 = $manifest.artifacts.installer.sha256
     acceptance_root = $acceptanceRoot
@@ -104,6 +110,48 @@ try {
     }
     if (-not $ready) { throw 'The installed engine API did not expose the schema-35 run.' }
     $report.authenticated_api_exposed_migrated_run = $true
+
+    $uploadPath = Join-Path $acceptanceRoot 'files-api-upload.txt'
+    $downloadPath = Join-Path $acceptanceRoot 'files-api-download.txt'
+    $uploadContent = 'Installed Files API acceptance: persisted local file round trip.'
+    [IO.File]::WriteAllText($uploadPath, $uploadContent, [Text.UTF8Encoding]::new($false))
+    $uploadFileInfo = Get-Item -LiteralPath $uploadPath
+    $uploadedFile = Invoke-RestMethod -Method Post -Uri "$api/v1/files" -Headers $headers -Form @{
+        purpose = 'user_data'
+        file = $uploadFileInfo
+    } -TimeoutSec 15
+    $report.files_api_uploaded = (
+        $uploadedFile.object -eq 'file' -and
+        $uploadedFile.purpose -eq 'user_data' -and
+        $uploadedFile.filename -eq $uploadFileInfo.Name -and
+        $uploadedFile.bytes -eq [Text.Encoding]::UTF8.GetByteCount($uploadContent)
+    )
+    if (-not $report.files_api_uploaded) { throw 'The installed Files API did not return the expected upload metadata.' }
+    $fileId = [string]$uploadedFile.id
+
+    $listedFiles = Invoke-RestMethod -Uri "$api/v1/files?purpose=user_data&limit=10" -Headers $headers -TimeoutSec 15
+    $report.files_api_listed = @($listedFiles.data | Where-Object { $_.id -eq $fileId }).Count -eq 1
+    if (-not $report.files_api_listed) { throw 'The installed Files API did not list the uploaded file.' }
+
+    $retrievedFile = Invoke-RestMethod -Uri "$api/v1/files/$fileId" -Headers $headers -TimeoutSec 15
+    $report.files_api_metadata_retrieved = (
+        $retrievedFile.id -eq $fileId -and $retrievedFile.filename -eq $uploadFileInfo.Name
+    )
+    if (-not $report.files_api_metadata_retrieved) { throw 'The installed Files API metadata route returned a different file.' }
+
+    Invoke-WebRequest -Uri "$api/v1/files/$fileId/content" -Headers $headers -OutFile $downloadPath -TimeoutSec 15
+    $uploadedHash = (Get-FileHash -LiteralPath $uploadPath -Algorithm SHA256).Hash
+    $downloadedHash = (Get-FileHash -LiteralPath $downloadPath -Algorithm SHA256).Hash
+    $report.files_api_content_verified = $uploadedHash -eq $downloadedHash
+    if (-not $report.files_api_content_verified) { throw 'The installed Files API changed the uploaded file bytes.' }
+
+    $deletedFile = Invoke-RestMethod -Method Delete -Uri "$api/v1/files/$fileId" -Headers $headers -TimeoutSec 15
+    $report.files_api_deleted = $deletedFile.id -eq $fileId -and $deletedFile.deleted -eq $true
+    if (-not $report.files_api_deleted) { throw 'The installed Files API did not confirm deletion.' }
+    $missingFile = Invoke-WebRequest -Uri "$api/v1/files/$fileId" -Headers $headers -SkipHttpErrorCheck -TimeoutSec 15
+    $report.files_api_deleted_file_returns_404 = $missingFile.StatusCode -eq 404
+    if (-not $report.files_api_deleted_file_returns_404) { throw 'A deleted installed Files API record remained retrievable.' }
+
     $shutdown = Invoke-RestMethod -Method Post -Uri "$api/shutdown" -Headers $headers -TimeoutSec 10
     if ($shutdown.status -ne 'stopping') { throw 'Installed engine did not acknowledge authenticated shutdown.' }
     if (-not $engineProcess.WaitForExit(30000)) { throw 'Installed engine did not shut down within 30 seconds.' }
@@ -144,7 +192,13 @@ try {
     $binariesRemoved = -not (Test-Path -LiteralPath (Join-Path $installRoot 'xaa-desktop.exe')) -and -not (Test-Path -LiteralPath (Join-Path $installRoot 'xaa-engine.exe'))
     $report.binaries_removed = $binariesRemoved
     $report.profile_preserved = Test-Path -LiteralPath (Join-Path $profileDirectory 'xaa.sqlite3')
-    $report.passed = $migrationVerified -and $uninstallerExitCode -eq 0 -and $binariesRemoved -and $report.profile_preserved
+    $filesApiVerified = $report.files_api_uploaded -and
+        $report.files_api_listed -and
+        $report.files_api_metadata_retrieved -and
+        $report.files_api_content_verified -and
+        $report.files_api_deleted -and
+        $report.files_api_deleted_file_returns_404
+    $report.passed = $migrationVerified -and $filesApiVerified -and $uninstallerExitCode -eq 0 -and $binariesRemoved -and $report.profile_preserved
     $report | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $reportPath -Encoding utf8
     if ($null -eq $previousLocalAppData) { Remove-Item Env:LOCALAPPDATA -ErrorAction SilentlyContinue } else { $env:LOCALAPPDATA = $previousLocalAppData }
     if ($null -eq $previousDataRoot) { Remove-Item Env:XAA_DATA_DIR -ErrorAction SilentlyContinue } else { $env:XAA_DATA_DIR = $previousDataRoot }
