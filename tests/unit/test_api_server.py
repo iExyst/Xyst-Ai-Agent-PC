@@ -315,7 +315,6 @@ def test_openai_files_api_lifecycle_and_uploaded_file_id_inputs(
             "text/plain",
             "quarterly.txt",
         )
-
         uploaded_pdf = client.post(
             "/v1/files",
             headers=HEADERS,
@@ -362,6 +361,27 @@ def test_openai_files_api_lifecycle_and_uploaded_file_id_inputs(
             "text/plain",
             "quarterly.txt",
         )
+
+
+def test_openai_files_api_rejects_oversized_upload_without_persisting_it(
+    workspace_tmp_path: Path,
+) -> None:
+    from xaa.storage.openai_files import MAX_OPENAI_FILE_BYTES, OpenAIFileStore
+
+    store = RunStore(workspace_tmp_path / "api-server-files-size-limit.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    oversized_content = b"x" * (MAX_OPENAI_FILE_BYTES + 1)
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/files",
+            headers=HEADERS,
+            data={"purpose": "user_data"},
+            files={"file": ("too-large.txt", oversized_content, "text/plain")},
+        )
+
+    assert response.status_code == 413
+    assert response.json()["error"]["code"] == "file_too_large"
+    assert OpenAIFileStore(store).list()["data"] == []
 
 
 def test_openai_chat_completion_rejects_non_pdf_and_remote_file_inputs(
