@@ -31,6 +31,9 @@ $report = @{
     files_api_listed = $false
     files_api_metadata_retrieved = $false
     files_api_content_verified = $false
+    files_api_restart_exit_code = $null
+    files_api_survived_restart = $false
+    files_api_content_survived_restart = $false
     files_api_deleted = $false
     files_api_deleted_file_returns_404 = $false
     engine_sha256 = $manifest.artifacts.engine.sha256
@@ -145,6 +148,40 @@ try {
     $report.files_api_content_verified = $uploadedHash -eq $downloadedHash
     if (-not $report.files_api_content_verified) { throw 'The installed Files API changed the uploaded file bytes.' }
 
+    $shutdown = Invoke-RestMethod -Method Post -Uri "$api/shutdown" -Headers $headers -TimeoutSec 10
+    if ($shutdown.status -ne 'stopping') { throw 'Installed engine did not acknowledge pre-restart shutdown.' }
+    if (-not $engineProcess.WaitForExit(30000)) { throw 'Installed engine did not stop before Files API restart validation.' }
+    $report.files_api_restart_exit_code = $engineProcess.ExitCode
+    if ($engineProcess.ExitCode -ne 0) { throw "Installed engine restart shutdown returned $($engineProcess.ExitCode)." }
+    $engineProcess = $null
+
+    $engineProcess = Start-Process -FilePath $enginePath -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $acceptanceRoot 'engine-restart.stdout.log') -RedirectStandardError (Join-Path $acceptanceRoot 'engine-restart.stderr.log')
+    $restartReady = $false
+    for ($attempt = 0; $attempt -lt 180; $attempt++) {
+        $engineProcess.Refresh()
+        if ($engineProcess.HasExited) { throw "Restarted installed engine exited early with code $($engineProcess.ExitCode)." }
+        try {
+            $restartedResponse = Invoke-WebRequest -Uri "$api/v1/files/$fileId" -Headers $headers -SkipHttpErrorCheck -TimeoutSec 3
+            if ($restartedResponse.StatusCode -eq 404) { throw 'Uploaded Files API record disappeared during restart.' }
+            if ($restartedResponse.StatusCode -ne 200) { throw "Restarted Files API returned HTTP $($restartedResponse.StatusCode)." }
+            $restartedFile = $restartedResponse.Content | ConvertFrom-Json
+            if ($restartedFile.id -eq $fileId) {
+                $restartReady = $true
+                break
+            }
+        } catch {
+            if ($_.Exception.Message -match 'disappeared during restart|returned HTTP') { throw }
+        }
+        Start-Sleep -Milliseconds 500
+    }
+    $report.files_api_survived_restart = $restartReady
+    if (-not $report.files_api_survived_restart) { throw 'The uploaded Files API record did not survive an installed engine restart.' }
+    $restartDownloadPath = Join-Path $acceptanceRoot 'files-api-download-after-restart.txt'
+    Invoke-WebRequest -Uri "$api/v1/files/$fileId/content" -Headers $headers -OutFile $restartDownloadPath -TimeoutSec 15
+    $restartDownloadedHash = (Get-FileHash -LiteralPath $restartDownloadPath -Algorithm SHA256).Hash
+    $report.files_api_content_survived_restart = $uploadedHash -eq $restartDownloadedHash
+    if (-not $report.files_api_content_survived_restart) { throw 'Restarted Files API content did not match the uploaded bytes.' }
+
     $deletedFile = Invoke-RestMethod -Method Delete -Uri "$api/v1/files/$fileId" -Headers $headers -TimeoutSec 15
     $report.files_api_deleted = $deletedFile.id -eq $fileId -and $deletedFile.deleted -eq $true
     if (-not $report.files_api_deleted) { throw 'The installed Files API did not confirm deletion.' }
@@ -196,6 +233,8 @@ try {
         $report.files_api_listed -and
         $report.files_api_metadata_retrieved -and
         $report.files_api_content_verified -and
+        $report.files_api_survived_restart -and
+        $report.files_api_content_survived_restart -and
         $report.files_api_deleted -and
         $report.files_api_deleted_file_returns_404
     $report.passed = $migrationVerified -and $filesApiVerified -and $uninstallerExitCode -eq 0 -and $binariesRemoved -and $report.profile_preserved
