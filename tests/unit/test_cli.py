@@ -1,3 +1,4 @@
+import base64
 import json
 import sys
 from pathlib import Path
@@ -433,6 +434,129 @@ def test_cli_chat_rejects_mismatched_event_id_and_reconnects(monkeypatch, capsys
     output = capsys.readouterr().out
     assert "Correct answer" in output
     assert "incorrect" not in output
+
+
+def test_cli_chat_streams_bounded_untrusted_tool_output_as_safe_utf8(monkeypatch, capsys) -> None:
+    class StreamResponse:
+        def __init__(self, lines: list[str]) -> None:
+            self.lines = lines
+
+        def __enter__(self) -> Self:
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def iter_lines(self):
+            yield from self.lines
+
+    events = [
+        {
+            "sequence": 1,
+            "event_type": "execution.output.delta",
+            "payload": {
+                "execution_id": "execution-1",
+                "stream": "stdout",
+                "chunk_b64": base64.b64encode(b"UTF-8: \xe2").decode("ascii"),
+                "trust": "untrusted_command_output",
+            },
+        },
+        {
+            "sequence": 2,
+            "event_type": "execution.output.delta",
+            "payload": {
+                "execution_id": "execution-1",
+                "stream": "stderr",
+                "chunk_b64": base64.b64encode(
+                    b"Warning\n" + bytes([27]) + b"[31mBAD" + bytes([27]) + b"[0m"
+                ).decode("ascii"),
+                "trust": "untrusted_command_output",
+            },
+        },
+        {
+            "sequence": 3,
+            "event_type": "execution.output.delta",
+            "payload": {
+                "execution_id": "execution-1",
+                "stream": "stdout",
+                "chunk_b64": base64.b64encode(b"\x98\x83\nnext\n").decode("ascii"),
+                "trust": "untrusted_command_output",
+            },
+        },
+        {
+            "sequence": 4,
+            "event_type": "execution.output.delta",
+            "payload": {
+                "execution_id": "execution-1",
+                "stream": "stdout",
+                "chunk_b64": base64.b64encode(b"spoofed output").decode("ascii"),
+                "trust": "trusted",
+            },
+        },
+        {
+            "sequence": 5,
+            "event_type": "execution.output.delta",
+            "payload": {
+                "execution_id": "execution-limit",
+                "stream": "stdout",
+                "chunk_b64": base64.b64encode(b"A" * (1024 * 1024 + 16)).decode("ascii"),
+                "trust": "untrusted_command_output",
+            },
+        },
+        {
+            "sequence": 6,
+            "event_type": "execution.output.delta",
+            "payload": {
+                "execution_id": "execution-limit",
+                "stream": "stdout",
+                "chunk_b64": base64.b64encode(b"beyond limit").decode("ascii"),
+                "trust": "untrusted_command_output",
+            },
+        },
+        {
+            "sequence": 7,
+            "event_type": "execution.completed",
+            "payload": {"execution_id": "execution-1"},
+        },
+        {
+            "sequence": 8,
+            "event_type": "execution.completed",
+            "payload": {"execution_id": "execution-limit"},
+        },
+        {"sequence": 9, "event_type": "run.state_changed", "payload": {"to": "verifying"}},
+    ]
+    lines: list[str] = []
+    for event in events:
+        lines.extend(
+            [
+                f"id: {event['sequence']}",
+                "event: run_event",
+                f"data: {json.dumps(event)}",
+                "",
+            ]
+        )
+
+    class Client:
+        def stream(self, *_args: object, **_kwargs: object) -> StreamResponse:
+            return StreamResponse(lines)
+
+    state, answer = cli._stream_chat_run(Client(), "/runs/fixture")
+
+    assert state == "verifying"
+    assert answer == ""
+    captured = capsys.readouterr()
+    output = captured.out
+    assert "tool stdout> UTF-8: ☃\ntool stdout> next\n" in output
+    assert "tool stderr> Warning" in captured.err
+    assert chr(92) + "x1b[31mBAD" + chr(92) + "x1b[0m" in captured.err
+    assert chr(27) not in captured.err
+    assert "spoofed output" not in output + captured.err
+    assert output.count("A") == 1024 * 1024
+    assert output.count("output limited to 1 MiB") == 1
+    assert "beyond limit" not in output
 
 
 def test_cli_chat_interrupt_requests_run_cancellation(monkeypatch, capsys) -> None:

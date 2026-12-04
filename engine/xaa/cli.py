@@ -2,12 +2,16 @@
 
 import argparse
 import asyncio
+import base64
+import binascii
+import codecs
 import getpass
 import json
 import os
 import sqlite3
 import sys
 import time
+import unicodedata
 from pathlib import Path
 from typing import cast
 from urllib.parse import quote
@@ -529,6 +533,11 @@ def _stream_chat_run(client: httpx.Client, run_path: str) -> tuple[str, str]:
     state = "running"
     streamed_inferences: set[str] = set()
     attempts = 0
+    max_tool_output_bytes = 1024 * 1024
+    tool_output_decoders: dict[tuple[str, str], codecs.IncrementalDecoder] = {}
+    tool_output_bytes: dict[tuple[str, str], int] = {}
+    tool_output_line_start: dict[tuple[str, str], bool] = {}
+    tool_output_truncated: set[tuple[str, str]] = set()
     terminal = {
         "verifying",
         "completed",
@@ -538,6 +547,49 @@ def _stream_chat_run(client: httpx.Client, run_path: str) -> tuple[str, str]:
         "waiting_for_approval",
         "paused",
     }
+
+    def emit_tool_text(execution_id: str, stream_name: str, text: str) -> None:
+        key = (execution_id, stream_name)
+        line_start = tool_output_line_start.get(key, True)
+        rendered: list[str] = []
+        for character in text:
+            if line_start:
+                rendered.append(f"tool {stream_name}> ")
+                line_start = False
+            codepoint = ord(character)
+            category = unicodedata.category(character)
+            if character in "\n\t":
+                rendered.append(character)
+            elif category.startswith("C"):
+                rendered.append(
+                    f"{chr(92)}x{codepoint:02x}"
+                    if codepoint <= 0xFF
+                    else f"{chr(92)}u{codepoint:04x}"
+                )
+            else:
+                rendered.append(character)
+            if character == "\n":
+                line_start = True
+        tool_output_line_start[key] = line_start
+        if rendered:
+            destination = sys.stderr if stream_name == "stderr" else sys.stdout
+            destination.write("".join(rendered))
+            destination.flush()
+
+    def finish_tool_execution(execution_id: str) -> None:
+        for key, decoder in tuple(tool_output_decoders.items()):
+            if key[0] != execution_id:
+                continue
+            emit_tool_text(key[0], key[1], decoder.decode(b"", final=True))
+            del tool_output_decoders[key]
+            tool_output_bytes.pop(key, None)
+            tool_output_line_start.pop(key, None)
+            tool_output_truncated.discard(key)
+
+    def finish_all_tool_output() -> None:
+        for execution_id in {key[0] for key in tool_output_decoders}:
+            finish_tool_execution(execution_id)
+
     while attempts <= 3:
         try:
             with client.stream(
@@ -560,6 +612,7 @@ def _stream_chat_run(client: httpx.Client, run_path: str) -> tuple[str, str]:
                         saved = client.get(run_path)
                         saved.raise_for_status()
                         state = str(saved.json().get("state", state))
+                        finish_all_tool_output()
                         return state, answer
                     if event_name == "run_event" and data:
                         raw: object = json.loads("\n".join(data))
@@ -617,12 +670,66 @@ def _stream_chat_run(client: httpx.Client, run_path: str) -> tuple[str, str]:
                                             streamed_inferences.add(identity)
                                         else:
                                             print(flush=True)
+                            elif event_type == "execution.output.delta":
+                                execution_id = payload.get("execution_id")
+                                stream_name = payload.get("stream")
+                                encoded = payload.get("chunk_b64")
+                                if (
+                                    isinstance(execution_id, str)
+                                    and isinstance(stream_name, str)
+                                    and stream_name in {"stdout", "stderr"}
+                                    and isinstance(encoded, str)
+                                    and payload.get("trust") == "untrusted_command_output"
+                                    and len(encoded) <= ((max_tool_output_bytes + 64) * 4 // 3 + 8)
+                                ):
+                                    key = (execution_id, stream_name)
+                                    received = tool_output_bytes.get(key, 0)
+                                    remaining = max_tool_output_bytes - received
+                                    if remaining > 0:
+                                        try:
+                                            chunk = base64.b64decode(encoded, validate=True)
+                                        except (binascii.Error, ValueError):
+                                            chunk = b""
+                                        if chunk:
+                                            truncated = len(chunk) > remaining
+                                            chunk = chunk[:remaining]
+                                            tool_output_bytes[key] = received + len(chunk)
+                                            decoder = tool_output_decoders.get(key)
+                                            if decoder is None:
+                                                decoder = codecs.getincrementaldecoder("utf-8")(
+                                                    "replace"
+                                                )
+                                                tool_output_decoders[key] = decoder
+                                            emit_tool_text(
+                                                execution_id,
+                                                stream_name,
+                                                decoder.decode(chunk, final=False),
+                                            )
+                                            if truncated and key not in tool_output_truncated:
+                                                tool_output_truncated.add(key)
+                                                emit_tool_text(
+                                                    execution_id,
+                                                    stream_name,
+                                                    "\n[output limited to 1 MiB]\n",
+                                                )
+                                    elif key not in tool_output_truncated:
+                                        tool_output_truncated.add(key)
+                                        emit_tool_text(
+                                            execution_id,
+                                            stream_name,
+                                            "\n[output limited to 1 MiB]\n",
+                                        )
+                            elif event_type in {"execution.completed", "execution.reconciled"}:
+                                execution_id = payload.get("execution_id")
+                                if isinstance(execution_id, str):
+                                    finish_tool_execution(execution_id)
                             elif event_type == "run.state_changed":
                                 destination = payload.get("to")
                                 if isinstance(destination, str):
                                     state = destination
                                     print(f"state: {state}", flush=True)
                                     if state in terminal:
+                                        finish_all_tool_output()
                                         return state, answer
                     event_name = ""
                     event_id = ""
