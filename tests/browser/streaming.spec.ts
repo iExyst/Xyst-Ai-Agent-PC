@@ -88,8 +88,14 @@ test('specialist streamed drafts stay attached to their task and visibly unverif
     if(path.endsWith('/events/stream')){
       const events=[
         {sequence:1,event_type:'task.procedure.readiness_checked',payload:{task_id:'inspect',procedure_id:'source-review',procedure_version:3,required_tool_count:2,unavailable_required_tools:[{name:'workspace.write_file',version:'1'}],unavailable_required_permissions:['workspace.write'],ready:false},created_at:'2026-11-06T00:00:00Z'},
-        {sequence:2,event_type:'task.model.delta',payload:{task_id:'inspect',inference_id:'inference-1',text:'Unverified streamed specialist draft'},created_at:'2026-11-06T00:00:01Z'},
-        {sequence:3,event_type:'task.model.message',payload:{task_id:'inspect',inference_id:'inference-1',message:{role:'assistant',content:'Saved candidate'}},created_at:'2026-11-06T00:00:02Z'},
+        {sequence:2,event_type:'task.inference.started',payload:{task_id:'inspect',inference_id:'inference-old'},created_at:'2026-11-06T00:00:01Z'},
+        {sequence:3,event_type:'task.model.delta',payload:{task_id:'inspect',inference_id:'inference-old',text:'Old attempt draft'},created_at:'2026-11-06T00:00:02Z'},
+        {sequence:4,event_type:'task.inference.started',payload:{task_id:'inspect',inference_id:'inference-1'},created_at:'2026-11-06T00:00:03Z'},
+        {sequence:5,event_type:'task.model.delta',payload:{task_id:'inspect',inference_id:'inference-old',text:'Stale specialist text'},created_at:'2026-11-06T00:00:04Z'},
+        {sequence:6,event_type:'task.model.delta',payload:{task_id:'inspect',inference_id:'inference-1',text:'Unverified streamed specialist draft'},created_at:'2026-11-06T00:00:05Z'},
+        {sequence:7,event_type:'task.model.message',payload:{task_id:'inspect',inference_id:'inference-old',message:{role:'assistant',content:'Stale candidate'}},created_at:'2026-11-06T00:00:06Z'},
+        {sequence:8,event_type:'task.model.stream_rejected',payload:{task_id:'inspect',inference_id:'inference-old',code:'incomplete_stream'},created_at:'2026-11-06T00:00:07Z'},
+        {sequence:9,event_type:'task.model.message',payload:{task_id:'inspect',inference_id:'inference-1',message:{role:'assistant',content:'Saved candidate'}},created_at:'2026-11-06T00:00:08Z'},
       ];
       return route.fulfill({headers,contentType:'text/event-stream',body:events.map(event=>`id: ${event.sequence}\nevent: run_event\ndata: ${JSON.stringify(event)}\n\n`).join('')+'event: done\ndata: {}\n\n'});
     }
@@ -109,6 +115,8 @@ test('specialist streamed drafts stay attached to their task and visibly unverif
   await expect(readiness).toContainText('workspace.write_file@1, workspace.write');
   await expect(inspect.getByRole('heading',{name:'Partial specialist draft · unverified'})).toBeVisible();
   await expect(inspect.locator('article[aria-live="off"]')).toContainText('Unverified streamed specialist draft');
+  await expect(inspect.locator('article[aria-live="off"]')).not.toContainText('Stale specialist text');
+  await expect(inspect.locator('article[aria-live="off"]')).not.toContainText('Old attempt draft');
   await expect(inspect.locator('[role="status"]')).toHaveText('An unverified researcher specialist draft is available and may still change.');
   await expect(inspect).toContainText('Unverified streamed specialist draft');
   await expect(inspect.getByRole('heading',{name:'Partial specialist draft · unverified'})).toBeVisible();

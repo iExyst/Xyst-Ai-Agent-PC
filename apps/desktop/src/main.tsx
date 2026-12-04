@@ -334,6 +334,7 @@ function App() {
     let sharedAnswer='';
     let sharedTurnSaved=false;
     let activeInferenceId:string|undefined;
+    const activeTaskInferenceIds=new Map<string,string>();
     const saveSharedTurn=async()=>{
       if(!sharedTurn||sharedTurnSaved||!sharedAnswer.trim()||controller.signal.aborted)return;
       const saved=await client.getRun(next.id,controller.signal);
@@ -358,12 +359,29 @@ function App() {
           }
           continue;
         }
-        if(event.event_type==='task.model.delta'&&typeof event.payload.task_id==='string'&&typeof event.payload.text==='string'){
+        if(event.event_type==='task.inference.started'&&typeof event.payload.task_id==='string'&&typeof event.payload.inference_id==='string'){
           const taskId=event.payload.task_id;
+          const pendingClear=specialistDraftTimers.current[taskId];
+          if(pendingClear!==undefined){window.clearTimeout(pendingClear);delete specialistDraftTimers.current[taskId];}
+          activeTaskInferenceIds.set(taskId,event.payload.inference_id);
+          setSpecialistPartials(current=>({...current,[taskId]:''}));
+        }
+        if(event.event_type==='task.model.delta'&&typeof event.payload.task_id==='string'&&typeof event.payload.inference_id==='string'&&typeof event.payload.text==='string'){
+          const taskId=event.payload.task_id;
+          if(activeTaskInferenceIds.get(taskId)!==event.payload.inference_id)continue;
           const pendingClear=specialistDraftTimers.current[taskId];
           if(pendingClear!==undefined){window.clearTimeout(pendingClear);delete specialistDraftTimers.current[taskId];}
           setSpecialistPartials(current=>({...current,[taskId]:((current[taskId]??'')+event.payload.text).slice(-65536)}));
           continue;
+        }
+        if(event.event_type==='task.model.stream_rejected'&&typeof event.payload.task_id==='string'&&typeof event.payload.inference_id==='string'){
+          const taskId=event.payload.task_id;
+          if(activeTaskInferenceIds.get(taskId)===event.payload.inference_id){
+            activeTaskInferenceIds.delete(taskId);
+            const pendingClear=specialistDraftTimers.current[taskId];
+            if(pendingClear!==undefined){window.clearTimeout(pendingClear);delete specialistDraftTimers.current[taskId];}
+            setSpecialistPartials(current=>({...current,[taskId]:''}));
+          }
         }
         if(event.event_type==='execution.completed'||event.event_type==='execution.reconciled'){
           const tails=Object.fromEntries(Object.entries(commandDecoders.current).map(([stream,decoder])=>[stream,decoder.decode()]));
@@ -427,8 +445,9 @@ function App() {
           const message = event.payload.message;
           if (message && typeof message === 'object' && 'content' in message && typeof message.content === 'string') {setAnswer(message.content);sharedAnswer=message.content;await saveSharedTurn();}
         }
-        if(event.event_type==='task.model.message'&&typeof event.payload.task_id==='string'){
+        if(event.event_type==='task.model.message'&&typeof event.payload.task_id==='string'&&typeof event.payload.inference_id==='string'&&activeTaskInferenceIds.get(event.payload.task_id)===event.payload.inference_id){
           const taskId=event.payload.task_id;
+          activeTaskInferenceIds.delete(taskId);
           const pendingClear=specialistDraftTimers.current[taskId];
           if(pendingClear!==undefined)window.clearTimeout(pendingClear);
           specialistDraftTimers.current[taskId]=window.setTimeout(()=>{
