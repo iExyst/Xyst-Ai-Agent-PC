@@ -510,7 +510,7 @@ async function runNativeOnboarding() {
   const libraryDownload = await libraryDownloadWait;
   const downloadedLibraryBytes = await readFile(await libraryDownload.path());
   if (libraryDownload.suggestedFilename() !== libraryDocumentName || !downloadedLibraryBytes.equals(libraryDocumentBytes)) {
-    throw new Error('The installed desktop Files library did not download the original filename and exact bytes.');
+    throw new Error('The packaged desktop Files library did not download the original filename and exact bytes.');
   }
 
   const libraryObjective = 'Read the saved library document.';
@@ -541,11 +541,11 @@ async function runNativeOnboarding() {
   if (!attachedRun || attachedRun.state !== 'verifying' || libraryRunRequest?.document !== expectedLibraryDataUrl
     || libraryRunRequest?.document_filename !== libraryDocumentName || fakeState.localFileAttachmentRequests !== 1) {
     const alerts = await page.getByRole('alert').allTextContents();
-    throw new Error(`The installed desktop did not submit and process the selected local attachment exactly: ${JSON.stringify({ state: attachedRun?.state, request: libraryRunRequest, fixtureRequests: fakeState.localFileAttachmentRequests, alerts })}`);
+    throw new Error(`The packaged desktop did not submit and process the selected local attachment exactly: ${JSON.stringify({ state: attachedRun?.state, request: libraryRunRequest, fixtureRequests: fakeState.localFileAttachmentRequests, alerts })}`);
   }
   await expect(page.getByText(libraryDocumentMarker)).toBeVisible();
   const runArtifactsResponse = await fetch(`${first.connection.base_url}/runs/${encodeURIComponent(attachedRun.id)}/artifacts`, { headers });
-  if (!runArtifactsResponse.ok) throw new Error(`Could not inspect installed run attachment artifacts: ${runArtifactsResponse.status}`);
+  if (!runArtifactsResponse.ok) throw new Error(`Could not inspect packaged run attachment artifacts: ${runArtifactsResponse.status}`);
   const runArtifacts = await runArtifactsResponse.json();
   const retainedAttachment = runArtifacts.find(item => item.provenance === 'user.input_document' && item.original_filename === libraryDocumentName);
   if (!retainedAttachment) throw new Error(`The attached file was not retained with the installed run: ${JSON.stringify(runArtifacts)}`);
@@ -570,7 +570,7 @@ async function runNativeOnboarding() {
 
   const result = {
     passed: true,
-    scenario: 'fresh Windows Tauri profile connects through the desktop UI, completes the harmless diagnostic, reads a real workspace file with owner review, and reaches completed',
+    scenario: 'fresh Windows Tauri profile connects through the desktop UI, completes a reviewed workspace task, then uploads, attaches, reviews and retains a local Files artifact',
     provider: 'deterministic local OpenAI-compatible fixture; no live LM Studio or external provider inference',
     live_model_inference: false,
     initial_profile_empty: true,
@@ -584,7 +584,7 @@ async function runNativeOnboarding() {
     command_grant: demoRequest.command_grant,
     owner_final_review: true,
     final_run_state: completed.state,
-    installed_files_library: {
+    packaged_files_library: {
       filename: libraryDocumentName,
       uploaded_bytes_verified: storedFile.bytes === libraryDocumentBytes.length,
       downloaded_original_bytes_verified: true,
