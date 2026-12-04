@@ -1,3 +1,7 @@
+## Verify aggregate local Files API storage limit (2026-12-04)
+
+A deterministic storage regression fills the local Files API to exactly 64 MiB (sixteen 4 MiB files) and rejects the next byte without storing an additional file. The focused API/storage/migration/backup suite passes (**90 tests**), and Ruff, formatting, and repository Pyright pass. Exact-head Windows source workflow [47356665450](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47356665450) passed on `fa8b06802c2e47da32744141476a13acef31ed2f` (**2,073 passed, 51 skipped**). This verifies only local aggregate storage bounds; Files API parity remains local `user_data` storage rather than all upstream purposes or hosted provider storage.
+
 ## Reject oversized local Files API uploads (2026-12-04)
 
 The local Files API rejects a 4 MiB + 1 byte upload with HTTP 413 and stores no file record. The focused API/storage/migration/backup suite passes (**89 tests**) with Ruff and repository Pyright clean. Exact-head Windows source workflow [47352128589](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47352128589) passed on `aee11e5bead28dd5897a0cfcae9ec5bfa84441e7` (**2,072 passed, 51 skipped**). This verifies the per-file rejection boundary only; Files API parity still covers local user-data storage rather than all upstream purposes or hosted provider storage.

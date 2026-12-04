@@ -1,3 +1,7 @@
+## Verify aggregate Files API storage limit (2026-12-04)
+
+Added a storage regression that fills the local Files API to exactly 64 MiB with sixteen maximum-size files and rejects the next byte without admitting a seventeenth file. The focused API/storage/migration/backup suite passes (**90 tests**); Ruff, formatting, repository Pyright, and `git diff --check` pass. Exact-head Windows source workflow [47356665450](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47356665450) passed on `fa8b06802c2e47da32744141476a13acef31ed2f`: **2,073 passed, 51 skipped in 774.86 seconds**. No live model or microphone was used.
+
 ## Verify oversized Files API uploads fail without storage (2026-12-04)
 
 Added an API regression for a file one byte above the 4 MiB limit: it returns HTTP 413 with `file_too_large` and creates no local file record. The focused API/storage/migration/backup suite passes (**89 tests**); Ruff and repository Pyright pass. Exact-head Windows source workflow [47352128589](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47352128589) passed on `aee11e5bead28dd5897a0cfcae9ec5bfa84441e7`: **2,072 passed, 51 skipped in 746.91 seconds**. No live model or microphone was used.
