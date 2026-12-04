@@ -238,7 +238,7 @@ test('connect, submit an objective and render its saved events', async ({ page }
   await expect(page.getByLabel('Elapsed wall time')).toContainText(/^\d+(?:h \d+m \d+s|m \d+s|s)$/);
   await expect(page.getByText('Run is verifying')).toBeVisible();
   const plan = page.getByRole('region', {name:'Task plan'});
-  await expect(page.getByRole('region',{name:'Active run'}).getByRole('list')).toContainText('Exact prompt counter failed; safe SDK error details saved (generic.tokenizeFailed)');
+  await expect(page.getByRole('region',{name:'Active run'}).getByRole('log',{name:'Run activity history'})).toContainText('Exact prompt counter failed; safe SDK error details saved (generic.tokenizeFailed)');
   await expect(plan.getByRole('heading', {name:'Plan and specialists'})).toBeVisible();
   await expect(plan.getByRole('region',{name:'Specialist progress'})).toContainText('0 of 9 tasks complete');
   await expect(plan.getByRole('status')).toContainText('0 awaiting review; 9 waiting; 0 need attention');

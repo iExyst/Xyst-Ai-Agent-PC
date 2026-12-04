@@ -47,11 +47,16 @@ for(const reconnect of [false,true])test(reconnect?'interrupted stream resumes i
   await page.getByLabel('Objective',{exact:true}).fill(run.objective);
   await page.getByRole('button',{name:'Start objective'}).click();
   const runStatus=page.getByRole('status',{name:'Run status'});
-  const activity=page.getByRole('list',{name:'Run activity history'});
+  const activity=page.getByRole('log',{name:'Run activity history'});
   const currentActivity=page.getByRole('region',{name:'Current activity'});
   await expect(activity).toHaveAttribute('aria-live','off');
+  await expect(activity).toHaveAttribute('role','log');
+  await expect(activity).toHaveAttribute('aria-relevant','additions');
   await expect(currentActivity.getByRole('status')).toHaveAttribute('aria-live','polite');
   await expect(currentActivity.getByRole('status')).toHaveAttribute('aria-atomic','true');
+  await page.getByLabel('Announce new activity').check();
+  await expect(activity).toHaveAttribute('aria-live','polite');
+  await expect(currentActivity.getByRole('status')).toHaveAttribute('aria-live','off');
   if(reconnect){
     await expect(runStatus).toHaveText('Run status: Running');
     await expect(page.getByRole('heading',{name:'Candidate answer',exact:true})).toBeVisible();
@@ -111,7 +116,7 @@ test('specialist streamed drafts stay attached to their task and visibly unverif
   await page.getByLabel('Objective',{exact:true}).fill(run.objective);
   await page.getByRole('button',{name:'Start objective'}).click();
   const inspect=page.getByRole('article',{name:'Task inspect'});
-  const activity=page.getByRole('list',{name:'Run activity history'});
+  const activity=page.getByRole('log',{name:'Run activity history'});
   const readiness=activity.getByRole('listitem').filter({hasText:'source-review v3'});
   await expect(readiness.locator('.run-activity-type')).toHaveText('task.procedure.readiness_checked');
   await expect(readiness).toContainText('workspace.write_file@1, workspace.write');
@@ -192,7 +197,7 @@ test('reveals only bounded public results for completed tools in the activity ti
   await page.getByLabel('Workspace path').fill('C:\\fixture');
   await page.getByLabel('Objective',{exact:true}).fill(run.objective);
   await page.getByRole('button',{name:'Start objective'}).click();
-  const activity=page.getByRole('list',{name:'Run activity history'});
+  const activity=page.getByRole('log',{name:'Run activity history'});
   await expect(activity.getByRole('button',{name:'View saved result'})).toHaveCount(1);
   await expect(activity).not.toContainText('Saved fixture result');
   await activity.getByRole('button',{name:'View saved result'}).click();

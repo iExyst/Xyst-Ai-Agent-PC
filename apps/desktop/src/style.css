@@ -1250,6 +1250,7 @@ body{min-height:100vh;color:var(--text);background:radial-gradient(ellipse at 78
 .active-run-current-activity .eyebrow{margin:0 0 5px;color:#9cdeb5}
 .active-run-current-activity p:last-child{margin:0;color:#dbe9df;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
 .run-activity-timeline{display:grid;gap:0;padding:0;list-style:none;border:1px solid #262e2f;border-radius:11px;background:#101516;overflow:hidden}
+.run-activity-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.run-activity-heading h3{margin:0}.run-activity-heading label{display:inline-flex;align-items:center;gap:8px;color:#b9c8c3;font-size:12px}
 .run-activity-entry{display:grid;grid-template-columns:92px minmax(115px,190px) minmax(0,1fr);align-items:start;gap:12px;padding:11px 13px;border-bottom:1px solid #222b2c;font-size:12px;line-height:1.5}
 .run-activity-entry:last-child{border-bottom:0}
 .run-activity-entry time{color:#8e9c9c;font-variant-numeric:tabular-nums;white-space:nowrap}
