@@ -1,4 +1,4 @@
-import {useCallback,useEffect,useState} from 'react';
+import {useCallback,useEffect,useRef,useState} from 'react';
 import type {EngineClient,LocalFileRecord} from './api/client.ts';
 import {InlineConfirmation} from './InlineConfirmation.tsx';
 
@@ -14,6 +14,7 @@ export function FilesPanel({client}:{client:EngineClient}){
   const [status,setStatus]=useState('');
   const [deleteId,setDeleteId]=useState<string|null>(null);
   const [refresh,setRefresh]=useState(0);
+  const fileInput=useRef<HTMLInputElement>(null);
   const load=useCallback(async(signal?:AbortSignal)=>{
     setLoading(true);setError('');
     try{const result=await client.listLocalFiles(signal);if(!signal?.aborted)setFiles(result.data);}
@@ -51,7 +52,7 @@ export function FilesPanel({client}:{client:EngineClient}){
   return <section className="artifact-panel local-files-panel" aria-label="Local file library">
     <header><div><p className="eyebrow">STORED ON THIS COMPUTER</p><h2>File library</h2></div><span className="artifact-count">{files.length} / 32 files</span></header>
     <p>Keep reference documents here for use with compatible API requests. Files stay in this X.A.A. profile and its backups; up to 4 MiB each and 64 MiB total.</p>
-    <div className="local-files-toolbar"><label className="secondary-button local-file-picker">Add a file<input aria-label="Add a file" type="file" accept=".pdf,.docx,.xlsx,.csv,.txt,.md" disabled={busy||files.length>=32} onChange={event=>{void upload(event.currentTarget.files?.[0]);event.currentTarget.value='';}}/></label><span>{formatBytes(used)} / 64 MiB used</span><button type="button" className="secondary-button" disabled={loading||busy} onClick={()=>setRefresh(value=>value+1)}>Refresh</button></div>
+    <div className="local-files-toolbar"><button type="button" className="secondary-button" disabled={busy||files.length>=32} onClick={()=>fileInput.current?.click()}>Add a file</button><input ref={fileInput} aria-label="Choose a file to add" type="file" accept=".pdf,.docx,.xlsx,.csv,.txt,.md" hidden disabled={busy||files.length>=32} onChange={event=>{void upload(event.currentTarget.files?.[0]);event.currentTarget.value='';}}/><span>{formatBytes(used)} / 64 MiB used</span><button type="button" className="secondary-button" disabled={loading||busy} onClick={()=>setRefresh(value=>value+1)}>Refresh</button></div>
     {error&&<p className="error-message" role="alert">{error}</p>}{status&&<p role="status">{status}</p>}
     {loading?<p role="status">Loading stored files…</p>:files.length===0?<p>No files stored yet. Add a supported document to get started.</p>:<ul className="artifact-grid">{files.map(file=><li className="artifact-card" key={file.id}>
       <div className="artifact-card-top"><span className="artifact-file-icon" aria-hidden="true">▤</span><span className="artifact-kind">{file.purpose.replace('_',' ')}</span></div>

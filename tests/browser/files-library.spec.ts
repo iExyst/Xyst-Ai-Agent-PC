@@ -55,7 +55,7 @@ test('local file library uploads, downloads exact content, and confirms deletion
   expect(await (await import('node:fs/promises')).readFile(downloadedPath,'utf8')).toBe('hello');
 
   const fileChooser=page.waitForEvent('filechooser');
-  await library.getByLabel('Add a file').click();
+  await library.getByRole('button',{name:'Add a file'}).click();
   await (await fileChooser).setFiles({name:'reference.txt',mimeType:'text/plain',buffer:Buffer.from('reference doc')});
   await expect(library.getByRole('status')).toContainText('reference.txt was added');
   expect(uploadContentType).toMatch(/^multipart\/form-data;\s*boundary=/i);

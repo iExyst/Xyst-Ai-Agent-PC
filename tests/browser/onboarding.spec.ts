@@ -56,7 +56,8 @@ async function expectCompleteKeyboardTabOrder(page:Page,attempt=0){
       if(!element.dataset.keyboardFocusAudit){
         const next=Number(document.documentElement.dataset.keyboardFocusAuditNext??'0')+1;
         document.documentElement.dataset.keyboardFocusAuditNext=String(next);
-        element.dataset.keyboardFocusAudit=`keyboard-focus-late-${next}`;
+        const label=(element.getAttribute('aria-label')||element.textContent?.trim().replace(/\s+/g,' ').slice(0,28)||element.getAttribute('name')||'').replace(/[^a-z0-9 _-]/gi,'');
+        element.dataset.keyboardFocusAudit=`keyboard-focus-late-${next}-${element.tagName.toLowerCase()}-${label}`;
       }
       const style=getComputedStyle(element);
       const outline=style.outlineStyle!=='none'&&parseFloat(style.outlineWidth)>=3;
@@ -137,6 +138,7 @@ test('onboarding requires a real tool diagnostic and runs its demonstration in O
     if(request.method()==='OPTIONS')return route.fulfill({status:204,headers});
     const path=new URL(request.url()).pathname;
     if(path==='/runs'&&request.method()==='GET')return route.fulfill({json:{items:[],next_cursor:null},headers});
+    if(path==='/v1/files'&&request.method()==='GET')return route.fulfill({json:{object:'list',data:[],first_id:null,last_id:null,has_more:false},headers});
     if(path==='/models')return route.fulfill({json:[{id:'fixture/model'}],headers});
     if(path==='/providers/lm-studio/config'&&request.method()==='GET')return route.fulfill({json:{endpoint:'http://127.0.0.1:1234',selected_model:null},headers});
     if(path==='/providers/lm-studio/config'&&request.method()==='PUT')return route.fulfill({json:{endpoint:request.postDataJSON().endpoint,selected_model:null},headers});
@@ -282,6 +284,7 @@ test('onboarding requires a real tool diagnostic and runs its demonstration in O
   await page.keyboard.press('Enter');
   await expect(page.locator('#active-run')).toBeInViewport();
   await expect(page.getByRole('heading',{level:1})).toBeFocused();
+  await expect(page.getByRole('region',{name:'Local file library'}).getByRole('heading',{name:'File library'})).toBeVisible();
   expect(await visibleTextContrastFailures(page)).toEqual([]);
   expect(await interactiveNameFailures(page)).toEqual([]);
   await expectKeyboardCoverageWithExpandedDisclosures(page);
