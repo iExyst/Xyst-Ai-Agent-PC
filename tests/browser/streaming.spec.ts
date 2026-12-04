@@ -29,10 +29,11 @@ for(const reconnect of [false,true])test(reconnect?'interrupted stream resumes i
       const stale=`id: 3\nevent: run_event\ndata: ${JSON.stringify({sequence:3,event_type:'model.delta',payload:{inference_id:'old-attempt',text:'Stale streamed text'},created_at:'2026-11-03T00:00:00Z'})}\n\n`;
       const partial=`id: 4\nevent: run_event\ndata: ${JSON.stringify({sequence:4,event_type:'model.delta',payload:{inference_id:'attempt',text:'Unfinished streamed text'},created_at:'2026-11-03T00:00:00Z'})}\n\n`;
       const final=`id: 5\nevent: run_event\ndata: ${JSON.stringify({sequence:5,event_type:'model.message',payload:{inference_id:'attempt',message:{content:'Recovered saved answer'}},created_at:'2026-11-03T00:00:01Z'})}\n\n`;
+      const staleFinal=`id: 6\nevent: run_event\ndata: ${JSON.stringify({sequence:6,event_type:'model.message',payload:{inference_id:'old-attempt',message:{content:'Stale final answer'}},created_at:'2026-11-03T00:00:02Z'})}\n\n`;
       if(!reconnect)runState='paused';
       const history=started+stateChanged+stale+partial;
       const body=reconnect
-        ? cursors.length===1?history+'id: 5\nevent: run_event\ndata: {':final+'event: done\ndata: {}\n\n'
+        ? cursors.length===1?history+'id: 5\nevent: run_event\ndata: {':final+staleFinal+'event: done\ndata: {}\n\n'
         : history+'event: done\ndata: {}\n\n';
       return route.fulfill({headers,contentType:'text/event-stream',body});
     }
@@ -55,6 +56,7 @@ for(const reconnect of [false,true])test(reconnect?'interrupted stream resumes i
     await expect(runStatus).toHaveText('Run status: Running');
     await expect(page.getByRole('heading',{name:'Candidate answer',exact:true})).toBeVisible();
     await expect(page.getByText('Recovered saved answer',{exact:true})).toBeVisible();
+    await expect(page.getByText('Stale final answer',{exact:true})).toHaveCount(0);
     await expect(page.getByRole('heading',{name:'Unverified partial response',exact:true})).toHaveCount(0);
     await expect(page.getByText('Stale streamed text',{exact:true})).toHaveCount(0);
     expect(cursors).toEqual(['0','4']);

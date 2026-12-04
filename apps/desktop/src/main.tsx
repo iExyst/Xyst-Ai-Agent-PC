@@ -440,7 +440,7 @@ function App() {
         const description = procedureReadiness ?? (event.event_type === 'run.state_changed' ? `Run is ${String(event.payload.to).replaceAll('_', ' ')}${reason ? `. ${reason}` : ''}` : event.event_type === 'context.admission_failed' ? `${labels[event.event_type]}${counterCode}` : (labels[event.event_type] ?? 'Progress saved'));
         setActivity(items => [...items.slice(-199), {...event,description}]);
         if(event.event_type==='procedure.draft_created')setSkillsRefresh(value=>value+1);
-        if (event.event_type === 'model.message') {
+        if (event.event_type === 'model.message'&&typeof event.payload.inference_id==='string'&&event.payload.inference_id===activeInferenceId) {
           setPartial('');
           const message = event.payload.message;
           if (message && typeof message === 'object' && 'content' in message && typeof message.content === 'string') {setAnswer(message.content);sharedAnswer=message.content;await saveSharedTurn();}
