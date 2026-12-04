@@ -48,7 +48,7 @@ permissions:
 
 jobs:
   windows-migration-acceptance:
-    if: github.event_name == 'workflow_dispatch' && inputs.acceptance == 'windows-migration'
+    if: github.event_name == 'workflow_dispatch' && (inputs.acceptance == 'all' || inputs.acceptance == 'windows-migration')
     runs-on: windows-latest
     timeout-minutes: 40
     env:
@@ -103,7 +103,7 @@ jobs:
           include-hidden-files: true
 
   windows:
-    if: github.event_name != 'workflow_dispatch' || inputs.acceptance == 'source'
+    if: github.event_name != 'workflow_dispatch' || inputs.acceptance == 'all' || inputs.acceptance == 'source'
     runs-on: windows-latest
     env:
       UV_CACHE_DIR: .uv-cache
@@ -916,7 +916,7 @@ jobs:
           retention-days: 90
 
   wsl-procedure-acceptance:
-    if: github.event_name == 'workflow_dispatch' && (inputs.acceptance == 'wsl-workspace-slice' || inputs.acceptance == 'wsl-node' || inputs.acceptance == 'wsl-python' || inputs.acceptance == 'wsl-specialist-profile' || inputs.acceptance == 'wsl-procedure-credentials' || inputs.acceptance == 'wsl-specialist-credentials' || inputs.acceptance == 'wsl-ntfy-service')
+    if: github.event_name == 'workflow_dispatch' && (inputs.acceptance == 'all' || inputs.acceptance == 'wsl-workspace-slice' || inputs.acceptance == 'wsl-node' || inputs.acceptance == 'wsl-python' || inputs.acceptance == 'wsl-specialist-profile' || inputs.acceptance == 'wsl-procedure-credentials' || inputs.acceptance == 'wsl-specialist-credentials' || inputs.acceptance == 'wsl-ntfy-service')
     runs-on: windows-latest
     timeout-minutes: 35
     env:
@@ -953,7 +953,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Ubuntu 24.04 systemd is not running as PID 1 under WSL.' }
         timeout-minutes: 12
       - name: Install the verified PowerShell runtime for script acceptance
-        if: inputs.acceptance == 'wsl-specialist-profile'
+        if: inputs.acceptance == 'all' || inputs.acceptance == 'wsl-specialist-profile'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -969,15 +969,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'PowerShell did not start in the Ubuntu 24.04 WSL distribution.' }
         timeout-minutes: 5
       - name: Verify the Phase 3 workspace slice through WSL
-        if: inputs.acceptance == 'wsl-workspace-slice'
+        if: inputs.acceptance == 'all' || inputs.acceptance == 'wsl-workspace-slice'
         run: uv run python scripts/workspace_vertical_slice_diagnostic.py --backend wsl-bubblewrap-v1 --distribution Ubuntu-24.04 --root .acceptance/workspace-vertical-slice-${{ github.run_id }}
         timeout-minutes: 8
       - name: Verify protected ntfy service interoperability through WSL
-        if: inputs.acceptance == 'wsl-ntfy-service'
+        if: inputs.acceptance == 'all' || inputs.acceptance == 'wsl-ntfy-service'
         run: uv run python scripts/ntfy_live_service_acceptance.py --distro Ubuntu-24.04 --report .acceptance/ntfy-live-service-${{ github.run_id }}/report.json
         timeout-minutes: 12
       - uses: actions/upload-artifact@v4
-        if: always() && inputs.acceptance == 'wsl-ntfy-service'
+        if: always() && (inputs.acceptance == 'all' || inputs.acceptance == 'wsl-ntfy-service')
         with:
           name: ntfy-live-service-${{ github.run_id }}
           path: .acceptance/ntfy-live-service-${{ github.run_id }}/report.json
@@ -985,7 +985,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 90
       - uses: actions/upload-artifact@v4
-        if: always() && inputs.acceptance == 'wsl-workspace-slice'
+        if: always() && (inputs.acceptance == 'all' || inputs.acceptance == 'wsl-workspace-slice')
         with:
           name: workspace-vertical-slice-${{ github.run_id }}
           path: .acceptance/workspace-vertical-slice-${{ github.run_id }}/report.json
@@ -993,7 +993,7 @@ jobs:
           if-no-files-found: error
           retention-days: 90
       - name: Verify offline Node procedure environments through WSL
-        if: inputs.acceptance == 'wsl-node'
+        if: inputs.acceptance == 'all' || inputs.acceptance == 'wsl-node'
         run: uv run python scripts/wsl_node_environment_acceptance.py --distribution Ubuntu-24.04 --report .acceptance/wsl-node-environment-${{ github.run_id }}/report.json
         timeout-minutes: 18
       - uses: actions/upload-artifact@v4
@@ -1005,11 +1005,11 @@ jobs:
           if-no-files-found: warn
           retention-days: 90
       - name: Verify offline Python procedure environments through WSL
-        if: inputs.acceptance == 'wsl-python'
+        if: inputs.acceptance == 'all' || inputs.acceptance == 'wsl-python'
         run: uv run python scripts/wsl_procedure_environment_acceptance.py --distribution Ubuntu-24.04 --report .acceptance/wsl-python-environment-${{ github.run_id }}/report.json
         timeout-minutes: 18
       - uses: actions/upload-artifact@v4
-        if: always() && inputs.acceptance == 'wsl-python'
+        if: always() && (inputs.acceptance == 'all' || inputs.acceptance == 'wsl-python')
         with:
           name: wsl-python-environment-${{ github.run_id }}
           path: .acceptance/wsl-python-environment-${{ github.run_id }}/report.json
@@ -1017,27 +1017,27 @@ jobs:
           if-no-files-found: warn
           retention-days: 90
       - name: Verify selected specialist procedure scripts through WSL
-        if: inputs.acceptance == 'wsl-specialist-profile'
+        if: inputs.acceptance == 'all' || inputs.acceptance == 'wsl-specialist-profile'
         run: uv run python scripts/selected_skill_specialist_diagnostic.py --distribution Ubuntu-24.04 --report-root .acceptance/selected-specialist-profile-script-${{ github.run_id }}
         timeout-minutes: 12
       - name: Verify selected parent procedure scripts through WSL
-        if: inputs.acceptance == 'wsl-specialist-profile'
+        if: inputs.acceptance == 'all' || inputs.acceptance == 'wsl-specialist-profile'
         run: uv run python scripts/selected_skill_script_diagnostic.py --distribution Ubuntu-24.04 --report-root .acceptance/selected-parent-profile-script-${{ github.run_id }}
         timeout-minutes: 8
       - name: Verify specialist profile dependency environments through WSL
-        if: inputs.acceptance == 'wsl-specialist-profile'
+        if: inputs.acceptance == 'all' || inputs.acceptance == 'wsl-specialist-profile'
         run: uv run python scripts/specialist_dependency_environment_diagnostic.py --distribution Ubuntu-24.04 --report-root .acceptance/specialist-dependency-environment-${{ github.run_id }}
         timeout-minutes: 12
       - name: Verify owner-approved procedure credential delivery and output suppression
-        if: inputs.acceptance == 'wsl-procedure-credentials'
+        if: inputs.acceptance == 'all' || inputs.acceptance == 'wsl-procedure-credentials'
         run: uv run python scripts/wsl_procedure_credential_acceptance.py --distribution Ubuntu-24.04 --report .acceptance/wsl-procedure-credentials-${{ github.run_id }}/report.json
         timeout-minutes: 10
       - name: Verify specialist procedure credential delivery and output suppression
-        if: inputs.acceptance == 'wsl-specialist-credentials'
+        if: inputs.acceptance == 'all' || inputs.acceptance == 'wsl-specialist-credentials'
         run: uv run python scripts/wsl_specialist_credential_acceptance.py --distribution Ubuntu-24.04 --report .acceptance/wsl-specialist-credentials-${{ github.run_id }}/report.json
         timeout-minutes: 10
       - uses: actions/upload-artifact@v4
-        if: always() && inputs.acceptance == 'wsl-specialist-profile'
+        if: always() && (inputs.acceptance == 'all' || inputs.acceptance == 'wsl-specialist-profile')
         with:
           name: selected-specialist-profile-script-${{ github.run_id }}
           path: |
@@ -1048,7 +1048,7 @@ jobs:
           retention-days: 90
 
       - uses: actions/upload-artifact@v4
-        if: always() && inputs.acceptance == 'wsl-procedure-credentials'
+        if: always() && (inputs.acceptance == 'all' || inputs.acceptance == 'wsl-procedure-credentials')
         with:
           name: wsl-procedure-credentials-${{ github.run_id }}
           path: .acceptance/wsl-procedure-credentials-${{ github.run_id }}/report.json
@@ -1056,7 +1056,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 90
       - uses: actions/upload-artifact@v4
-        if: always() && inputs.acceptance == 'wsl-specialist-credentials'
+        if: always() && (inputs.acceptance == 'all' || inputs.acceptance == 'wsl-specialist-credentials')
         with:
           name: wsl-specialist-credentials-${{ github.run_id }}
           path: .acceptance/wsl-specialist-credentials-${{ github.run_id }}/report.json
@@ -1064,7 +1064,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 90
       - uses: actions/upload-artifact@v4
-        if: always() && inputs.acceptance == 'wsl-specialist-profile'
+        if: always() && (inputs.acceptance == 'all' || inputs.acceptance == 'wsl-specialist-profile')
         with:
           name: specialist-dependency-environment-${{ github.run_id }}
           path: .acceptance/specialist-dependency-environment-${{ github.run_id }}/
@@ -1073,7 +1073,7 @@ jobs:
           retention-days: 90
 
   docker-local-acceptance:
-    if: github.event_name == 'workflow_dispatch' && inputs.acceptance == 'docker-local'
+    if: github.event_name == 'workflow_dispatch' && (inputs.acceptance == 'all' || inputs.acceptance == 'docker-local')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
