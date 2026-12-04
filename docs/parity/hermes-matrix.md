@@ -1,6 +1,10 @@
+# Interactive terminal command-output verification (2026-12-04)
+
+The CLI consumes `execution.output.delta` only when its durable event trust label is `untrusted_command_output`, decodes split UTF-8 correctly, separates stdout and stderr, escapes terminal-control/format characters, caps output at 1 MiB per execution stream, and flushes pending text on completion. Local CLI coverage passes (**8 tests**). Exact-head Windows source run [47268654738](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47268654738) passed **2,046 tests, 51 skipped** on `62eb1fe229c7fb85a3168ef53b4a4f4980079712`; exact-head installer run [47268676678](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47268676678) passed packaged Windows lifecycle acceptance. The matching unsigned setup is 80,423,000 bytes, SHA-256 `a5602c95a61dbe1fe984e59928e72117570a14e1b3c221707be589526b92857e`, [artifact 15810779895](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47268676678/artifacts/15810779895). This verifies a bounded CLI output slice; terminal parity remains broader than this behavior.
+
 # Stream tool output in the interactive CLI (2026-12-04)
 
-The interactive terminal row now covers live authenticated command output alongside model deltas. The CLI decodes durable stdout/stderr event frames incrementally, labels and sanitizes them as untrusted, enforces a 1 MiB per-stream bound, and retains sequence-cursor reconnect behavior. All eight CLI unit tests, Ruff, strict CLI Pyright, and diff checks pass locally; hosted source CI is pending. This closes a terminal output visibility slice only and does not establish full Hermes TUI parity.
+The interactive terminal row now covers live authenticated command output alongside model deltas. The CLI decodes durable stdout/stderr event frames incrementally, labels and sanitizes them as untrusted, enforces a 1 MiB per-stream bound, and retains sequence-cursor reconnect behavior. All eight CLI unit tests, Ruff, formatting, and strict CLI Pyright pass locally; exact-head Windows source and installer verification is recorded above. This closes a terminal output visibility slice only and does not establish full Hermes TUI parity.
 
 # Verify current desktop in the Windows installer (2026-12-04)
 
