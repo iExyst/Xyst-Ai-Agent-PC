@@ -10,9 +10,18 @@ function availableTimeZones():string[] {
 }
 const TIME_ZONES=availableTimeZones();
 
-function localDateTime(value:Date) {
+function localDateTime(value:Date,includeSeconds=false) {
   const pad=(part:number)=>String(part).padStart(2,'0');
-  return `${value.getFullYear()}-${pad(value.getMonth()+1)}-${pad(value.getDate())}T${pad(value.getHours())}:${pad(value.getMinutes())}`;
+  const minuteValue=`${value.getFullYear()}-${pad(value.getMonth()+1)}-${pad(value.getDate())}T${pad(value.getHours())}:${pad(value.getMinutes())}`;
+  return includeSeconds?`${minuteValue}:${pad(value.getSeconds())}`:minuteValue;
+}
+
+function cronUsesSeconds(value:string) {return value.trim().split(/\s+/).length===6;}
+
+function localDateTimePrecision(value:string,includeSeconds:boolean) {
+  const minuteValue=value.slice(0,16);
+  if(!includeSeconds)return minuteValue;
+  return value.length>=19?value.slice(0,19):`${minuteValue}:00`;
 }
 
 function nextQuarterHour(value:string) {
@@ -27,11 +36,11 @@ function nextQuarterHour(value:string) {
 
 function formatLocalSchedule(value:unknown,timezone:string):string {
   if(typeof value!=='string'||!value)return 'Not scheduled';
-  const match=/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(value);
+  const match=/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/.exec(value);
   if(!match)return value;
-  const [,year,month,day,hour,minute]=match;
-  const localWallTime=new Date(Date.UTC(Number(year),Number(month)-1,Number(day),Number(hour),Number(minute)));
-  try{return new Intl.DateTimeFormat(undefined,{timeZone:'UTC',weekday:'short',month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'}).format(localWallTime);}
+  const [,year,month,day,hour,minute,second]=match;
+  const localWallTime=new Date(Date.UTC(Number(year),Number(month)-1,Number(day),Number(hour),Number(minute),Number(second??0)));
+  try{return new Intl.DateTimeFormat(undefined,{timeZone:'UTC',weekday:'short',month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit',...(second?{second:'2-digit'}:{})}).format(localWallTime);}
   catch{return `${value} (${timezone})`;}
 }
 
@@ -63,6 +72,7 @@ export function AutomationsPanel({client,model,workspace}:{client:EngineClient;m
   const [startAt,setStartAt]=useState(()=>localDateTime(new Date(Date.now()+15*60_000)));
   const [frequency,setFrequency]=useState<'once'|'daily'|'weekly'|'cron'>('once');
   const [cronExpression,setCronExpression]=useState('*/15 * * * *');
+  const secondsCron=frequency==='cron'&&cronUsesSeconds(cronExpression);
   const [timezone,setTimezone]=useState(()=>Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC');
   const [missedRunPolicy,setMissedRunPolicy]=useState<'skip'|'run_once'>('skip');
   const [authorizedWorkspaceWrites,setAuthorizedWorkspaceWrites]=useState(false);
@@ -163,19 +173,19 @@ export function AutomationsPanel({client,model,workspace}:{client:EngineClient;m
     <label className="procedure-permission"><input type="checkbox" checked={authorizedWorkspaceWrites} disabled={busy||!workspace} onChange={event=>setAuthorizedWorkspaceWrites(event.target.checked)}/>Authorize recurring file changes in this workspace</label>
     <p>This grants scheduled runs file creation, edits, and reviewed deletions within the selected workspace. It does not grant command execution or writes to web sites, channels, or MCP servers. Leave this off for read-only schedules.</p>
     <label htmlFor="schedule-start">First occurrence (local time)</label>
-    <input id="schedule-start" type="datetime-local" value={startAt} onChange={event=>setStartAt(event.target.value)} disabled={busy}/>
+    <input id="schedule-start" type="datetime-local" step={secondsCron?1:60} value={localDateTimePrecision(startAt,secondsCron)} onChange={event=>setStartAt(event.target.value)} disabled={busy}/>
     <label htmlFor="schedule-timezone">Timezone (IANA)</label>
     <input id="schedule-timezone" list="schedule-timezone-options" value={timezone} onChange={event=>setTimezone(event.target.value)} disabled={busy}/>
     <datalist id="schedule-timezone-options">{[...new Set([timezone,...TIME_ZONES])].map(zone=><option key={zone} value={zone}/>)}</datalist>
     <p>Choose a named timezone for the run and its daylight-saving rules. Start times are interpreted as wall time in this zone.</p>
     <label htmlFor="schedule-frequency">Repeat</label>
-    <select id="schedule-frequency" value={frequency} onChange={event=>{const value=event.target.value as 'once'|'daily'|'weekly'|'cron';setFrequency(value);if(value==='cron')setStartAt(current=>nextQuarterHour(current));}} disabled={busy}>
+    <select id="schedule-frequency" value={frequency} onChange={event=>{const value=event.target.value as 'once'|'daily'|'weekly'|'cron';setFrequency(value);if(value==='cron')setStartAt(current=>nextQuarterHour(current.slice(0,16)));}} disabled={busy}>
       <option value="once">Once</option><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="cron">Custom cron</option>
     </select>
     {frequency==='cron'&&<>
       <label htmlFor="schedule-cron-expression">Cron expression</label>
-      <input id="schedule-cron-expression" value={cronExpression} onChange={event=>setCronExpression(event.target.value)} maxLength={128} required disabled={busy}/>
-      <p>Use five fields (minute hour day month weekday), such as <code>*/15 * * * *</code>. The first occurrence must match the expression in the selected timezone; changing the expression may require changing the first occurrence.</p>
+      <input id="schedule-cron-expression" value={cronExpression} onChange={event=>{const value=event.target.value;setCronExpression(value);setStartAt(current=>localDateTimePrecision(current,cronUsesSeconds(value)));}} maxLength={128} required disabled={busy}/>
+      <p>Use five fields (minute hour day month weekday), such as <code>*/15 * * * *</code>, or six fields with seconds last, such as <code>* * * * * */2</code>. The first occurrence must match the expression in the selected timezone; for six fields, choose the seconds in the first-occurrence picker too.</p>
     </>}
     <label htmlFor="schedule-missed">If the engine was closed at the scheduled time</label>
     <select id="schedule-missed" value={missedRunPolicy} onChange={event=>setMissedRunPolicy(event.target.value as 'skip'|'run_once')} disabled={busy}>
