@@ -10,6 +10,8 @@ from typing import Any
 from fastapi.testclient import TestClient
 from PIL import Image
 from pydantic import SecretStr
+from pypdf import PdfWriter
+from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 from xaa.api.app import create_app
 from xaa.channels.api_server import stream_text_for_inference
 from xaa.providers.lm_studio import LMStudioProvider, ModelCapabilities, ModelInfo
@@ -107,6 +109,28 @@ def png_data_url(*, noisy: bool = False) -> str:
     return "data:image/png;base64," + base64.b64encode(output.getvalue()).decode("ascii")
 
 
+def pdf_data_url() -> tuple[bytes, str]:
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=612, height=792)
+    font = DictionaryObject(
+        {
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/Type1"),
+            NameObject("/BaseFont"): NameObject("/Helvetica"),
+        }
+    )
+    page[NameObject("/Resources")] = DictionaryObject(
+        {NameObject("/Font"): DictionaryObject({NameObject("/F1"): writer._add_object(font)})}
+    )
+    stream = DecodedStreamObject()
+    stream.set_data(b"BT /F1 12 Tf 72 720 Td (PDF fixture text) Tj ET")
+    page[NameObject("/Contents")] = writer._add_object(stream)
+    output = BytesIO()
+    writer.write(output)
+    content = output.getvalue()
+    return content, "data:application/pdf;base64," + base64.b64encode(content).decode("ascii")
+
+
 def test_openai_chat_completion_runs_through_durable_coordinator(
     workspace_tmp_path: Path,
 ) -> None:
@@ -180,6 +204,121 @@ def test_openai_chat_completion_accepts_one_bounded_inline_image(
             "Describe this picture.\n[One image was attached and is not retained in session text.]"
         )
         assert image not in session["messages"][0]["content"]
+
+
+def test_openai_chat_completion_accepts_one_inline_pdf_without_persisting_base64(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-pdf.sqlite3")
+    app = create_app(VisionFixtureProvider(), SecretStr(TOKEN), store=store)
+    content, data_url = pdf_data_url()
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/chat/completions",
+            headers={**HEADERS, "X-Hermes-Session-Id": "pdf-session"},
+            json={
+                "model": "fixture/model",
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": "Summarize this PDF."},
+                            {
+                                "type": "file",
+                                "file": {"filename": "report.pdf", "file_data": data_url},
+                            },
+                        ],
+                    }
+                ],
+            },
+        )
+        assert response.status_code == 200, response.text
+        run_id = response.json()["id"].removeprefix("chatcmpl-")
+        run = store.get_run(run_id)
+        assert run is not None
+        assert store.document_attachment(run_id) == (content, "application/pdf", "report.pdf")
+        assert data_url not in run["objective"]
+        assert "PDF is attached separately for untrusted reference" in run["objective"]
+        session_id = "api-" + hashlib.sha256(b"pdf-session").hexdigest()[:60]
+        session = CLIChatStore(store).get(session_id)
+        assert session is not None
+        assert session["messages"][0]["content"] == (
+            "Summarize this PDF.\n[One PDF was attached and is not retained in session text.]"
+        )
+        assert data_url not in session["messages"][0]["content"]
+
+
+def test_openai_chat_completion_rejects_non_pdf_and_remote_file_inputs(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-pdf-reject.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    _, pdf = pdf_data_url()
+    non_pdf = "data:text/plain;base64," + base64.b64encode(b"not a PDF").decode("ascii")
+    with TestClient(app) as client:
+        responses = [
+            client.post(
+                "/v1/chat/completions",
+                headers=HEADERS,
+                json={
+                    "model": "fixture/model",
+                    "messages": [
+                        {
+                            "role": "user",
+                            "content": [
+                                {
+                                    "type": "file",
+                                    "file": {"filename": "report.txt", "file_data": non_pdf},
+                                }
+                            ],
+                        }
+                    ],
+                },
+            ),
+            client.post(
+                "/v1/chat/completions",
+                headers=HEADERS,
+                json={
+                    "model": "fixture/model",
+                    "messages": [
+                        {
+                            "role": "user",
+                            "content": [
+                                {
+                                    "type": "file",
+                                    "file": {
+                                        "filename": "report.pdf",
+                                        "file_data": "https://example.com/report.pdf",
+                                    },
+                                }
+                            ],
+                        }
+                    ],
+                },
+            ),
+            client.post(
+                "/v1/chat/completions",
+                headers=HEADERS,
+                json={
+                    "model": "fixture/model",
+                    "messages": [
+                        {
+                            "role": "user",
+                            "content": [
+                                {
+                                    "type": "file",
+                                    "file": {"filename": "report.pdf", "file_data": pdf},
+                                }
+                            ],
+                        },
+                        {"role": "user", "content": "Follow up."},
+                    ],
+                },
+            ),
+        ]
+        assert all(response.status_code == 400 for response in responses)
+        with store.connection() as connection:
+            assert connection.execute("SELECT count(*) FROM runs").fetchone()[0] == 0
 
 
 def test_openai_chat_completion_rejects_remote_and_unscoped_images(

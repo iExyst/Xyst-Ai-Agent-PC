@@ -19088,6 +19088,45 @@
                                     ],
                                     "title": "ChatImagePart",
                                     "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "file": {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "file_data": {
+                                            "maxLength": 5600000,
+                                            "minLength": 1,
+                                            "title": "File Data",
+                                            "type": "string"
+                                          },
+                                          "filename": {
+                                            "maxLength": 255,
+                                            "minLength": 1,
+                                            "title": "Filename",
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "filename",
+                                          "file_data"
+                                        ],
+                                        "title": "ChatFile",
+                                        "type": "object"
+                                      },
+                                      "type": {
+                                        "const": "file",
+                                        "title": "Type",
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "type",
+                                      "file"
+                                    ],
+                                    "title": "ChatFilePart",
+                                    "type": "object"
                                   }
                                 ]
                               },

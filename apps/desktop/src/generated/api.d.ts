@@ -12437,6 +12437,19 @@ export interface operations {
                              * @constant
                              */
                             type: "image_url";
+                        } | {
+                            /** ChatFile */
+                            file: {
+                                /** File Data */
+                                file_data: string;
+                                /** Filename */
+                                filename: string;
+                            };
+                            /**
+                             * Type
+                             * @constant
+                             */
+                            type: "file";
                         })[];
                         /**
                          * Role

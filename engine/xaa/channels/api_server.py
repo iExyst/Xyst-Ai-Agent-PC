@@ -9,7 +9,7 @@ from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
-MAX_OPENAI_REQUEST_BYTES = 5 * 1024 * 1024
+MAX_CHAT_COMPLETION_REQUEST_BYTES = 6 * 1024 * 1024
 MAX_RESPONSES_REQUEST_BYTES = 6 * 1024 * 1024
 MAX_RESPONSES_FILE_BYTES = 4 * 1024 * 1024
 RESPONSES_FILE_MEDIA_TYPES = frozenset(
@@ -57,6 +57,36 @@ class ChatImagePart(BaseModel):
 
     type: Literal["image_url"]
     image_url: ChatImageURL
+
+
+class ChatFile(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    filename: str = Field(min_length=1, max_length=255)
+    file_data: str = Field(min_length=1, max_length=5_600_000)
+
+    @field_validator("filename")
+    @classmethod
+    def valid_filename(cls, value: str) -> str:
+        ResponsesFilePart.valid_filename(value)
+        if not value.lower().endswith(".pdf"):
+            raise ValueError("Chat Completions accepts only PDF filenames.")
+        return value
+
+    @field_validator("file_data")
+    @classmethod
+    def inline_pdf_only(cls, value: str) -> str:
+        ResponsesFilePart.inline_document_only(value)
+        if not value.startswith("data:application/pdf;base64,"):
+            raise ValueError("Chat Completions accepts only inline PDF files.")
+        return value
+
+
+class ChatFilePart(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    type: Literal["file"]
+    file: ChatFile
 
 
 class ResponsesTextPart(BaseModel):
@@ -137,7 +167,7 @@ class ResponsesMessage(BaseModel):
             or isinstance(part, (ResponsesImagePart, ResponsesFilePart))
             for part in self.content
         ):
-            raise ValueError("Message content must contain text or one image.")
+            raise ValueError("Message content must contain text or one attachment.")
         return self
 
     @property
@@ -173,7 +203,7 @@ class ResponsesMessage(BaseModel):
     def to_chat_message(self) -> ChatMessage:
         if isinstance(self.content, str):
             return ChatMessage(role=self.role, content=self.content)
-        parts: list[ChatTextPart | ChatImagePart] = []
+        parts: list[ChatTextPart | ChatImagePart | ChatFilePart] = []
         for part in self.content:
             if isinstance(part, ResponsesTextPart):
                 parts.append(ChatTextPart(type="text", text=part.text))
@@ -198,7 +228,9 @@ class ChatMessage(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     role: Literal["system", "developer", "user", "assistant"]
-    content: str | list[ChatTextPart | ChatImagePart] = Field(min_length=1, max_length=32_000)
+    content: str | list[ChatTextPart | ChatImagePart | ChatFilePart] = Field(
+        min_length=1, max_length=32_000
+    )
 
     @model_validator(mode="after")
     def valid_content(self) -> ChatMessage:
@@ -208,10 +240,10 @@ class ChatMessage(BaseModel):
             raise ValueError("A message may contain at most 50 content parts.")
         if not any(
             (isinstance(part, ChatTextPart) and part.text.strip())
-            or isinstance(part, ChatImagePart)
+            or isinstance(part, (ChatImagePart, ChatFilePart))
             for part in self.content
         ):
-            raise ValueError("Message content must contain text or one image.")
+            raise ValueError("Message content must contain text or one attachment.")
         return self
 
     @property
@@ -226,6 +258,22 @@ class ChatMessage(BaseModel):
             return None
         return next(
             (part.image_url.url for part in self.content if isinstance(part, ChatImagePart)), None
+        )
+
+    @property
+    def document_data_url(self) -> str | None:
+        if isinstance(self.content, str):
+            return None
+        return next(
+            (part.file.file_data for part in self.content if isinstance(part, ChatFilePart)), None
+        )
+
+    @property
+    def document_filename(self) -> str | None:
+        if isinstance(self.content, str):
+            return None
+        return next(
+            (part.file.filename for part in self.content if isinstance(part, ChatFilePart)), None
         )
 
 
@@ -252,19 +300,19 @@ class ChatCompletionRequest(BaseModel):
             raise ValueError("set only one of max_tokens or max_completion_tokens")
         if self.messages[-1].role != "user":
             raise ValueError("the final message must have role 'user'")
-        image_parts = [
+        attachment_parts = [
             (index, part)
             for index, message in enumerate(self.messages)
             if isinstance(message.content, list)
             for part in message.content
-            if isinstance(part, ChatImagePart)
+            if isinstance(part, (ChatImagePart, ChatFilePart))
         ]
-        if image_parts and (
-            len(image_parts) != 1
-            or image_parts[0][0] != len(self.messages) - 1
-            or self.messages[image_parts[0][0]].role != "user"
+        if attachment_parts and (
+            len(attachment_parts) != 1
+            or attachment_parts[0][0] != len(self.messages) - 1
+            or self.messages[attachment_parts[0][0]].role != "user"
         ):
-            raise ValueError("Attach one image only to the final user message.")
+            raise ValueError("Attach one image or PDF only to the final user message.")
         if sum(len(message.text_content.encode("utf-8")) for message in self.messages) > 96_000:
             raise ValueError("combined message content exceeds 96,000 UTF-8 bytes")
         return self
@@ -284,6 +332,10 @@ class ChatCompletionRequest(BaseModel):
             messages[-1]["content"] = (
                 f"{current_text}\n{image_note}" if current_text else image_note
             )
+        if self.document_data_url is not None:
+            file_note = "[One PDF is attached separately for untrusted reference.]"
+            current_text = messages[-1]["content"]
+            messages[-1]["content"] = f"{current_text}\n{file_note}" if current_text else file_note
         transcript = json.dumps(
             messages,
             ensure_ascii=False,
@@ -303,6 +355,20 @@ class ChatCompletionRequest(BaseModel):
     def image_data_url(self) -> str | None:
         return next(
             (message.image_data_url for message in self.messages if message.image_data_url), None
+        )
+
+    @property
+    def document_data_url(self) -> str | None:
+        return next(
+            (message.document_data_url for message in self.messages if message.document_data_url),
+            None,
+        )
+
+    @property
+    def document_filename(self) -> str | None:
+        return next(
+            (message.document_filename for message in self.messages if message.document_filename),
+            None,
         )
 
 

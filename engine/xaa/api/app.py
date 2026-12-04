@@ -94,7 +94,7 @@ from xaa.channels.a2a_outbound import (
 )
 from xaa.channels.a2a_push import A2APushService
 from xaa.channels.api_server import (
-    MAX_OPENAI_REQUEST_BYTES,
+    MAX_CHAT_COMPLETION_REQUEST_BYTES,
     MAX_RESPONSES_REQUEST_BYTES,
     ChatMessage,
     chat_completion_json_schema,
@@ -8439,9 +8439,9 @@ def create_app(
             raw = bytearray()
             async for chunk in request.stream():
                 raw.extend(chunk)
-                if len(raw) > MAX_OPENAI_REQUEST_BYTES:
+                if len(raw) > MAX_CHAT_COMPLETION_REQUEST_BYTES:
                     return JSONResponse(
-                        openai_error("Request body exceeds 5 MiB.", "body_too_large"), 413
+                        openai_error("Request body exceeds 6 MiB.", "body_too_large"), 413
                     )
         except (OSError, RuntimeError):
             return JSONResponse(
@@ -8478,6 +8478,12 @@ def create_app(
                 f"{session_user_message}\n[One image was attached and is not retained in session text.]"
                 if session_user_message
                 else "[One image was attached and is not retained in session text.]"
+            )
+        if parsed.document_data_url is not None:
+            session_user_message = (
+                f"{session_user_message}\n[One PDF was attached and is not retained in session text.]"
+                if session_user_message
+                else "[One PDF was attached and is not retained in session text.]"
             )
         if external_session_id is not None:
             if not 1 <= len(external_session_id) <= 256 or any(
@@ -8546,6 +8552,8 @@ def create_app(
             payload = CreateRunRequest(
                 objective=parsed.coordinator_objective(),
                 image=parsed.image_data_url,
+                document=parsed.document_data_url,
+                document_filename=parsed.document_filename,
                 model=parsed.model,
                 mode="observe",
                 max_output_tokens=parsed.output_limit,
