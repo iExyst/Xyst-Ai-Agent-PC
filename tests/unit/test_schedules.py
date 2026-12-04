@@ -1322,7 +1322,7 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
                 "name": "Finite status",
                 "schedule": "0 9 * * *",
                 "prompt": "Summarize once.",
-                "repeat": 1,
+                "repeat": "1x",
             },
         )
         assert finite.status_code == 201, finite.text
@@ -1425,6 +1425,25 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
         patched_repeat = client.patch(f"/api/jobs/{job_id}", headers=HEADERS, json={"repeat": 3})
         assert patched_repeat.status_code == 200
         assert patched_repeat.json()["job"]["repeat"] == {"times": 3, "completed": 0}
+        once_repeat = client.patch(f"/api/jobs/{job_id}", headers=HEADERS, json={"repeat": "once"})
+        assert once_repeat.status_code == 200
+        assert once_repeat.json()["job"]["repeat"] == {"times": 1, "completed": 0}
+        numeric_string_repeat = client.patch(
+            f"/api/jobs/{job_id}", headers=HEADERS, json={"repeat": "2"}
+        )
+        assert numeric_string_repeat.status_code == 200
+        assert numeric_string_repeat.json()["job"]["repeat"] == {"times": 2, "completed": 0}
+        forever_repeat = client.patch(
+            f"/api/jobs/{job_id}", headers=HEADERS, json={"repeat": "infinite"}
+        )
+        assert forever_repeat.status_code == 200
+        assert forever_repeat.json()["job"]["repeat"] == {"times": None, "completed": 0}
+        invalid_repeat = client.patch(
+            f"/api/jobs/{job_id}", headers=HEADERS, json={"repeat": "sometimes"}
+        )
+        assert invalid_repeat.status_code == 422
+        boolean_repeat = client.patch(f"/api/jobs/{job_id}", headers=HEADERS, json={"repeat": True})
+        assert boolean_repeat.status_code == 422
         cleared_repeat = client.patch(f"/api/jobs/{job_id}", headers=HEADERS, json={"repeat": None})
         assert cleared_repeat.status_code == 200
         assert cleared_repeat.json()["job"]["repeat"] == {"times": None, "completed": 0}

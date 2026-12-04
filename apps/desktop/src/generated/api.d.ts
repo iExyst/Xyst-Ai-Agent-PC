@@ -3792,7 +3792,7 @@ export interface components {
             /** Prompt */
             prompt: string;
             /** Repeat */
-            repeat?: number | null;
+            repeat?: number | string | null;
             /** Schedule */
             schedule: string;
             /** Skill */
@@ -3818,7 +3818,7 @@ export interface components {
             /** Prompt */
             prompt?: string | null;
             /** Repeat */
-            repeat?: number | null;
+            repeat?: number | string | null;
             /** Schedule */
             schedule?: string | null;
             /** Skill */

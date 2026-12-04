@@ -2374,8 +2374,10 @@
           "repeat": {
             "anyOf": [
               {
-                "minimum": 1.0,
                 "type": "integer"
+              },
+              {
+                "type": "string"
               },
               {
                 "type": "null"
@@ -2501,8 +2503,10 @@
           "repeat": {
             "anyOf": [
               {
-                "minimum": 1.0,
                 "type": "integer"
+              },
+              {
+                "type": "string"
               },
               {
                 "type": "null"

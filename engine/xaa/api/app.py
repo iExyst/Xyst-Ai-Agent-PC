@@ -32,7 +32,16 @@ from fastapi import Path as PathParameter
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from keyring.errors import KeyringError
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    StrictInt,
+    StrictStr,
+    field_validator,
+    model_validator,
+)
 from starlette.middleware.cors import CORSMiddleware
 
 from xaa.api.contracts import (
@@ -855,6 +864,23 @@ class ScheduleEnabledRequest(BaseModel):
     enabled: bool = Field(strict=True)
 
 
+def parse_hermes_repeat_limit(value: int | str | None) -> int | None:
+    """Normalize the pinned Hermes repeat aliases to a positive limit or unlimited ``None``."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in {"", "forever", "infinite", "inf", "none"}:
+            return None
+        if normalized in {"once", "one", "1x"}:
+            return 1
+        try:
+            value = int(normalized)
+        except ValueError as exc:
+            raise ValueError("Job repeat must be an integer, 'once', or 'forever'.") from exc
+    return value if value > 0 else None
+
+
 class HermesJobCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=200)
@@ -863,7 +889,7 @@ class HermesJobCreateRequest(BaseModel):
     model: str | None = Field(default=None, min_length=1, max_length=256)
     deliver: str = Field(default="local", min_length=1, max_length=200)
     timezone: str = Field(default="UTC", min_length=1, max_length=128)
-    repeat: int | None = Field(default=None, ge=1)
+    repeat: StrictInt | StrictStr | None = None
     skills: list[str] | None = Field(default=None, max_length=50)
     skill: str | None = Field(default=None, max_length=200)
     paused: bool = False
@@ -1010,7 +1036,7 @@ class HermesJobPatchRequest(BaseModel):
     model: str | None = Field(default=None, min_length=1, max_length=256)
     timezone: str | None = Field(default=None, min_length=1, max_length=128)
     deliver: str | None = Field(default=None, min_length=1, max_length=200)
-    repeat: int | None = Field(default=None, ge=1)
+    repeat: StrictInt | StrictStr | None = None
     skills: list[str] | None = Field(default=None, max_length=50)
     skill: str | None = Field(default=None, max_length=200)
     enabled: bool | None = None
@@ -6002,7 +6028,7 @@ def create_app(
             schedule = schedule_store.create(
                 name=payload.name.strip(),
                 job_id=secrets.token_hex(6),
-                repeat_limit=payload.repeat,
+                repeat_limit=parse_hermes_repeat_limit(payload.repeat),
                 enabled=not payload.paused,
                 objective=payload.prompt.strip(),
                 acceptance_criteria=[],
@@ -6053,6 +6079,11 @@ def create_app(
     ) -> dict[str, Any]:
         fields = payload.model_fields_set
         updates = {key: getattr(payload, key) for key in fields}
+        if "repeat" in fields:
+            try:
+                updates["repeat"] = parse_hermes_repeat_limit(payload.repeat)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
         if "deliver" in fields:
             updates.pop("deliver", None)
             if payload.deliver is None:

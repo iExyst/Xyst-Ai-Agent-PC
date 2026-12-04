@@ -1,6 +1,10 @@
+# Normalize Hermes repeat limits at the jobs API (2026-12-04)
+
+At pinned Hermes revision [`1e208b280deb18f01d015b0acdf3ef3552d08039`](https://github.com/NousResearch/hermes-agent/blob/1e208b280deb18f01d015b0acdf3ef3552d08039/cron/jobs.py), repeat normalization accepts integer and numeric-string counts; `once`, `one`, and `1x`; and unlimited aliases `forever`, `infinite`, `inf`, `none`, empty, or nonpositive values. X.A.A.'s authenticated job create and PATCH endpoints normalize those values to its persisted `repeat.times` integer/null form. The focused API suite passes (**36 tests**) with strict typing, contract export, generated desktop types, and matrix regression; exact-head hosted source and installer checks are pending. Durable recurrence, delivery, and external-channel gaps remain, so scheduled-work parity stays `implemented_partial`.
+
 # Parse pinned weekday and time job phrases (2026-12-04)
 
-The pinned Hermes job parser accepts a limited natural weekday/time grammar and converts it to cron. X.A.A. now maps weekday names, weekday/weekend groups, multi-day phrases, and supported clock forms to the same cron shape while preserving the original display string. The schedule/API suite passes (**36 tests**), Ruff, strict Pyright, and the matrix regression pass; exact-head source/installer acceptance is pending. Unknown or more open-ended natural language is rejected. Overall scheduled-work parity remains `implemented_partial`.
+The pinned Hermes job parser accepts a limited natural weekday/time grammar and converts it to cron. X.A.A. now maps weekday names, weekday/weekend groups, multi-day phrases, and supported clock forms to the same cron shape while preserving the original display string. The schedule/API suite passes (**36 tests**), Ruff, strict Pyright, and the matrix regression pass. Exact-head Windows source workflow [47237610212](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47237610212) passed **2,043 tests, 51 skipped** on `e5d1c2b5`; installer acceptance is still active. Unknown or more open-ended natural language is rejected. Overall scheduled-work parity remains `implemented_partial`.
 
 # Preserve absolute one-shot job timestamps (2026-12-04)
 
