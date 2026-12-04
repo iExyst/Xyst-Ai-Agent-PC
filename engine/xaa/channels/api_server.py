@@ -7,12 +7,77 @@ from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
+MAX_CHAT_COMPLETION_REQUEST_BYTES = 5 * 1024 * 1024
+
+
+class ChatTextPart(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    type: Literal["text"]
+    text: str = Field(min_length=1, max_length=32_000)
+
+
+class ChatImageURL(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    url: str = Field(min_length=1, max_length=4_200_000)
+    detail: Literal["auto"] = "auto"
+
+    @field_validator("url")
+    @classmethod
+    def inline_image_only(cls, value: str) -> str:
+        if not value.startswith(
+            (
+                "data:image/png;base64,",
+                "data:image/jpeg;base64,",
+                "data:image/gif;base64,",
+                "data:image/webp;base64,",
+            )
+        ):
+            raise ValueError("Only inline PNG, JPEG, GIF or WebP data URLs are supported.")
+        return value
+
+
+class ChatImagePart(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    type: Literal["image_url"]
+    image_url: ChatImageURL
+
 
 class ChatMessage(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     role: Literal["system", "developer", "user", "assistant"]
-    content: str = Field(min_length=1, max_length=32_000)
+    content: str | list[ChatTextPart | ChatImagePart] = Field(min_length=1, max_length=32_000)
+
+    @model_validator(mode="after")
+    def valid_content(self) -> ChatMessage:
+        if isinstance(self.content, str):
+            return self
+        if len(self.content) > 50:
+            raise ValueError("A message may contain at most 50 content parts.")
+        if not any(
+            (isinstance(part, ChatTextPart) and part.text.strip())
+            or isinstance(part, ChatImagePart)
+            for part in self.content
+        ):
+            raise ValueError("Message content must contain text or one image.")
+        return self
+
+    @property
+    def text_content(self) -> str:
+        if isinstance(self.content, str):
+            return self.content
+        return "\n".join(part.text for part in self.content if isinstance(part, ChatTextPart))
+
+    @property
+    def image_data_url(self) -> str | None:
+        if isinstance(self.content, str):
+            return None
+        return next(
+            (part.image_url.url for part in self.content if isinstance(part, ChatImagePart)), None
+        )
 
 
 class ChatCompletionRequest(BaseModel):
@@ -38,7 +103,20 @@ class ChatCompletionRequest(BaseModel):
             raise ValueError("set only one of max_tokens or max_completion_tokens")
         if self.messages[-1].role != "user":
             raise ValueError("the final message must have role 'user'")
-        if sum(len(message.content.encode("utf-8")) for message in self.messages) > 96_000:
+        image_parts = [
+            (index, part)
+            for index, message in enumerate(self.messages)
+            if isinstance(message.content, list)
+            for part in message.content
+            if isinstance(part, ChatImagePart)
+        ]
+        if image_parts and (
+            len(image_parts) != 1
+            or image_parts[0][0] != len(self.messages) - 1
+            or self.messages[image_parts[0][0]].role != "user"
+        ):
+            raise ValueError("Attach one image only to the final user message.")
+        if sum(len(message.text_content.encode("utf-8")) for message in self.messages) > 96_000:
             raise ValueError("combined message content exceeds 96,000 UTF-8 bytes")
         return self
 
@@ -48,8 +126,17 @@ class ChatCompletionRequest(BaseModel):
 
     def coordinator_objective(self) -> str:
         """Pass the caller transcript as data in one Observe-mode coordinator run."""
+        messages: list[dict[str, str]] = [
+            {"role": message.role, "content": message.text_content} for message in self.messages
+        ]
+        if self.image_data_url is not None:
+            image_note = "[One user image is attached separately for visual analysis.]"
+            current_text = messages[-1]["content"]
+            messages[-1]["content"] = (
+                f"{current_text}\n{image_note}" if current_text else image_note
+            )
         transcript = json.dumps(
-            [message.model_dump() for message in self.messages],
+            messages,
             ensure_ascii=False,
             separators=(",", ":"),
         )
@@ -62,6 +149,12 @@ class ChatCompletionRequest(BaseModel):
         if len(objective) > 9_900:
             raise ValueError("Serialized conversation exceeds the coordinator objective limit.")
         return objective
+
+    @property
+    def image_data_url(self) -> str | None:
+        return next(
+            (message.image_data_url for message in self.messages if message.image_data_url), None
+        )
 
 
 class ResponsesRequest(BaseModel):
@@ -94,11 +187,13 @@ class ResponsesRequest(BaseModel):
             if not self.input or len(self.input) > 100:
                 raise ValueError("input must contain 1–100 text messages")
             messages = self.input
+        if any(message.image_data_url is not None for message in messages):
+            raise ValueError("The Responses API currently accepts text-only input.")
         if self.instructions is not None and not self.instructions.strip():
             raise ValueError("instructions must not be blank")
         if messages[-1].role != "user":
             raise ValueError("the final input message must have role 'user'")
-        total_bytes = sum(len(message.content.encode("utf-8")) for message in messages)
+        total_bytes = sum(len(message.text_content.encode("utf-8")) for message in messages)
         if self.instructions is not None:
             total_bytes += len(self.instructions.encode("utf-8"))
         if total_bytes > 96_000:

@@ -18966,10 +18966,81 @@
                       "additionalProperties": false,
                       "properties": {
                         "content": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "items": {
+                                "anyOf": [
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "text": {
+                                        "maxLength": 32000,
+                                        "minLength": 1,
+                                        "title": "Text",
+                                        "type": "string"
+                                      },
+                                      "type": {
+                                        "const": "text",
+                                        "title": "Type",
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "type",
+                                      "text"
+                                    ],
+                                    "title": "ChatTextPart",
+                                    "type": "object"
+                                  },
+                                  {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "image_url": {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "detail": {
+                                            "const": "auto",
+                                            "default": "auto",
+                                            "title": "Detail",
+                                            "type": "string"
+                                          },
+                                          "url": {
+                                            "maxLength": 4200000,
+                                            "minLength": 1,
+                                            "title": "Url",
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "url"
+                                        ],
+                                        "title": "ChatImageURL",
+                                        "type": "object"
+                                      },
+                                      "type": {
+                                        "const": "image_url",
+                                        "title": "Type",
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "type",
+                                      "image_url"
+                                    ],
+                                    "title": "ChatImagePart",
+                                    "type": "object"
+                                  }
+                                ]
+                              },
+                              "type": "array"
+                            }
+                          ],
                           "maxLength": 32000,
                           "minLength": 1,
-                          "title": "Content",
-                          "type": "string"
+                          "title": "Content"
                         },
                         "role": {
                           "enum": [
@@ -19087,10 +19158,81 @@
                           "additionalProperties": false,
                           "properties": {
                             "content": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "items": {
+                                    "anyOf": [
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "text": {
+                                            "maxLength": 32000,
+                                            "minLength": 1,
+                                            "title": "Text",
+                                            "type": "string"
+                                          },
+                                          "type": {
+                                            "const": "text",
+                                            "title": "Type",
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "type",
+                                          "text"
+                                        ],
+                                        "title": "ChatTextPart",
+                                        "type": "object"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "image_url": {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "detail": {
+                                                "const": "auto",
+                                                "default": "auto",
+                                                "title": "Detail",
+                                                "type": "string"
+                                              },
+                                              "url": {
+                                                "maxLength": 4200000,
+                                                "minLength": 1,
+                                                "title": "Url",
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "url"
+                                            ],
+                                            "title": "ChatImageURL",
+                                            "type": "object"
+                                          },
+                                          "type": {
+                                            "const": "image_url",
+                                            "title": "Type",
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "type",
+                                          "image_url"
+                                        ],
+                                        "title": "ChatImagePart",
+                                        "type": "object"
+                                      }
+                                    ]
+                                  },
+                                  "type": "array"
+                                }
+                              ],
                               "maxLength": 32000,
                               "minLength": 1,
-                              "title": "Content",
-                              "type": "string"
+                              "title": "Content"
                             },
                             "role": {
                               "enum": [

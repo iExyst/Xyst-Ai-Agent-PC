@@ -1,14 +1,19 @@
 from __future__ import annotations
 
+import base64
+import hashlib
 from collections.abc import AsyncGenerator
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 
 from fastapi.testclient import TestClient
+from PIL import Image
 from pydantic import SecretStr
 from xaa.api.app import create_app
 from xaa.channels.api_server import stream_text_for_inference
-from xaa.providers.lm_studio import LMStudioProvider, ModelInfo
+from xaa.providers.lm_studio import LMStudioProvider, ModelCapabilities, ModelInfo
+from xaa.storage.cli_chat import CLIChatStore
 from xaa.storage.runs import RunStore
 
 TOKEN = "api-server-test-token-is-long-enough-to-pass-validation"
@@ -83,6 +88,22 @@ class FixtureProvider(LMStudioProvider):
         return None
 
 
+class VisionFixtureProvider(FixtureProvider):
+    async def models(self) -> list[ModelInfo]:
+        return [ModelInfo(id="fixture/model", capabilities=ModelCapabilities(vision=True))]
+
+
+def png_data_url(*, noisy: bool = False) -> str:
+    image = (
+        Image.effect_noise((512, 512), 100).convert("RGB")
+        if noisy
+        else Image.new("RGB", (2, 2), (30, 90, 180))
+    )
+    output = BytesIO()
+    image.save(output, format="PNG")
+    return "data:image/png;base64," + base64.b64encode(output.getvalue()).decode("ascii")
+
+
 def test_openai_chat_completion_runs_through_durable_coordinator(
     workspace_tmp_path: Path,
 ) -> None:
@@ -115,6 +136,133 @@ def test_openai_chat_completion_runs_through_durable_coordinator(
             "status": "verifying",
             "candidate_requires_owner_review": True,
         }
+
+
+def test_openai_chat_completion_accepts_one_bounded_inline_image(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-image.sqlite3")
+    app = create_app(VisionFixtureProvider(), SecretStr(TOKEN), store=store)
+    image = png_data_url(noisy=True)
+    assert len(image) > 128 * 1024
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/chat/completions",
+            headers={**HEADERS, "X-Hermes-Session-Id": "image-session"},
+            json={
+                "model": "fixture/model",
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": "Describe this picture."},
+                            {"type": "image_url", "image_url": {"url": image}},
+                        ],
+                    }
+                ],
+            },
+        )
+        assert response.status_code == 200, response.text
+        run_id = response.json()["id"].removeprefix("chatcmpl-")
+        run = store.get_run(run_id)
+        assert run is not None
+        assert store.image_data_url(run_id) == image
+        assert "Describe this picture." in run["objective"]
+        assert "attached separately for visual analysis" in run["objective"]
+        assert image not in run["objective"]
+        session_id = "api-" + hashlib.sha256(b"image-session").hexdigest()[:60]
+        session = CLIChatStore(store).get(session_id)
+        assert session is not None
+        assert session["messages"][0]["content"] == (
+            "Describe this picture.\n[One image was attached and is not retained in session text.]"
+        )
+        assert image not in session["messages"][0]["content"]
+
+
+def test_openai_chat_completion_rejects_remote_and_unscoped_images(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-image-reject.sqlite3")
+    app = create_app(VisionFixtureProvider(), SecretStr(TOKEN), store=store)
+    with TestClient(app) as client:
+        remote = client.post(
+            "/v1/chat/completions",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "image_url",
+                                "image_url": {"url": "https://example.com/image.png"},
+                            }
+                        ],
+                    }
+                ],
+            },
+        )
+        historical = client.post(
+            "/v1/chat/completions",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [{"type": "image_url", "image_url": {"url": png_data_url()}}],
+                    },
+                    {"role": "user", "content": "Follow up."},
+                ],
+            },
+        )
+        duplicate = client.post(
+            "/v1/chat/completions",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "image_url", "image_url": {"url": png_data_url()}},
+                            {"type": "image_url", "image_url": {"url": png_data_url()}},
+                        ],
+                    }
+                ],
+            },
+        )
+        assert remote.status_code == 400
+        assert historical.status_code == 400
+        assert duplicate.status_code == 400
+        with store.connection() as connection:
+            assert connection.execute("SELECT count(*) FROM runs").fetchone()[0] == 0
+
+
+def test_openai_chat_completion_requires_vision_capability(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-image-capability.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/chat/completions",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [{"type": "image_url", "image_url": {"url": png_data_url()}}],
+                    }
+                ],
+            },
+        )
+        assert response.status_code == 409
+        assert "vision support" in response.json()["error"]["message"]
+        with store.connection() as connection:
+            assert connection.execute("SELECT count(*) FROM runs").fetchone()[0] == 0
 
 
 def test_openai_chat_completion_stream_is_valid_sse(workspace_tmp_path: Path) -> None:
