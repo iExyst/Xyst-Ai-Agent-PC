@@ -24,6 +24,7 @@ const engineLog = path.join(logDirectory, 'engine.log');
 const fakeModel = liveSpecialistMode ? (process.env.XAA_NATIVE_LIVE_MODEL ?? 'qwen3-0.6b') : onboardingMode ? 'xaa-native-onboarding-fixture' : 'xaa-native-restart-fixture';
 const onboardingProjectIdentity = `Aurora Ledger ${randomUUID().slice(0, 8)}`;
 const onboardingMarker = `NATIVE-ONBOARDING-${randomUUID()}`;
+const libraryDocumentMarker = `NATIVE-FILES-LIBRARY-${randomUUID()}`;
 const fakeState = {
   runStarted: false,
   allowRunResponse: false,
@@ -45,6 +46,7 @@ const fakeState = {
   liveSavedResultResumePrompts: 0,
   onboardingReadProposals: 0,
   onboardingResultFollowups: 0,
+  localFileAttachmentRequests: 0,
 };
 const liveProviderEndpoint = 'http://127.0.0.1:1234';
 let diagnosticsNonce;
@@ -185,6 +187,18 @@ const modelServer = createServer(async (request, response) => {
     return;
   }
   if (onboardingMode) {
+    const promptText = messages.map(message => typeof message.content === 'string' ? message.content : JSON.stringify(message.content ?? '')).join('\n');
+    if (userText.includes('Read the saved library document.')) {
+      if (!promptText.includes(libraryDocumentMarker) || fakeState.localFileAttachmentRequests !== 0) {
+        reply(response, 409, { error: 'saved Files library content was missing from the packaged run prompt or repeated' });
+        return;
+      }
+      fakeState.localFileAttachmentRequests += 1;
+      const answer = `The attached local library document contains ${libraryDocumentMarker}.`;
+      if (body.stream === true) streamedCompletion(response, answer);
+      else chatCompletion(response, { role: 'assistant', content: answer });
+      return;
+    }
     const toolNames = (body.tools ?? []).map(tool => tool.function?.name);
     if (!toolNames.includes('workspace_read_file')) {
       reply(response, 409, { error: 'onboarding request omitted the read-only workspace tool' });
@@ -477,6 +491,83 @@ async function runNativeOnboarding() {
   if (completed.state !== 'completed') throw new Error(`The owner-reviewed native onboarding run did not complete: ${completed.state}`);
   await page.screenshot({ path: path.join(root, 'after-final-review.png'), fullPage: true });
 
+  const libraryDocumentName = 'native-library-reference.txt';
+  const libraryDocumentBytes = Buffer.from(`${libraryDocumentMarker}\nA saved local reference.\n`, 'utf8');
+  await page.getByRole('navigation', { name: 'Main sections' }).getByRole('link', { name: /Files/ }).click();
+  const library = page.getByRole('region', { name: 'Local file library' });
+  await expect(library.getByRole('heading', { name: 'File library' })).toBeVisible();
+  const fileChooserPromise = page.waitForEvent('filechooser');
+  await library.getByRole('button', { name: 'Add a file' }).click();
+  await (await fileChooserPromise).setFiles({ name: libraryDocumentName, mimeType: 'text/plain', buffer: libraryDocumentBytes });
+  await expect(library.getByRole('status')).toContainText(`${libraryDocumentName} was added`);
+  const storedFilesResponse = await fetch(`${first.connection.base_url}/v1/files`, { headers });
+  if (!storedFilesResponse.ok) throw new Error(`Could not list the packaged Files library: ${storedFilesResponse.status}`);
+  const storedFiles = await storedFilesResponse.json();
+  const storedFile = storedFiles.data?.find(item => item.filename === libraryDocumentName && item.bytes === libraryDocumentBytes.length);
+  if (!storedFile) throw new Error(`The uploaded file was not retained in the authenticated local Files library: ${JSON.stringify(storedFiles)}`);
+  const libraryDownloadWait = page.waitForEvent('download', { timeout: 15000 });
+  await library.getByRole('button', { name: 'Download', exact: true }).click();
+  const libraryDownload = await libraryDownloadWait;
+  const downloadedLibraryBytes = await readFile(await libraryDownload.path());
+  if (libraryDownload.suggestedFilename() !== libraryDocumentName || !downloadedLibraryBytes.equals(libraryDocumentBytes)) {
+    throw new Error('The installed desktop Files library did not download the original filename and exact bytes.');
+  }
+
+  const libraryObjective = 'Read the saved library document.';
+  await page.getByRole('link', { name: 'New objective', exact: true }).click();
+  await page.getByText('Permissions, attachments and run limits', { exact: true }).click();
+  await page.getByRole('button', { name: 'Choose from file library' }).click();
+  await page.getByLabel('Stored document').selectOption(storedFile.id);
+  await page.getByRole('button', { name: 'Attach selected file' }).click();
+  await expect(page.getByText(new RegExp(`Attached: ${libraryDocumentName.replaceAll('.', '\\.')}\\.`))).toBeVisible();
+  let libraryRunRequest;
+  page.on('request', request => {
+    if (request.url() === `${first.connection.base_url}/runs` && request.method() === 'POST') {
+      const payload = request.postDataJSON();
+      if (payload.objective === libraryObjective) libraryRunRequest = payload;
+    }
+  });
+  await page.getByLabel('Objective', { exact: true }).fill(libraryObjective);
+  await page.getByRole('button', { name: 'Start objective', exact: true }).click();
+  const attachedRunDeadline = Date.now() + 60000;
+  let attachedRun;
+  while (Date.now() < attachedRunDeadline) {
+    const history = await (await fetch(`${first.connection.base_url}/runs?limit=10`, { headers })).json();
+    attachedRun = history.items?.find(item => item.objective === libraryObjective);
+    if (attachedRun && ['verifying', 'completed', 'failed', 'blocked'].includes(attachedRun.state)) break;
+    await new Promise(resolve => setTimeout(resolve, 150));
+  }
+  const expectedLibraryDataUrl = `data:text/plain;base64,${libraryDocumentBytes.toString('base64')}`;
+  if (!attachedRun || attachedRun.state !== 'verifying' || libraryRunRequest?.document !== expectedLibraryDataUrl
+    || libraryRunRequest?.document_filename !== libraryDocumentName || fakeState.localFileAttachmentRequests !== 1) {
+    const alerts = await page.getByRole('alert').allTextContents();
+    throw new Error(`The installed desktop did not submit and process the selected local attachment exactly: ${JSON.stringify({ state: attachedRun?.state, request: libraryRunRequest, fixtureRequests: fakeState.localFileAttachmentRequests, alerts })}`);
+  }
+  await expect(page.getByText(libraryDocumentMarker)).toBeVisible();
+  const runArtifactsResponse = await fetch(`${first.connection.base_url}/runs/${encodeURIComponent(attachedRun.id)}/artifacts`, { headers });
+  if (!runArtifactsResponse.ok) throw new Error(`Could not inspect installed run attachment artifacts: ${runArtifactsResponse.status}`);
+  const runArtifacts = await runArtifactsResponse.json();
+  const retainedAttachment = runArtifacts.find(item => item.provenance === 'user.input_document' && item.original_filename === libraryDocumentName);
+  if (!retainedAttachment) throw new Error(`The attached file was not retained with the installed run: ${JSON.stringify(runArtifacts)}`);
+  await page.getByLabel('I reviewed the objective, result, and available evidence').check();
+  await page.getByLabel('Final review rationale').fill('Verified the saved file library attachment, exact bytes, untrusted reference, and retained run artifact.');
+  await page.getByRole('button', { name: 'Accept and complete run', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Active run completed' })).toBeVisible({ timeout: 20000 });
+  const attachedRunComplete = await (await fetch(`${first.connection.base_url}/runs/${encodeURIComponent(attachedRun.id)}`, { headers })).json();
+  if (attachedRunComplete.state !== 'completed') throw new Error(`The owner-reviewed Files attachment run did not complete: ${attachedRunComplete.state}`);
+  await page.getByRole('navigation', { name: 'Main sections' }).getByRole('link', { name: /Files/ }).click();
+  const currentLibrary = page.getByRole('region', { name: 'Local file library' });
+  await currentLibrary.getByRole('button', { name: 'Delete', exact: true }).click();
+  const deleteConfirmation = currentLibrary.locator(`#delete-local-file-${storedFile.id}`);
+  await expect(deleteConfirmation).toBeVisible();
+  await deleteConfirmation.getByRole('button', { name: 'Delete file', exact: true }).click();
+  await expect(currentLibrary.getByRole('status')).toContainText(`${libraryDocumentName} was deleted`);
+  await expect(currentLibrary.getByRole('heading', { name: libraryDocumentName })).toHaveCount(0);
+  const retainedDownload = await fetch(`${first.connection.base_url}/artifacts/${encodeURIComponent(retainedAttachment.id)}`, { headers });
+  if (!retainedDownload.ok || !Buffer.from(await retainedDownload.arrayBuffer()).equals(libraryDocumentBytes)) {
+    throw new Error('Deleting the library entry unexpectedly removed or changed the attachment retained by its completed run.');
+  }
+
   const result = {
     passed: true,
     scenario: 'fresh Windows Tauri profile connects through the desktop UI, completes the harmless diagnostic, reads a real workspace file with owner review, and reaches completed',
@@ -493,6 +584,19 @@ async function runNativeOnboarding() {
     command_grant: demoRequest.command_grant,
     owner_final_review: true,
     final_run_state: completed.state,
+    installed_files_library: {
+      filename: libraryDocumentName,
+      uploaded_bytes_verified: storedFile.bytes === libraryDocumentBytes.length,
+      downloaded_original_bytes_verified: true,
+      submitted_run_id: attachedRun.id,
+      exact_data_url_submitted: libraryRunRequest.document === expectedLibraryDataUrl,
+      provider_received_untrusted_reference: fakeState.localFileAttachmentRequests === 1,
+      attached_artifact_id: retainedAttachment.id,
+      run_completed_after_owner_review: attachedRunComplete.state === 'completed',
+      library_entry_deleted: true,
+      run_artifact_survived_library_deletion: true,
+      live_model_inference: false,
+    },
     workspace_unchanged: unchanged,
     desktop_sha256: createHash('sha256').update(await readFile(desktopExecutable)).digest('hex'),
     engine_sha256: createHash('sha256').update(await readFile(path.join(path.dirname(desktopExecutable), 'xaa-engine.exe'))).digest('hex'),
