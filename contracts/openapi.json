@@ -19606,6 +19606,11 @@
                     "title": "Model",
                     "type": "string"
                   },
+                  "parallel_tool_calls": {
+                    "default": true,
+                    "title": "Parallel Tool Calls",
+                    "type": "boolean"
+                  },
                   "presence_penalty": {
                     "anyOf": [
                       {

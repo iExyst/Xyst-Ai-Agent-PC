@@ -8932,7 +8932,11 @@ def create_app(
                 try:
                     if raw_calls is None:
                         raise ValueError("Coordinator did not persist a function proposal.")
-                    function_calls = validate_caller_function_calls(raw_calls, parsed.tools)
+                    function_calls = validate_caller_function_calls(
+                        raw_calls,
+                        parsed.tools,
+                        parallel_tool_calls=parsed.parallel_tool_calls,
+                    )
                     for call in function_calls:
                         run_store.append_api_function_proposal(
                             run_id,
@@ -9055,7 +9059,11 @@ def create_app(
                     raw_calls = final_assistant_tool_calls(events)
                     if raw_calls is None:
                         raise ValueError("Coordinator did not persist a function proposal.")
-                    function_calls = validate_caller_function_calls(raw_calls, parsed.tools)
+                    function_calls = validate_caller_function_calls(
+                        raw_calls,
+                        parsed.tools,
+                        parallel_tool_calls=parsed.parallel_tool_calls,
+                    )
                     for call in function_calls:
                         run_store.append_api_function_proposal(
                             run_id,

@@ -48,6 +48,7 @@ class FixtureProvider(LMStudioProvider):
     invalid_structured_output: bool = False
     unexpected_tool_call: bool = False
     caller_function_call: bool = False
+    caller_function_call_count: int = 1
     invalid_function_arguments: bool = False
 
     def __init__(self) -> None:
@@ -165,13 +166,14 @@ class FixtureProvider(LMStudioProvider):
                             "content": None,
                             "tool_calls": [
                                 {
-                                    "id": "call-fixture-1",
+                                    "id": f"call-fixture-{index + 1}",
                                     "type": "function",
                                     "function": {
                                         "name": function_name,
                                         "arguments": arguments,
                                     },
                                 }
+                                for index in range(self.caller_function_call_count)
                             ],
                         },
                         "finish_reason": "tool_calls",
@@ -675,6 +677,61 @@ def test_openai_chat_completion_rejects_function_arguments_outside_caller_schema
     )
     assert not any(event["event_type"].startswith("tool.") for event in events)
     assert not any(event["event_type"] == "api.function_call.proposed" for event in events)
+
+
+def test_openai_chat_completion_honors_parallel_tool_calls_false(
+    workspace_tmp_path: Path,
+) -> None:
+    provider = FixtureProvider()
+    provider.caller_function_call = True
+    provider.caller_function_call_count = 2
+    store = RunStore(workspace_tmp_path / "api-server-function-single-handoff.sqlite3")
+    app = create_app(provider, SecretStr(TOKEN), store=store)
+    tool = {
+        "type": "function",
+        "function": {
+            "name": "lookup_record",
+            "parameters": {
+                "type": "object",
+                "properties": {"query": {"type": "string"}},
+            },
+        },
+    }
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/chat/completions",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "parallel_tool_calls": False,
+                "tools": [tool],
+                "messages": [{"role": "user", "content": "Find the fixture."}],
+            },
+        )
+    assert response.status_code == 502
+    assert response.json()["error"]["code"] == "invalid_function_call"
+    run_id = response.json()["error"]["run_id"]
+    assert not any(
+        event["event_type"] == "api.function_call.proposed" for event in store.list_events(run_id)
+    )
+
+
+def test_chat_completion_requests_single_call_when_parallel_calls_are_disabled() -> None:
+    parsed = parse_chat_completion(
+        {
+            "model": "fixture/model",
+            "parallel_tool_calls": False,
+            "tools": [
+                {
+                    "type": "function",
+                    "function": {"name": "lookup_record", "parameters": {"type": "object"}},
+                }
+            ],
+            "messages": [{"role": "user", "content": "Find the fixture."}],
+        }
+    )
+    assert parsed.parallel_tool_calls is False
+    assert "Return no more than one function call." in parsed.coordinator_objective()
 
 
 def test_openai_chat_completion_records_caller_function_transcript(
@@ -2490,6 +2547,7 @@ def test_chat_completion_request_schema_is_published_in_openapi(workspace_tmp_pa
             "stream_options",
             "tools",
             "tool_choice",
+            "parallel_tool_calls",
         }
         stream_options = schema["properties"]["stream_options"]
         stream_options_schema = stream_options["anyOf"][0]

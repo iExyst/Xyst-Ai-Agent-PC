@@ -624,6 +624,7 @@ class ChatCompletionRequest(BaseModel):
     stream_options: ChatCompletionStreamOptions | None = None
     tools: list[ChatFunctionTool] | None = Field(default=None, max_length=32)
     tool_choice: Literal["none", "auto", "required"] | ChatFunctionChoice = "auto"
+    parallel_tool_calls: bool = True
 
     @field_validator("model")
     @classmethod
@@ -818,6 +819,8 @@ class ChatCompletionRequest(BaseModel):
                 + json.dumps(self.tool_choice.function.name)
                 + ". Call that function and do not answer in prose."
             )
+        if self.tools and not self.parallel_tool_calls:
+            objective += "\nReturn no more than one function call."
         if self.response_format is not None and self.response_format.type != "text":
             objective += "\nReturn only the requested JSON value, with no Markdown fences or surrounding prose."
             if self.response_format.type == "json_schema":
@@ -1107,11 +1110,15 @@ def final_assistant_tool_calls(events: list[dict[str, Any]]) -> list[dict[str, A
 
 
 def validate_caller_function_calls(
-    calls: list[dict[str, Any]], tools: list[ChatFunctionTool] | None
+    calls: list[dict[str, Any]],
+    tools: list[ChatFunctionTool] | None,
+    *,
+    parallel_tool_calls: bool = True,
 ) -> list[dict[str, Any]]:
     """Validate proposed external calls against caller schemas; never executes them."""
     definitions = {tool.function["name"]: tool.function for tool in tools or []}
-    if not calls or len(calls) > 32:
+    maximum_calls = 32 if parallel_tool_calls else 1
+    if not calls or len(calls) > maximum_calls:
         raise ValueError("Model returned an invalid number of function calls.")
     validated: list[dict[str, Any]] = []
     seen: set[str] = set()
