@@ -595,6 +595,15 @@ def test_openai_chat_completion_hands_caller_function_calls_back_to_caller(
         and event["payload"].get("reason") == "caller_function_handoff"
         for event in events
     )
+    proposals = [event for event in events if event["event_type"] == "api.function_call.proposed"]
+    assert len(proposals) == 1
+    assert proposals[0]["payload"] == {
+        "call_id": "call-fixture-1",
+        "function": "lookup_record",
+        "arguments": '{"query":"fixture"}',
+        "execution": "caller_owned",
+        "validation": "caller_json_schema",
+    }
     assert not any(event["event_type"].startswith("tool.") for event in events)
     if stream:
         assert '"finish_reason": "tool_calls"' in response.text
@@ -652,6 +661,65 @@ def test_openai_chat_completion_rejects_function_arguments_outside_caller_schema
         for event in events
     )
     assert not any(event["event_type"].startswith("tool.") for event in events)
+    assert not any(event["event_type"] == "api.function_call.proposed" for event in events)
+
+
+def test_openai_chat_completion_records_caller_function_transcript(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-function-transcript.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    tool = {
+        "type": "function",
+        "function": {
+            "name": "lookup_record",
+            "parameters": {
+                "type": "object",
+                "properties": {"query": {"type": "string"}},
+                "required": ["query"],
+                "additionalProperties": False,
+            },
+        },
+    }
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/chat/completions",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "tools": [tool],
+                "messages": [
+                    {
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [
+                            {
+                                "id": "call-prior-1",
+                                "type": "function",
+                                "function": {
+                                    "name": "lookup_record",
+                                    "arguments": '{"query":"earlier"}',
+                                },
+                            }
+                        ],
+                    },
+                    {"role": "tool", "tool_call_id": "call-prior-1", "content": "untrusted result"},
+                    {"role": "user", "content": "Continue."},
+                ],
+            },
+        )
+    assert response.status_code == 200, response.text
+    run_id = response.headers["x-xaa-run-id"]
+    events = store.list_events(run_id)
+    transcript = [event for event in events if event["event_type"].startswith("api.function_")]
+    assert [event["event_type"] for event in transcript] == [
+        "api.function_call.received",
+        "api.function_result.received",
+    ]
+    assert transcript[0]["payload"]["call_id"] == "call-prior-1"
+    assert transcript[0]["payload"]["trust"] == "untrusted_caller_transcript"
+    assert transcript[1]["payload"]["content"] == "untrusted result"
+    assert transcript[1]["payload"]["trust"] == "untrusted_caller_transcript"
 
 
 def test_openai_chat_completion_passes_and_persists_structured_output_format(

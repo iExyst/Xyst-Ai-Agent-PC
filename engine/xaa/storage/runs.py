@@ -1307,6 +1307,25 @@ class RunStore:
             (run_id, sequence, kind, json.dumps(payload), utc_now()),
         )
 
+    @staticmethod
+    def _record_api_function_transcript(
+        connection: sqlite3.Connection,
+        run_id: str,
+        transcript_events: list[dict[str, Any]],
+    ) -> None:
+        if len(transcript_events) > 64:
+            raise ValueError("Caller function transcript exceeds 64 durable events.")
+        for event in transcript_events:
+            kind = event.get("event_type")
+            call_id = event.get("call_id")
+            if (
+                kind not in {"api.function_call.received", "api.function_result.received"}
+                or not isinstance(call_id, str)
+                or not call_id
+            ):
+                raise ValueError("Caller function transcript contains an invalid event.")
+            RunStore.record_event(connection, run_id, str(kind), event)
+
     def create_run(
         self,
         *,
@@ -1331,6 +1350,7 @@ class RunStore:
         api_text_only: bool = False,
         api_stream: bool = False,
         api_function_tools: list[dict[str, Any]] | None = None,
+        api_function_transcript: list[dict[str, Any]] | None = None,
         pre_inference_token_reservations: bool = False,
         file_checks: list[dict[str, Any]] | None = None,
         procedure_trial: dict[str, Any] | None = None,
@@ -1859,6 +1879,8 @@ class RunStore:
                     "memory_scope": memory_scope,
                 },
             )
+            if api_function_transcript:
+                self._record_api_function_transcript(connection, run_id, api_function_transcript)
             for inference_id, usage in document_ocr_usage:
                 self.record_event(
                     connection,
@@ -2554,6 +2576,38 @@ class RunStore:
             record["mode"] = "observe"
             record["command_grant"] = None
         return record
+
+    def append_api_function_proposal(
+        self, run_id: str, *, call_id: str, function: str, arguments: str
+    ) -> bool:
+        """Persist a schema-validated caller handoff once; never execute it."""
+        if not call_id or not function or len(arguments.encode("utf-8")) > 32_768:
+            raise ValueError("Caller function proposal is outside the durable event bounds.")
+        payload = {
+            "call_id": call_id,
+            "function": function,
+            "arguments": arguments,
+            "execution": "caller_owned",
+            "validation": "caller_json_schema",
+        }
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            run = connection.execute("SELECT state FROM runs WHERE id=?", (run_id,)).fetchone()
+            if run is None or run["state"] != RunState.BLOCKED.value:
+                raise ValueError("Caller function proposals require a blocked run.")
+            existing = connection.execute(
+                "SELECT payload FROM run_events WHERE run_id=? AND event_type='api.function_call.proposed' "
+                "AND json_extract(payload,'$.call_id')=?",
+                (run_id, call_id),
+            ).fetchone()
+            if existing is not None:
+                if json.loads(existing["payload"]) != payload:
+                    raise ValueError(
+                        "Caller function proposal ID was reused with different content."
+                    )
+                return False
+            self.record_event(connection, run_id, "api.function_call.proposed", payload)
+            return True
 
     def acquire_lease(self, run_id: str, owner: str, *, seconds: int = 30) -> str | None:
         """Acquire a new ownership period; return its unique fencing token."""

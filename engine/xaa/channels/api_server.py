@@ -703,8 +703,29 @@ class ChatCompletionRequest(BaseModel):
                 result_ids.append(message.tool_call_id)
         if len(call_ids) != len(set(call_ids)) or len(result_ids) != len(set(result_ids)):
             raise ValueError("tool call IDs and tool results must be unique.")
+        if len(call_ids) > 32:
+            raise ValueError("a request may contain at most 32 caller function calls in history.")
         if set(call_ids) != set(result_ids) and (call_ids or result_ids):
             raise ValueError("each assistant tool call must have exactly one matching tool result.")
+        tool_definitions = {
+            tool.function["name"]: tool.function["parameters"] for tool in self.tools or []
+        }
+        for message in self.messages:
+            for call in message.tool_calls or []:
+                function = call["function"]
+                name = function["name"]
+                schema = tool_definitions.get(name)
+                if not isinstance(schema, dict):
+                    raise TypeError("assistant transcript uses a function absent from tools.")
+                arguments = cast(dict[str, Any], json.loads(function["arguments"]))
+                try:
+                    cast(Any, Draft202012Validator(cast(dict[str, Any], schema))).validate(
+                        arguments
+                    )
+                except JSONSchemaValidationError as exc:
+                    raise ValueError(
+                        f"assistant transcript arguments do not match function {name}."
+                    ) from exc
         if self.tools and self.tool_choice != "none" and self.response_format is not None:
             raise ValueError("function tools and structured response_format cannot be combined.")
         attachment_parts = [
@@ -771,6 +792,36 @@ class ChatCompletionRequest(BaseModel):
         if len(objective) > 9_900:
             raise ValueError("Serialized conversation exceeds the coordinator objective limit.")
         return objective
+
+    def caller_function_transcript_events(self) -> list[dict[str, Any]]:
+        """Project validated caller tool history into typed durable run events."""
+        events: list[dict[str, Any]] = []
+        for message_index, message in enumerate(self.messages):
+            if message.tool_calls:
+                for call_index, call in enumerate(message.tool_calls):
+                    function = call["function"]
+                    events.append(
+                        {
+                            "event_type": "api.function_call.received",
+                            "call_id": call["id"],
+                            "function": function["name"],
+                            "arguments": function["arguments"],
+                            "message_index": message_index,
+                            "call_index": call_index,
+                            "trust": "untrusted_caller_transcript",
+                        }
+                    )
+            if message.role == "tool" and message.tool_call_id is not None:
+                events.append(
+                    {
+                        "event_type": "api.function_result.received",
+                        "call_id": message.tool_call_id,
+                        "content": message.text_content,
+                        "message_index": message_index,
+                        "trust": "untrusted_caller_transcript",
+                    }
+                )
+        return events
 
     def validate_response_content(self, content: str) -> None:
         if self.response_format is not None:

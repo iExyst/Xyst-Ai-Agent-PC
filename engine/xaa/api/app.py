@@ -7050,6 +7050,7 @@ def create_app(
         api_text_only: bool = False,
         api_stream: bool = False,
         api_function_tools: list[dict[str, Any]] | None = None,
+        api_function_transcript: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         try:
             image_bytes: bytes | None = None
@@ -7311,6 +7312,7 @@ def create_app(
                 api_text_only=api_text_only,
                 api_stream=api_stream,
                 api_function_tools=api_function_tools,
+                api_function_transcript=api_function_transcript,
                 pre_inference_token_reservations=payload.pre_inference_token_reservations,
                 file_checks=[check.model_dump() for check in payload.file_checks],
                 procedure_trial=payload.procedure_trial.model_dump()
@@ -8863,6 +8865,9 @@ def create_app(
                     if parsed.tools and parsed.tool_choice != "none"
                     else None
                 ),
+                api_function_transcript=parsed.caller_function_transcript_events()
+                if parsed.tools and parsed.tool_choice != "none"
+                else None,
             )
         except HTTPException as exc:
             return JSONResponse(
@@ -8923,6 +8928,13 @@ def create_app(
                     if raw_calls is None:
                         raise ValueError("Coordinator did not persist a function proposal.")
                     function_calls = validate_caller_function_calls(raw_calls, parsed.tools)
+                    for call in function_calls:
+                        run_store.append_api_function_proposal(
+                            run_id,
+                            call_id=call["id"],
+                            function=call["function"]["name"],
+                            arguments=call["function"]["arguments"],
+                        )
                 except (TypeError, ValueError) as exc:
                     return JSONResponse(
                         openai_error(str(exc), "invalid_function_call", run_id=run_id), 502
@@ -9028,6 +9040,13 @@ def create_app(
                     if raw_calls is None:
                         raise ValueError("Coordinator did not persist a function proposal.")
                     function_calls = validate_caller_function_calls(raw_calls, parsed.tools)
+                    for call in function_calls:
+                        run_store.append_api_function_proposal(
+                            run_id,
+                            call_id=call["id"],
+                            function=call["function"]["name"],
+                            arguments=call["function"]["arguments"],
+                        )
                 except (TypeError, ValueError) as exc:
                     yield (
                         "data: "
