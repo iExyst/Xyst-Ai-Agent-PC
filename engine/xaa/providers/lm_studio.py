@@ -724,6 +724,7 @@ class LMStudioProvider:
         tools: list[dict[str, Any]] | None = None,
         response_format: dict[str, Any] | None = None,
         max_output_tokens: int | None = None,
+        top_k: int | None = None,
         temperature: float | None = None,
         top_p: float | None = None,
         presence_penalty: float | None = None,
@@ -757,6 +758,7 @@ class LMStudioProvider:
                 messages=messages,
                 tools=prepared,
                 response_format=response_format,
+                top_k=top_k,
                 temperature=temperature,
                 top_p=top_p,
                 presence_penalty=presence_penalty,
@@ -1036,6 +1038,7 @@ class LMStudioProvider:
         tools: list[dict[str, Any]] | None = None,
         response_format: dict[str, Any] | None = None,
         max_output_tokens: int | None = None,
+        top_k: int | None = None,
         temperature: float | None = None,
         top_p: float | None = None,
         presence_penalty: float | None = None,
@@ -1044,6 +1047,10 @@ class LMStudioProvider:
         reasoning_effort: ReasoningEffort | None = None,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {"model": model, "messages": messages, "stream": False}
+        if top_k is not None:
+            if type(top_k) is not int or not 1 <= top_k <= 1_000_000:
+                raise ValueError("top_k must be an integer from 1 to 1000000.")
+            payload["top_k"] = top_k
         if reasoning_effort is not None:
             payload["reasoning_effort"] = reasoning_effort
         if response_format is not None:
@@ -1130,6 +1137,7 @@ class LMStudioProvider:
         tools: list[dict[str, Any]] | None = None,
         response_format: dict[str, Any] | None = None,
         max_output_tokens: int | None = None,
+        top_k: int | None = None,
         temperature: float | None = None,
         top_p: float | None = None,
         presence_penalty: float | None = None,
@@ -1148,6 +1156,7 @@ class LMStudioProvider:
             messages=messages,
             tools=tools,
             response_format=response_format,
+            top_k=top_k,
             temperature=temperature,
             top_p=top_p,
             presence_penalty=presence_penalty,
@@ -1174,6 +1183,7 @@ class LMStudioProvider:
         tools: list[dict[str, Any]] | None = None,
         response_format: dict[str, Any] | None = None,
         max_output_tokens: int | None = None,
+        top_k: int | None = None,
         temperature: float | None = None,
         top_p: float | None = None,
         presence_penalty: float | None = None,
@@ -1204,6 +1214,7 @@ class LMStudioProvider:
                 messages=messages,
                 tools=prepared,
                 response_format=response_format,
+                top_k=top_k,
                 temperature=temperature,
                 top_p=top_p,
                 presence_penalty=presence_penalty,
@@ -1234,6 +1245,7 @@ class LMStudioProvider:
         tools: list[dict[str, Any]] | None = None,
         response_format: dict[str, Any] | None = None,
         max_output_tokens: int | None = None,
+        top_k: int | None = None,
         temperature: float | None = None,
         top_p: float | None = None,
         presence_penalty: float | None = None,
@@ -1241,6 +1253,10 @@ class LMStudioProvider:
         stop: list[str] | None = None,
     ) -> AsyncGenerator[str]:
         payload: dict[str, Any] = {"model": model, "messages": messages, "stream": True}
+        if top_k is not None:
+            if type(top_k) is not int or not 1 <= top_k <= 1_000_000:
+                raise ValueError("top_k must be an integer from 1 to 1000000.")
+            payload["top_k"] = top_k
         if response_format is not None:
             payload["response_format"] = response_format
         if temperature is not None:

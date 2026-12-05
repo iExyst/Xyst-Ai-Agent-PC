@@ -125,6 +125,7 @@ def test_plan_api_returns_typed_tasks_without_worker_authority(workspace_tmp_pat
         "max_seconds": 120,
         "max_total_tokens": 500,
         "max_output_tokens": None,
+        "top_k": None,
         "temperature": None,
         "top_p": None,
         "presence_penalty": None,

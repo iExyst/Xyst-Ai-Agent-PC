@@ -1318,6 +1318,7 @@ class RunStore:
         max_seconds: int = 900,
         max_total_tokens: int | None = None,
         max_output_tokens: int | None = None,
+        top_k: int | None = None,
         temperature: float | None = None,
         top_p: float | None = None,
         presence_penalty: float | None = None,
@@ -1494,6 +1495,8 @@ class RunStore:
             type(max_output_tokens) is not int or not 1 <= max_output_tokens <= 1_000_000
         ):
             raise ValueError("Output token limit must be an integer from 1 to 1000000.")
+        if top_k is not None and (type(top_k) is not int or not 1 <= top_k <= 1_000_000):
+            raise ValueError("top_k must be an integer from 1 to 1000000.")
         if temperature is not None and (
             type(temperature) not in {float, int} or not 0 <= temperature <= 2
         ):
@@ -1811,6 +1814,7 @@ class RunStore:
                     "state": RunState.QUEUED.value,
                     "max_total_tokens": max_total_tokens,
                     "max_output_tokens": max_output_tokens,
+                    "top_k": top_k,
                     "temperature": temperature,
                     "top_p": top_p,
                     "presence_penalty": presence_penalty,
@@ -2443,6 +2447,12 @@ class RunStore:
                 (run_id,),
             ).fetchone()
         run_limits["max_output_tokens"] = output[0] if output else None
+        with self._connection() as connection:
+            top_k = connection.execute(
+                "SELECT json_extract(payload,'$.top_k') FROM run_events WHERE run_id=? AND event_type='run.queued' ORDER BY sequence LIMIT 1",
+                (run_id,),
+            ).fetchone()
+        run_limits["top_k"] = top_k[0] if top_k else None
         with self._connection() as connection:
             temperature = connection.execute(
                 "SELECT json_extract(payload,'$.temperature') FROM run_events WHERE run_id=? AND event_type='run.queued' ORDER BY sequence LIMIT 1",

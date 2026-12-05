@@ -66,6 +66,7 @@ class FixtureProvider(LMStudioProvider):
         tools: list[dict[str, object]] | None = None,
         response_format: dict[str, object] | None = None,
         max_output_tokens: int | None = None,
+        top_k: int | None = None,
         temperature: float | None = None,
         top_p: float | None = None,
         presence_penalty: float | None = None,

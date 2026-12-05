@@ -29,6 +29,7 @@ HEADERS = {"Authorization": f"Bearer {TOKEN}"}
 class FixtureProvider(LMStudioProvider):
     last_chat_messages: list[dict[str, Any]] | None = None
     last_response_format: dict[str, Any] | None = None
+    last_top_k: int | None = None
     last_temperature: float | None = None
     last_top_p: float | None = None
     last_presence_penalty: float | None = None
@@ -47,6 +48,7 @@ class FixtureProvider(LMStudioProvider):
         tools: list[dict[str, Any]] | None = None,
         response_format: dict[str, Any] | None = None,
         max_output_tokens: int | None = None,
+        top_k: int | None = None,
         temperature: float | None = None,
         top_p: float | None = None,
         presence_penalty: float | None = None,
@@ -60,6 +62,7 @@ class FixtureProvider(LMStudioProvider):
             messages,
             tools,
             max_output_tokens,
+            top_k,
             temperature,
             top_p,
             presence_penalty,
@@ -82,6 +85,7 @@ class FixtureProvider(LMStudioProvider):
         tools: list[dict[str, Any]] | None = None,
         response_format: dict[str, Any] | None = None,
         max_output_tokens: int | None = None,
+        top_k: int | None = None,
         temperature: float | None = None,
         top_p: float | None = None,
         presence_penalty: float | None = None,
@@ -93,6 +97,7 @@ class FixtureProvider(LMStudioProvider):
     ) -> dict[str, Any]:
         self.last_chat_messages = messages
         self.last_response_format = response_format
+        self.last_top_k = top_k
         self.last_temperature = temperature
         self.last_top_p = top_p
         self.last_presence_penalty = presence_penalty
@@ -106,6 +111,7 @@ class FixtureProvider(LMStudioProvider):
             messages,
             tools,
             max_output_tokens,
+            top_k,
             temperature,
             top_p,
             presence_penalty,
@@ -133,6 +139,7 @@ class FixtureProvider(LMStudioProvider):
         tools: list[dict[str, Any]] | None = None,
         response_format: dict[str, Any] | None = None,
         max_output_tokens: int | None = None,
+        top_k: int | None = None,
         temperature: float | None = None,
         top_p: float | None = None,
         presence_penalty: float | None = None,
@@ -154,6 +161,7 @@ class FixtureProvider(LMStudioProvider):
             tools=tools,
             response_format=response_format,
             max_output_tokens=max_output_tokens,
+            top_k=top_k,
             temperature=temperature,
             top_p=top_p,
             presence_penalty=presence_penalty,
@@ -250,6 +258,7 @@ def test_chat_completion_sampling_is_forwarded_and_persisted(workspace_tmp_path:
             json={
                 "model": "fixture/model",
                 "messages": [{"role": "user", "content": "Say hello."}],
+                "top_k": 44,
                 "temperature": 0.25,
                 "top_p": 0.8,
                 "presence_penalty": 1.25,
@@ -262,11 +271,13 @@ def test_chat_completion_sampling_is_forwarded_and_persisted(workspace_tmp_path:
     run = store.get_run(run_id)
     assert run is not None
     assert run["limits"]["temperature"] == 0.25
+    assert run["limits"]["top_k"] == 44
     assert run["limits"]["top_p"] == 0.8
     assert run["limits"]["presence_penalty"] == 1.25
     assert run["limits"]["frequency_penalty"] == -0.5
     assert run["limits"]["stop_sequences"] == ["END", "<done>"]
     assert provider.last_temperature == 0.25
+    assert provider.last_top_k == 44
     assert provider.last_top_p == 0.8
     assert provider.last_presence_penalty == 1.25
     assert provider.last_frequency_penalty == -0.5
@@ -296,6 +307,20 @@ def test_chat_completion_penalties_are_bounded() -> None:
         except ValueError:
             continue
         raise AssertionError(f"{field} accepted out-of-range value {value}.")
+
+
+def test_chat_completion_top_k_is_bounded() -> None:
+    base = {
+        "model": "fixture/model",
+        "messages": [{"role": "user", "content": "Say hello."}],
+    }
+    assert parse_chat_completion({**base, "top_k": 44}).top_k == 44
+    for value in (0, 1_000_001, True, 1.5):
+        try:
+            parse_chat_completion({**base, "top_k": value})
+        except ValueError:
+            continue
+        raise AssertionError(f"top_k accepted invalid value {value!r}.")
 
 
 def test_chat_completion_stop_string_normalizes_to_one_sequence() -> None:
@@ -1724,6 +1749,7 @@ def test_chat_completion_request_schema_is_published_in_openapi(workspace_tmp_pa
             "model",
             "messages",
             "stream",
+            "top_k",
             "max_tokens",
             "max_completion_tokens",
             "temperature",

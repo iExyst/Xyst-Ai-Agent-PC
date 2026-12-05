@@ -1617,6 +1617,19 @@
             ],
             "title": "Temperature"
           },
+          "top_k": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top K"
+          },
           "top_p": {
             "anyOf": [
               {
@@ -6010,6 +6023,19 @@
             ],
             "title": "Temperature"
           },
+          "top_k": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top K"
+          },
           "top_p": {
             "anyOf": [
               {
@@ -8577,6 +8603,19 @@
               }
             ],
             "title": "Temperature"
+          },
+          "top_k": {
+            "anyOf": [
+              {
+                "maximum": 1000000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top K"
           },
           "top_p": {
             "anyOf": [
@@ -19488,6 +19527,19 @@
                       }
                     ],
                     "title": "Temperature"
+                  },
+                  "top_k": {
+                    "anyOf": [
+                      {
+                        "maximum": 1000000.0,
+                        "minimum": 1.0,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Top K"
                   },
                   "top_p": {
                     "anyOf": [

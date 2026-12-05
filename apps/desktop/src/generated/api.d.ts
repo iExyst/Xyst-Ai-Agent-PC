@@ -3560,6 +3560,8 @@ export interface components {
             stop_sequences?: string[] | null;
             /** Temperature */
             temperature?: number | null;
+            /** Top K */
+            top_k?: number | null;
             /** Top P */
             top_p?: number | null;
             /** Transcription Model */
@@ -5002,6 +5004,8 @@ export interface components {
             stop_sequences?: string[] | null;
             /** Temperature */
             temperature?: number | null;
+            /** Top K */
+            top_k?: number | null;
             /** Top P */
             top_p?: number | null;
         };
@@ -5830,6 +5834,8 @@ export interface components {
             stop_sequences?: string[] | null;
             /** Temperature */
             temperature?: number | null;
+            /** Top K */
+            top_k?: number | null;
             /** Top P */
             top_p?: number | null;
         };
@@ -12568,6 +12574,8 @@ export interface operations {
                     stream?: boolean;
                     /** Temperature */
                     temperature?: number | null;
+                    /** Top K */
+                    top_k?: number | null;
                     /** Top P */
                     top_p?: number | null;
                 };

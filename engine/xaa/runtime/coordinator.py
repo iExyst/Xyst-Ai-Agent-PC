@@ -460,6 +460,9 @@ class Coordinator:
         temperature = run["limits"].get("temperature")
         if temperature is not None:
             options["temperature"] = temperature
+        top_k = run["limits"].get("top_k")
+        if top_k is not None:
+            options["top_k"] = top_k
         top_p = run["limits"].get("top_p")
         if top_p is not None:
             options["top_p"] = top_p
