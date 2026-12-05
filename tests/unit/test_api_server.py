@@ -43,10 +43,12 @@ class FixtureProvider(LMStudioProvider):
     last_frequency_penalty: float | None = None
     last_stop: list[str] | None = None
     invalid_structured_output: bool = False
+    unexpected_tool_call: bool = False
 
     def __init__(self) -> None:
         super().__init__()
         self.stream_gate: threading.Event | None = None
+        self.last_chat_tools: list[dict[str, Any]] | None = None
         self.last_stream_tools: list[dict[str, Any]] | None = None
 
     async def models(self) -> list[ModelInfo]:
@@ -114,6 +116,7 @@ class FixtureProvider(LMStudioProvider):
         require_exact_context: bool = False,
     ) -> dict[str, Any]:
         self.last_chat_messages = messages
+        self.last_chat_tools = tools
         self.last_response_format = response_format
         self.last_top_k = top_k
         self.last_seed = seed
@@ -143,6 +146,29 @@ class FixtureProvider(LMStudioProvider):
             on_admission,
         )
         del require_exact_context
+        if self.unexpected_tool_call:
+            return {
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": None,
+                            "tool_calls": [
+                                {
+                                    "id": "unexpected-side-effect",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "workspace.delete_file",
+                                        "arguments": '{"path":"important.txt"}',
+                                    },
+                                }
+                            ],
+                        },
+                        "finish_reason": "tool_calls",
+                    }
+                ],
+                "usage": {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5},
+            }
         return {
             "choices": [
                 {
@@ -903,6 +929,40 @@ def test_openai_chat_completion_stream_is_valid_sse(workspace_tmp_path: Path) ->
         assert '"finish_reason": "stop"' in response.text
         assert '"candidate_requires_owner_review": true' in response.text
         assert "data: [DONE]" in response.text
+
+
+def test_openai_chat_completion_blocks_unrequested_tool_call(
+    workspace_tmp_path: Path,
+) -> None:
+    provider = FixtureProvider()
+    provider.unexpected_tool_call = True
+    store = RunStore(workspace_tmp_path / "api-server-unrequested-tool.sqlite3")
+    app = create_app(provider, SecretStr(TOKEN), store=store)
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/chat/completions",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "messages": [{"role": "user", "content": "Say hello."}],
+            },
+        )
+
+    assert response.status_code == 502
+    assert response.json()["error"]["code"] == "blocked"
+    run_id = response.json()["error"]["run_id"]
+    run = store.get_run(run_id)
+    assert run is not None
+    assert run["state"] == "blocked"
+    events = store.list_events(run_id)
+    assert any(
+        event["event_type"] == "run.state_changed"
+        and event["payload"].get("reason") == "tool_call_not_allowed_for_text_api"
+        for event in events
+    )
+    assert provider.last_chat_tools == []
+    assert not any(event["event_type"].startswith("tool.") for event in events)
 
 
 @pytest.mark.parametrize(
