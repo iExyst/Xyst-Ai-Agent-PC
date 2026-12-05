@@ -1563,6 +1563,21 @@
             "title": "Specialist Credential Grants",
             "type": "array"
           },
+          "stop_sequences": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 4,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Sequences"
+          },
           "temperature": {
             "anyOf": [
               {
@@ -5915,6 +5930,21 @@
             "title": "Pre Inference Token Reservations",
             "type": "boolean"
           },
+          "stop_sequences": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 4,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Sequences"
+          },
           "temperature": {
             "anyOf": [
               {
@@ -8441,6 +8471,21 @@
               }
             ],
             "title": "Max Total Tokens"
+          },
+          "stop_sequences": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 4,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Sequences"
           },
           "temperature": {
             "anyOf": [
@@ -19304,6 +19349,23 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "stop": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Stop"
                   },
                   "stream": {
                     "default": false,

@@ -1320,6 +1320,7 @@ class RunStore:
         max_output_tokens: int | None = None,
         temperature: float | None = None,
         top_p: float | None = None,
+        stop_sequences: list[str] | None = None,
         response_format: dict[str, Any] | None = None,
         pre_inference_token_reservations: bool = False,
         file_checks: list[dict[str, Any]] | None = None,
@@ -1501,6 +1502,15 @@ class RunStore:
             raise ValueError("top_p must be a finite number from 0 to 1.")
         if top_p is not None:
             top_p = float(top_p)
+        if stop_sequences is not None and (
+            not 1 <= len(stop_sequences) <= 4
+            or any(
+                type(value) is not str or not value or len(value) > 256 for value in stop_sequences
+            )
+        ):
+            raise ValueError(
+                "Stop sequences must contain 1–4 non-empty strings of at most 256 characters."
+            )
         if response_format is not None:
             from xaa.channels.api_server import ChatResponseFormat
 
@@ -1789,6 +1799,7 @@ class RunStore:
                     "max_output_tokens": max_output_tokens,
                     "temperature": temperature,
                     "top_p": top_p,
+                    "stop_sequences": stop_sequences,
                     "response_format": response_format,
                     "pre_inference_token_reservations": pre_inference_token_reservations,
                     "memory_scope": memory_scope,
@@ -2428,6 +2439,14 @@ class RunStore:
                 (run_id,),
             ).fetchone()
         run_limits["top_p"] = top_p[0] if top_p else None
+        with self._connection() as connection:
+            stop_sequences = connection.execute(
+                "SELECT json_extract(payload,'$.stop_sequences') FROM run_events WHERE run_id=? AND event_type='run.queued' ORDER BY sequence LIMIT 1",
+                (run_id,),
+            ).fetchone()
+        run_limits["stop_sequences"] = (
+            json.loads(stop_sequences[0]) if stop_sequences and stop_sequences[0] else None
+        )
         with self._connection() as connection:
             structured_output = connection.execute(
                 "SELECT json_extract(payload,'$.response_format') FROM run_events WHERE run_id=? AND event_type='run.queued' ORDER BY sequence LIMIT 1",

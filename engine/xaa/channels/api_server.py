@@ -522,6 +522,7 @@ class ChatCompletionRequest(BaseModel):
     max_completion_tokens: int | None = Field(default=None, gt=0, le=1_000_000)
     temperature: float | None = Field(default=None, ge=0, le=2, strict=True)
     top_p: float | None = Field(default=None, ge=0, le=1, strict=True)
+    stop: str | list[str] | None = None
     response_format: ChatResponseFormat | None = None
 
     @field_validator("model")
@@ -531,6 +532,24 @@ class ChatCompletionRequest(BaseModel):
         if not normalized or any(ord(character) < 32 for character in normalized):
             raise ValueError("model must be a non-empty model identifier")
         return normalized
+
+    @field_validator("stop")
+    @classmethod
+    def bounded_stop_sequences(cls, value: str | list[str] | None) -> str | list[str] | None:
+        if value is None:
+            return None
+        sequences = [value] if isinstance(value, str) else value
+        if not 1 <= len(sequences) <= 4 or any(
+            not sequence or len(sequence) > 256 for sequence in sequences
+        ):
+            raise ValueError("stop must contain 1–4 non-empty sequences of at most 256 characters.")
+        return value
+
+    @property
+    def stop_sequences(self) -> list[str] | None:
+        if self.stop is None:
+            return None
+        return [self.stop] if isinstance(self.stop, str) else self.stop
 
     @model_validator(mode="after")
     def valid_turn(self) -> ChatCompletionRequest:

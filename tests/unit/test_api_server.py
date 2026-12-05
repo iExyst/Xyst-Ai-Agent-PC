@@ -13,7 +13,11 @@ from pydantic import SecretStr
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 from xaa.api.app import create_app
-from xaa.channels.api_server import ChatResponseFormat, stream_text_for_inference
+from xaa.channels.api_server import (
+    ChatResponseFormat,
+    parse_chat_completion,
+    stream_text_for_inference,
+)
 from xaa.providers.lm_studio import LMStudioProvider, ModelCapabilities, ModelInfo
 from xaa.storage.cli_chat import CLIChatStore
 from xaa.storage.runs import RunStore
@@ -27,6 +31,7 @@ class FixtureProvider(LMStudioProvider):
     last_response_format: dict[str, Any] | None = None
     last_temperature: float | None = None
     last_top_p: float | None = None
+    last_stop: list[str] | None = None
     invalid_structured_output: bool = False
 
     async def models(self) -> list[ModelInfo]:
@@ -42,6 +47,7 @@ class FixtureProvider(LMStudioProvider):
         max_output_tokens: int | None = None,
         temperature: float | None = None,
         top_p: float | None = None,
+        stop: list[str] | None = None,
         on_admission: Any = None,
         require_exact_context: bool = False,
     ) -> AsyncGenerator[str]:
@@ -52,6 +58,7 @@ class FixtureProvider(LMStudioProvider):
             max_output_tokens,
             temperature,
             top_p,
+            stop,
             on_admission,
             require_exact_context,
         )
@@ -71,6 +78,7 @@ class FixtureProvider(LMStudioProvider):
         max_output_tokens: int | None = None,
         temperature: float | None = None,
         top_p: float | None = None,
+        stop: list[str] | None = None,
         reasoning_effort: Any = None,
         on_admission: Any = None,
         require_exact_context: bool = False,
@@ -79,6 +87,7 @@ class FixtureProvider(LMStudioProvider):
         self.last_response_format = response_format
         self.last_temperature = temperature
         self.last_top_p = top_p
+        self.last_stop = stop
         content = '{"answer":"fixture"}' if response_format is not None else "hello world"
         if response_format is not None and self.invalid_structured_output:
             content = "not JSON"
@@ -89,6 +98,7 @@ class FixtureProvider(LMStudioProvider):
             max_output_tokens,
             temperature,
             top_p,
+            stop,
             reasoning_effort,
             on_admission,
         )
@@ -113,6 +123,7 @@ class FixtureProvider(LMStudioProvider):
         max_output_tokens: int | None = None,
         temperature: float | None = None,
         top_p: float | None = None,
+        stop: list[str] | None = None,
         on_admission: Any = None,
         on_content: Any = None,
         require_exact_context: bool = False,
@@ -131,6 +142,7 @@ class FixtureProvider(LMStudioProvider):
             max_output_tokens=max_output_tokens,
             temperature=temperature,
             top_p=top_p,
+            stop=stop,
             on_admission=on_admission,
             require_exact_context=require_exact_context,
         )
@@ -224,6 +236,7 @@ def test_chat_completion_temperature_is_forwarded_and_persisted(workspace_tmp_pa
                 "messages": [{"role": "user", "content": "Say hello."}],
                 "temperature": 0.25,
                 "top_p": 0.8,
+                "stop": ["END", "<done>"],
             },
         )
     assert response.status_code == 200, response.text
@@ -232,8 +245,21 @@ def test_chat_completion_temperature_is_forwarded_and_persisted(workspace_tmp_pa
     assert run is not None
     assert run["limits"]["temperature"] == 0.25
     assert run["limits"]["top_p"] == 0.8
+    assert run["limits"]["stop_sequences"] == ["END", "<done>"]
     assert provider.last_temperature == 0.25
     assert provider.last_top_p == 0.8
+    assert provider.last_stop == ["END", "<done>"]
+
+
+def test_chat_completion_stop_string_normalizes_to_one_sequence() -> None:
+    parsed = parse_chat_completion(
+        {
+            "model": "fixture/model",
+            "messages": [{"role": "user", "content": "Say hello."}],
+            "stop": "END",
+        }
+    )
+    assert parsed.stop_sequences == ["END"]
 
 
 def test_openai_chat_completion_passes_and_persists_structured_output_format(
@@ -1655,5 +1681,6 @@ def test_chat_completion_request_schema_is_published_in_openapi(workspace_tmp_pa
             "max_completion_tokens",
             "temperature",
             "top_p",
+            "stop",
             "response_format",
         }

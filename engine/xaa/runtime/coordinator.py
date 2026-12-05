@@ -463,6 +463,9 @@ class Coordinator:
         top_p = run["limits"].get("top_p")
         if top_p is not None:
             options["top_p"] = top_p
+        stop_sequences = run["limits"].get("stop_sequences")
+        if isinstance(stop_sequences, list):
+            options["stop"] = stop_sequences
         if not self.stream_responses:
             try:
                 return await self.provider.chat(

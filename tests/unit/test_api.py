@@ -1983,6 +1983,9 @@ def test_token_settings_survive_public_create_read_and_control(workspace_tmp_pat
         "max_seconds": 900,
         "max_total_tokens": 5000,
         "max_output_tokens": 128,
+        "temperature": None,
+        "top_p": None,
+        "stop_sequences": None,
         "pre_inference_token_reservations": False,
     }
     with TestClient(create_app(provider, SecretStr(TOKEN), store=store)) as client:

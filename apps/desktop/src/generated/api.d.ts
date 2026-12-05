@@ -3552,6 +3552,8 @@ export interface components {
             procedure_trial?: components["schemas"]["SkillTrial"] | null;
             /** Specialist Credential Grants */
             specialist_credential_grants?: components["schemas"]["SpecialistCredentialGrant"][];
+            /** Stop Sequences */
+            stop_sequences?: string[] | null;
             /** Temperature */
             temperature?: number | null;
             /** Top P */
@@ -4988,6 +4990,8 @@ export interface components {
              * @default false
              */
             pre_inference_token_reservations: boolean;
+            /** Stop Sequences */
+            stop_sequences?: string[] | null;
             /** Temperature */
             temperature?: number | null;
             /** Top P */
@@ -5810,6 +5814,8 @@ export interface components {
             max_seconds: number;
             /** Max Total Tokens */
             max_total_tokens?: number | null;
+            /** Stop Sequences */
+            stop_sequences?: string[] | null;
             /** Temperature */
             temperature?: number | null;
             /** Top P */
@@ -12537,6 +12543,8 @@ export interface operations {
                          */
                         type: "text" | "json_object" | "json_schema";
                     } | null;
+                    /** Stop */
+                    stop?: string | string[] | null;
                     /**
                      * Stream
                      * @default false

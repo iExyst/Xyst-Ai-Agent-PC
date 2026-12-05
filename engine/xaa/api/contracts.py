@@ -19,6 +19,7 @@ class TaskBudgets(BaseModel):
     max_output_tokens: int | None = Field(default=None, ge=1, le=1_000_000)
     temperature: float | None = Field(default=None, ge=0, le=2)
     top_p: float | None = Field(default=None, ge=0, le=1)
+    stop_sequences: list[str] | None = Field(default=None, max_length=4)
 
 
 class RunLimits(TaskBudgets):
