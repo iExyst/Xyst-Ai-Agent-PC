@@ -10142,7 +10142,6 @@
             "name": "job_id",
             "required": true,
             "schema": {
-              "pattern": "^[a-f0-9]{12}$",
               "title": "Job Id",
               "type": "string"
             }
@@ -10189,7 +10188,6 @@
             "name": "job_id",
             "required": true,
             "schema": {
-              "pattern": "^[a-f0-9]{12}$",
               "title": "Job Id",
               "type": "string"
             }
@@ -10234,7 +10232,6 @@
             "name": "job_id",
             "required": true,
             "schema": {
-              "pattern": "^[a-f0-9]{12}$",
               "title": "Job Id",
               "type": "string"
             }
@@ -10291,7 +10288,6 @@
             "name": "job_id",
             "required": true,
             "schema": {
-              "pattern": "^[a-f0-9]{12}$",
               "title": "Job Id",
               "type": "string"
             }
@@ -10338,7 +10334,6 @@
             "name": "job_id",
             "required": true,
             "schema": {
-              "pattern": "^[a-f0-9]{12}$",
               "title": "Job Id",
               "type": "string"
             }
@@ -10385,7 +10380,6 @@
             "name": "job_id",
             "required": true,
             "schema": {
-              "pattern": "^[a-f0-9]{12}$",
               "title": "Job Id",
               "type": "string"
             }
