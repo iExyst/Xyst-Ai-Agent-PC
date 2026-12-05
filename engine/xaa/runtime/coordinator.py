@@ -2505,6 +2505,39 @@ class Coordinator:
             tools.append(RUN_READY_TOOL)
         return tools
 
+    def _stop_at_caller_function_handoff(
+        self,
+        run_id: str,
+        token: str,
+        calls: list[Any],
+        tools: list[dict[str, Any]],
+    ) -> None:
+        """Persist the owner-independent boundary for OpenAI caller function proposals."""
+        allowed_names = {
+            cast(dict[str, Any], item["function"]).get("name")
+            for item in tools
+            if isinstance(item.get("function"), dict)
+        }
+        valid = True
+        for call in calls:
+            if not isinstance(call, dict):
+                valid = False
+                break
+            call_value = cast(dict[str, Any], call)
+            function_value = call_value.get("function")
+            if not isinstance(function_value, dict):
+                valid = False
+                break
+            if cast(dict[str, Any], function_value).get("name") not in allowed_names:
+                valid = False
+                break
+        self.store.transition(
+            run_id,
+            RunState.BLOCKED,
+            reason="caller_function_handoff" if valid else "caller_function_not_defined",
+            owner=token,
+        )
+
     def _load_procedure_trial(
         self, run_id: str, token: str, messages: list[dict[str, Any]]
     ) -> None:
@@ -2861,6 +2894,12 @@ class Coordinator:
                 break
         run["api_text_only"] = queued_payload.get("api_text_only") is True
         run["api_stream"] = queued_payload.get("api_stream") is True
+        api_function_tools_value = queued_payload.get("api_function_tools")
+        run["api_function_tools"] = (
+            cast(list[dict[str, Any]], api_function_tools_value)
+            if isinstance(api_function_tools_value, list)
+            else []
+        )
         try:
             self.store.transition(run_id, RunState.PLANNING, owner=token)
             self.store.resolve_interrupted_reads(run_id, token)
@@ -2911,7 +2950,11 @@ class Coordinator:
             if history is None:
                 return
             messages.extend(history)
-            tools = [] if run.get("api_text_only") else self._tools(run_id, run)
+            tools = (
+                run.get("api_function_tools", [])
+                if run.get("api_text_only")
+                else self._tools(run_id, run)
+            )
             answer_requested = any(
                 event["event_type"] == "model.answer_requested"
                 for event in self.store.list_events(run_id)
@@ -2989,6 +3032,11 @@ class Coordinator:
                 self.store.check_token_budget(run_id, token, before_inference=False)
                 messages.append(message)
                 calls = message.get("tool_calls", [])
+                if calls and run.get("api_function_tools"):
+                    self._stop_at_caller_function_handoff(
+                        run_id, token, cast(list[Any], calls), run["api_function_tools"]
+                    )
+                    return
                 if calls and run.get("api_text_only"):
                     self.store.transition(
                         run_id,

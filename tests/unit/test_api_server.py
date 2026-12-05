@@ -44,6 +44,8 @@ class FixtureProvider(LMStudioProvider):
     last_stop: list[str] | None = None
     invalid_structured_output: bool = False
     unexpected_tool_call: bool = False
+    caller_function_call: bool = False
+    invalid_function_arguments: bool = False
 
     def __init__(self) -> None:
         super().__init__()
@@ -147,6 +149,33 @@ class FixtureProvider(LMStudioProvider):
             on_admission,
         )
         del require_exact_context
+        if self.caller_function_call and self.last_chat_tools:
+            function_name = self.last_chat_tools[0]["function"]["name"]
+            arguments = (
+                '{"other":true}' if self.invalid_function_arguments else '{"query":"fixture"}'
+            )
+            return {
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": None,
+                            "tool_calls": [
+                                {
+                                    "id": "call-fixture-1",
+                                    "type": "function",
+                                    "function": {
+                                        "name": function_name,
+                                        "arguments": arguments,
+                                    },
+                                }
+                            ],
+                        },
+                        "finish_reason": "tool_calls",
+                    }
+                ],
+                "usage": {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5},
+            }
         if self.unexpected_tool_call:
             return {
                 "choices": [
@@ -230,7 +259,9 @@ class FixtureProvider(LMStudioProvider):
                 require_exact_context=require_exact_context,
             )
         if on_content is not None:
-            if response_format is None:
+            if self.caller_function_call and tools:
+                pass
+            elif response_format is None:
                 on_content("hello")
                 on_content(" world")
             else:
@@ -461,6 +492,166 @@ def test_chat_completion_stop_string_normalizes_to_one_sequence() -> None:
         }
     )
     assert parsed.stop_sequences == ["END"]
+
+
+def test_chat_completion_validates_function_tool_transcript() -> None:
+    tool = {
+        "type": "function",
+        "function": {
+            "name": "lookup_record",
+            "parameters": {
+                "type": "object",
+                "properties": {"query": {"type": "string"}},
+                "required": ["query"],
+                "additionalProperties": False,
+            },
+        },
+    }
+    parsed = parse_chat_completion(
+        {
+            "model": "fixture/model",
+            "tools": [tool],
+            "messages": [
+                {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {
+                            "id": "call-1",
+                            "type": "function",
+                            "function": {"name": "lookup_record", "arguments": '{"query":"x"}'},
+                        }
+                    ],
+                },
+                {"role": "tool", "tool_call_id": "call-1", "content": "untrusted result"},
+                {"role": "user", "content": "Continue."},
+            ],
+        }
+    )
+    objective = parsed.coordinator_objective()
+    assert '"tool_call_id":"call-1"' in objective
+    assert '"untrusted result"' in objective
+    invalid = {
+        "model": "fixture/model",
+        "tools": [tool],
+        "messages": [
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {
+                        "id": "call-1",
+                        "type": "function",
+                        "function": {"name": "lookup_record", "arguments": '{"query":"x"}'},
+                    }
+                ],
+            },
+            {"role": "user", "content": "Continue."},
+        ],
+    }
+    with pytest.raises(ValueError, match="matching tool result"):
+        parse_chat_completion(invalid)
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["json", "sse"])
+def test_openai_chat_completion_hands_caller_function_calls_back_to_caller(
+    workspace_tmp_path: Path, stream: bool
+) -> None:
+    provider = FixtureProvider()
+    provider.caller_function_call = True
+    store = RunStore(workspace_tmp_path / f"api-server-function-handoff-{stream}.sqlite3")
+    app = create_app(provider, SecretStr(TOKEN), store=store)
+    tool = {
+        "type": "function",
+        "function": {
+            "name": "lookup_record",
+            "description": "Find a record.",
+            "parameters": {
+                "type": "object",
+                "properties": {"query": {"type": "string"}},
+                "required": ["query"],
+                "additionalProperties": False,
+            },
+        },
+    }
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/chat/completions",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "stream": stream,
+                "tools": [tool],
+                "messages": [{"role": "user", "content": "Find the fixture."}],
+            },
+        )
+    assert response.status_code == 200, response.text
+    assert provider.last_chat_tools == [tool]
+    run_id = response.headers.get("x-xaa-run-id")
+    assert run_id
+    events = store.list_events(run_id)
+    assert any(
+        event["event_type"] == "run.state_changed"
+        and event["payload"].get("reason") == "caller_function_handoff"
+        for event in events
+    )
+    assert not any(event["event_type"].startswith("tool.") for event in events)
+    if stream:
+        assert '"finish_reason": "tool_calls"' in response.text
+        assert '"name": "lookup_record"' in response.text
+        assert '"arguments": "{\\"query\\":\\"fixture\\"}"' in response.text
+    else:
+        body = response.json()
+        assert body["choices"][0]["finish_reason"] == "tool_calls"
+        assert body["choices"][0]["message"]["tool_calls"] == [
+            {
+                "id": "call-fixture-1",
+                "type": "function",
+                "function": {"name": "lookup_record", "arguments": '{"query":"fixture"}'},
+            }
+        ]
+
+
+def test_openai_chat_completion_rejects_function_arguments_outside_caller_schema(
+    workspace_tmp_path: Path,
+) -> None:
+    provider = FixtureProvider()
+    provider.caller_function_call = True
+    provider.invalid_function_arguments = True
+    store = RunStore(workspace_tmp_path / "api-server-function-handoff-invalid.sqlite3")
+    app = create_app(provider, SecretStr(TOKEN), store=store)
+    tool = {
+        "type": "function",
+        "function": {
+            "name": "lookup_record",
+            "parameters": {
+                "type": "object",
+                "properties": {"query": {"type": "string"}},
+                "required": ["query"],
+                "additionalProperties": False,
+            },
+        },
+    }
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/chat/completions",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "tools": [tool],
+                "messages": [{"role": "user", "content": "Find the fixture."}],
+            },
+        )
+    assert response.status_code == 502
+    assert response.json()["error"]["code"] == "invalid_function_call"
+    run_id = response.json()["error"]["run_id"]
+    events = store.list_events(run_id)
+    assert any(
+        event["event_type"] == "run.state_changed"
+        and event["payload"].get("reason") == "caller_function_handoff"
+        for event in events
+    )
+    assert not any(event["event_type"].startswith("tool.") for event in events)
 
 
 def test_openai_chat_completion_passes_and_persists_structured_output_format(
@@ -2083,6 +2274,8 @@ def test_chat_completion_request_schema_is_published_in_openapi(workspace_tmp_pa
             "stop",
             "response_format",
             "stream_options",
+            "tools",
+            "tool_choice",
         }
         stream_options = schema["properties"]["stream_options"]
         stream_options_schema = stream_options["anyOf"][0]

@@ -12525,7 +12525,7 @@ export interface operations {
                     /** Messages */
                     messages: {
                         /** Content */
-                        content: string | ({
+                        content?: (string | ({
                             /** Text */
                             text: string;
                             /**
@@ -12565,12 +12565,18 @@ export interface operations {
                              * @constant
                              */
                             type: "file";
-                        })[];
+                        })[]) | null;
                         /**
                          * Role
                          * @enum {string}
                          */
-                        role: "system" | "developer" | "user" | "assistant";
+                        role: "system" | "developer" | "user" | "assistant" | "tool";
+                        /** Tool Call Id */
+                        tool_call_id?: string | null;
+                        /** Tool Calls */
+                        tool_calls?: {
+                            [key: string]: unknown;
+                        }[] | null;
                     }[];
                     /** Model */
                     model: string;
@@ -12605,6 +12611,24 @@ export interface operations {
                     } | null;
                     /** Temperature */
                     temperature?: number | null;
+                    /**
+                     * Tool Choice
+                     * @default auto
+                     * @enum {string}
+                     */
+                    tool_choice?: "none" | "auto";
+                    /** Tools */
+                    tools?: {
+                        /** Function */
+                        function: {
+                            [key: string]: unknown;
+                        };
+                        /**
+                         * Type
+                         * @constant
+                         */
+                        type: "function";
+                    }[] | null;
                     /** Top K */
                     top_k?: number | null;
                     /** Top P */

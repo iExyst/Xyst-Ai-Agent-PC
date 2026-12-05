@@ -441,13 +441,56 @@ class ResponsesMessage(BaseModel):
 class ChatMessage(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    role: Literal["system", "developer", "user", "assistant"]
-    content: str | list[ChatTextPart | ChatImagePart | ChatFilePart] = Field(
-        min_length=1, max_length=32_000
+    role: Literal["system", "developer", "user", "assistant", "tool"]
+    content: str | None | list[ChatTextPart | ChatImagePart | ChatFilePart] = Field(
+        default=None, min_length=1, max_length=32_000
     )
+    tool_calls: list[dict[str, Any]] | None = Field(default=None, max_length=32)
+    tool_call_id: str | None = Field(default=None, min_length=1, max_length=128)
 
     @model_validator(mode="after")
     def valid_content(self) -> ChatMessage:
+        if self.role == "tool":
+            if (
+                not isinstance(self.content, str)
+                or self.tool_call_id is None
+                or self.tool_calls is not None
+            ):
+                raise ValueError("tool messages require string content and tool_call_id only.")
+            return self
+        if self.role == "assistant" and self.tool_calls:
+            if self.content is not None and not isinstance(self.content, str):
+                raise ValueError("assistant tool-call messages require string or null content.")
+            if self.tool_call_id is not None:
+                raise ValueError("assistant messages cannot contain tool_call_id.")
+            for call in self.tool_calls:
+                if (
+                    set(call) != {"id", "type", "function"}
+                    or call.get("type") != "function"
+                    or not isinstance(call.get("id"), str)
+                    or re.fullmatch(r"[A-Za-z0-9_-]{1,128}", str(call.get("id"))) is None
+                ):
+                    raise ValueError("assistant tool_calls must use bounded function calls.")
+                function_value = call.get("function")
+                if not isinstance(function_value, dict):
+                    raise ValueError("assistant tool_calls contain an invalid function payload.")
+                function = cast(dict[str, Any], function_value)
+                if (
+                    set(function) != {"name", "arguments"}
+                    or not isinstance(function.get("name"), str)
+                    or not isinstance(function.get("arguments"), str)
+                    or re.fullmatch(r"[A-Za-z0-9_-]{1,64}", str(function.get("name"))) is None
+                    or len(str(function.get("arguments")).encode("utf-8")) > 32_768
+                ):
+                    raise ValueError("assistant tool_calls contain an invalid function payload.")
+            ids = [str(call["id"]) for call in self.tool_calls]
+            if len(ids) != len(set(ids)):
+                raise ValueError("assistant tool-call IDs must be unique.")
+            return self
+        if self.tool_call_id is not None or self.tool_calls is not None:
+            raise ValueError("tool call fields are valid only on assistant or tool messages.")
+        if self.content is None:
+            raise ValueError("message content is required.")
         if isinstance(self.content, str):
             return self
         if len(self.content) > 50:
@@ -462,13 +505,15 @@ class ChatMessage(BaseModel):
 
     @property
     def text_content(self) -> str:
+        if self.content is None:
+            return ""
         if isinstance(self.content, str):
             return self.content
         return "\n".join(part.text for part in self.content if isinstance(part, ChatTextPart))
 
     @property
     def image_data_url(self) -> str | None:
-        if isinstance(self.content, str):
+        if self.content is None or isinstance(self.content, str):
             return None
         return next(
             (part.image_url.url for part in self.content if isinstance(part, ChatImagePart)), None
@@ -476,7 +521,7 @@ class ChatMessage(BaseModel):
 
     @property
     def document_data_url(self) -> str | None:
-        if isinstance(self.content, str):
+        if self.content is None or isinstance(self.content, str):
             return None
         return next(
             (
@@ -489,7 +534,7 @@ class ChatMessage(BaseModel):
 
     @property
     def document_file_id(self) -> str | None:
-        if isinstance(self.content, str):
+        if self.content is None or isinstance(self.content, str):
             return None
         return next(
             (
@@ -506,11 +551,38 @@ class ChatMessage(BaseModel):
 
     @property
     def document_filename(self) -> str | None:
-        if isinstance(self.content, str):
+        if self.content is None or isinstance(self.content, str):
             return None
         return next(
             (part.file.filename for part in self.content if isinstance(part, ChatFilePart)), None
         )
+
+
+class ChatFunctionTool(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    type: Literal["function"]
+    function: dict[str, Any]
+
+    @model_validator(mode="after")
+    def valid_function(self) -> ChatFunctionTool:
+        function = self.function
+        if set(function) - {"name", "description", "parameters", "strict"}:
+            raise ValueError("function tools contain unsupported fields.")
+        name = function.get("name")
+        if not isinstance(name, str) or re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name) is None:
+            raise ValueError("function tool names must be 1–64 safe characters.")
+        description = function.get("description", "")
+        if not isinstance(description, str) or len(description) > 1000:
+            raise ValueError("function tool descriptions are limited to 1,000 characters.")
+        strict = function.get("strict", False)
+        if type(strict) is not bool:
+            raise ValueError("function tool strict must be a boolean.")
+        schema = function.get("parameters", {"type": "object", "properties": {}})
+        if not isinstance(schema, dict):
+            raise TypeError("function tool parameters must be a JSON Schema object.")
+        function["parameters"] = _validate_structured_output_schema(cast(dict[str, Any], schema))
+        return self
 
 
 class ChatCompletionStreamOptions(BaseModel):
@@ -537,6 +609,8 @@ class ChatCompletionRequest(BaseModel):
     stop: str | list[str] | None = None
     response_format: ChatResponseFormat | None = None
     stream_options: ChatCompletionStreamOptions | None = None
+    tools: list[ChatFunctionTool] | None = Field(default=None, max_length=32)
+    tool_choice: Literal["none", "auto"] = "auto"
 
     @field_validator("model")
     @classmethod
@@ -598,6 +672,41 @@ class ChatCompletionRequest(BaseModel):
             raise ValueError("set only one of max_tokens or max_completion_tokens")
         if self.messages[-1].role != "user":
             raise ValueError("the final message must have role 'user'")
+        function_names = [tool.function["name"] for tool in self.tools or []]
+        if len(function_names) != len(set(function_names)):
+            raise ValueError("function tool names must be unique.")
+        serialized_tool_bytes = len(
+            json.dumps(
+                [tool.model_dump(mode="json") for tool in self.tools or []], separators=(",", ":")
+            ).encode("utf-8")
+        )
+        if serialized_tool_bytes > 64_000:
+            raise ValueError("combined function tool definitions exceed 64,000 bytes.")
+        call_ids: list[str] = []
+        result_ids: list[str] = []
+        for message in self.messages:
+            if message.tool_calls:
+                for call in message.tool_calls:
+                    call_ids.append(str(call["id"]))
+                    function = call["function"]
+                    if function["name"] not in function_names:
+                        raise ValueError("assistant transcript uses a function absent from tools.")
+                    try:
+                        arguments = json.loads(function["arguments"])
+                    except json.JSONDecodeError as exc:
+                        raise ValueError(
+                            "assistant tool arguments must contain valid JSON."
+                        ) from exc
+                    if not isinstance(arguments, dict):
+                        raise ValueError("assistant tool arguments must be a JSON object.")
+            if message.role == "tool" and message.tool_call_id:
+                result_ids.append(message.tool_call_id)
+        if len(call_ids) != len(set(call_ids)) or len(result_ids) != len(set(result_ids)):
+            raise ValueError("tool call IDs and tool results must be unique.")
+        if set(call_ids) != set(result_ids) and (call_ids or result_ids):
+            raise ValueError("each assistant tool call must have exactly one matching tool result.")
+        if self.tools and self.tool_choice != "none" and self.response_format is not None:
+            raise ValueError("function tools and structured response_format cannot be combined.")
         attachment_parts = [
             (index, part)
             for index, message in enumerate(self.messages)
@@ -621,9 +730,14 @@ class ChatCompletionRequest(BaseModel):
 
     def coordinator_objective(self) -> str:
         """Pass the caller transcript as data in one Observe-mode coordinator run."""
-        messages: list[dict[str, str]] = [
-            {"role": message.role, "content": message.text_content} for message in self.messages
-        ]
+        messages: list[dict[str, Any]] = []
+        for message in self.messages:
+            item: dict[str, Any] = {"role": message.role, "content": message.text_content}
+            if message.tool_calls:
+                item["tool_calls"] = message.tool_calls
+            if message.tool_call_id:
+                item["tool_call_id"] = message.tool_call_id
+            messages.append(item)
         if self.image_data_url is not None:
             image_note = "[One user image is attached separately for visual analysis.]"
             current_text = messages[-1]["content"]
@@ -881,6 +995,71 @@ def final_assistant_text(events: list[dict[str, Any]]) -> tuple[str | None, str 
             inference_id = values.get("inference_id")
             return content, inference_id if isinstance(inference_id, str) else None
     return None, None
+
+
+def final_assistant_tool_calls(events: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
+    """Return the last caller-facing function proposal, without executing it."""
+    for event in reversed(events):
+        if event.get("event_type") != "model.message":
+            continue
+        payload = event.get("payload")
+        values = cast(dict[str, Any], payload) if isinstance(payload, dict) else {}
+        message = values.get("message")
+        if not isinstance(message, dict):
+            continue
+        message_value = cast(dict[str, Any], message)
+        calls_value = message_value.get("tool_calls")
+        if not calls_value:
+            continue
+        return cast(list[dict[str, Any]], calls_value)
+    return None
+
+
+def validate_caller_function_calls(
+    calls: list[dict[str, Any]], tools: list[ChatFunctionTool] | None
+) -> list[dict[str, Any]]:
+    """Validate proposed external calls against caller schemas; never executes them."""
+    definitions = {tool.function["name"]: tool.function for tool in tools or []}
+    if not calls or len(calls) > 32:
+        raise ValueError("Model returned an invalid number of function calls.")
+    validated: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for value in calls:
+        call_id = value.get("id")
+        function = value.get("function")
+        if (
+            not isinstance(call_id, str)
+            or re.fullmatch(r"[A-Za-z0-9_-]{1,128}", call_id) is None
+            or call_id in seen
+            or not isinstance(function, dict)
+        ):
+            raise ValueError("Model returned a malformed function call.")
+        seen.add(call_id)
+        function_value = cast(dict[str, Any], function)
+        name = function_value.get("name")
+        arguments = function_value.get("arguments")
+        definition = definitions.get(name) if isinstance(name, str) else None
+        if (
+            definition is None
+            or not isinstance(arguments, str)
+            or len(arguments.encode("utf-8")) > 32_768
+        ):
+            raise ValueError("Model proposed a function that was not offered to it.")
+        try:
+            parsed_arguments = json.loads(arguments)
+            if not isinstance(parsed_arguments, dict):
+                raise TypeError("Function arguments must be a JSON object.")
+            cast(Any, Draft202012Validator(definition["parameters"])).validate(parsed_arguments)
+        except (json.JSONDecodeError, JSONSchemaValidationError) as exc:
+            raise ValueError(f"Model returned invalid arguments for function {name}.") from exc
+        validated.append(
+            {
+                "id": call_id,
+                "type": "function",
+                "function": {"name": name, "arguments": arguments},
+            }
+        )
+    return validated
 
 
 def stream_text_for_inference(

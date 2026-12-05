@@ -19404,140 +19404,147 @@
                         "content": {
                           "anyOf": [
                             {
-                              "type": "string"
-                            },
-                            {
-                              "items": {
-                                "anyOf": [
-                                  {
-                                    "additionalProperties": false,
-                                    "properties": {
-                                      "text": {
-                                        "maxLength": 32000,
-                                        "minLength": 1,
-                                        "title": "Text",
-                                        "type": "string"
-                                      },
-                                      "type": {
-                                        "const": "text",
-                                        "title": "Type",
-                                        "type": "string"
-                                      }
-                                    },
-                                    "required": [
-                                      "type",
-                                      "text"
-                                    ],
-                                    "title": "ChatTextPart",
-                                    "type": "object"
-                                  },
-                                  {
-                                    "additionalProperties": false,
-                                    "properties": {
-                                      "image_url": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "items": {
+                                    "anyOf": [
+                                      {
                                         "additionalProperties": false,
                                         "properties": {
-                                          "detail": {
-                                            "const": "auto",
-                                            "default": "auto",
-                                            "title": "Detail",
+                                          "text": {
+                                            "maxLength": 32000,
+                                            "minLength": 1,
+                                            "title": "Text",
                                             "type": "string"
                                           },
-                                          "url": {
-                                            "maxLength": 4200000,
-                                            "minLength": 1,
-                                            "title": "Url",
+                                          "type": {
+                                            "const": "text",
+                                            "title": "Type",
                                             "type": "string"
                                           }
                                         },
                                         "required": [
-                                          "url"
+                                          "type",
+                                          "text"
                                         ],
-                                        "title": "ChatImageURL",
+                                        "title": "ChatTextPart",
                                         "type": "object"
                                       },
-                                      "type": {
-                                        "const": "image_url",
-                                        "title": "Type",
-                                        "type": "string"
-                                      }
-                                    },
-                                    "required": [
-                                      "type",
-                                      "image_url"
-                                    ],
-                                    "title": "ChatImagePart",
-                                    "type": "object"
-                                  },
-                                  {
-                                    "additionalProperties": false,
-                                    "properties": {
-                                      "file": {
+                                      {
                                         "additionalProperties": false,
                                         "properties": {
-                                          "file_data": {
-                                            "anyOf": [
-                                              {
-                                                "maxLength": 5600000,
-                                                "minLength": 1,
+                                          "image_url": {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "detail": {
+                                                "const": "auto",
+                                                "default": "auto",
+                                                "title": "Detail",
                                                 "type": "string"
                                               },
-                                              {
-                                                "type": "null"
+                                              "url": {
+                                                "maxLength": 4200000,
+                                                "minLength": 1,
+                                                "title": "Url",
+                                                "type": "string"
                                               }
+                                            },
+                                            "required": [
+                                              "url"
                                             ],
-                                            "title": "File Data"
+                                            "title": "ChatImageURL",
+                                            "type": "object"
                                           },
-                                          "file_id": {
-                                            "anyOf": [
-                                              {
-                                                "maxLength": 128,
-                                                "minLength": 1,
-                                                "type": "string"
-                                              },
-                                              {
-                                                "type": "null"
-                                              }
-                                            ],
-                                            "title": "File Id"
-                                          },
-                                          "filename": {
-                                            "anyOf": [
-                                              {
-                                                "maxLength": 255,
-                                                "minLength": 1,
-                                                "type": "string"
-                                              },
-                                              {
-                                                "type": "null"
-                                              }
-                                            ],
-                                            "title": "Filename"
+                                          "type": {
+                                            "const": "image_url",
+                                            "title": "Type",
+                                            "type": "string"
                                           }
                                         },
-                                        "title": "ChatFile",
+                                        "required": [
+                                          "type",
+                                          "image_url"
+                                        ],
+                                        "title": "ChatImagePart",
                                         "type": "object"
                                       },
-                                      "type": {
-                                        "const": "file",
-                                        "title": "Type",
-                                        "type": "string"
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "file": {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "file_data": {
+                                                "anyOf": [
+                                                  {
+                                                    "maxLength": 5600000,
+                                                    "minLength": 1,
+                                                    "type": "string"
+                                                  },
+                                                  {
+                                                    "type": "null"
+                                                  }
+                                                ],
+                                                "title": "File Data"
+                                              },
+                                              "file_id": {
+                                                "anyOf": [
+                                                  {
+                                                    "maxLength": 128,
+                                                    "minLength": 1,
+                                                    "type": "string"
+                                                  },
+                                                  {
+                                                    "type": "null"
+                                                  }
+                                                ],
+                                                "title": "File Id"
+                                              },
+                                              "filename": {
+                                                "anyOf": [
+                                                  {
+                                                    "maxLength": 255,
+                                                    "minLength": 1,
+                                                    "type": "string"
+                                                  },
+                                                  {
+                                                    "type": "null"
+                                                  }
+                                                ],
+                                                "title": "Filename"
+                                              }
+                                            },
+                                            "title": "ChatFile",
+                                            "type": "object"
+                                          },
+                                          "type": {
+                                            "const": "file",
+                                            "title": "Type",
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "type",
+                                          "file"
+                                        ],
+                                        "title": "ChatFilePart",
+                                        "type": "object"
                                       }
-                                    },
-                                    "required": [
-                                      "type",
-                                      "file"
-                                    ],
-                                    "title": "ChatFilePart",
-                                    "type": "object"
-                                  }
-                                ]
-                              },
-                              "type": "array"
+                                    ]
+                                  },
+                                  "type": "array"
+                                }
+                              ],
+                              "maxLength": 32000,
+                              "minLength": 1
+                            },
+                            {
+                              "type": "null"
                             }
                           ],
-                          "maxLength": 32000,
-                          "minLength": 1,
                           "title": "Content"
                         },
                         "role": {
@@ -19545,15 +19552,44 @@
                             "system",
                             "developer",
                             "user",
-                            "assistant"
+                            "assistant",
+                            "tool"
                           ],
                           "title": "Role",
                           "type": "string"
+                        },
+                        "tool_call_id": {
+                          "anyOf": [
+                            {
+                              "maxLength": 128,
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "title": "Tool Call Id"
+                        },
+                        "tool_calls": {
+                          "anyOf": [
+                            {
+                              "items": {
+                                "additionalProperties": true,
+                                "type": "object"
+                              },
+                              "maxItems": 32,
+                              "type": "array"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "title": "Tool Calls"
                         }
                       },
                       "required": [
-                        "role",
-                        "content"
+                        "role"
                       ],
                       "title": "ChatMessage",
                       "type": "object"
@@ -19686,6 +19722,48 @@
                       }
                     ],
                     "title": "Temperature"
+                  },
+                  "tool_choice": {
+                    "default": "auto",
+                    "enum": [
+                      "none",
+                      "auto"
+                    ],
+                    "title": "Tool Choice",
+                    "type": "string"
+                  },
+                  "tools": {
+                    "anyOf": [
+                      {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "function": {
+                              "additionalProperties": true,
+                              "title": "Function",
+                              "type": "object"
+                            },
+                            "type": {
+                              "const": "function",
+                              "title": "Type",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "function"
+                          ],
+                          "title": "ChatFunctionTool",
+                          "type": "object"
+                        },
+                        "maxItems": 32,
+                        "type": "array"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Tools"
                   },
                   "top_k": {
                     "anyOf": [

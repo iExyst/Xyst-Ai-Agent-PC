@@ -100,10 +100,12 @@ from xaa.channels.api_server import (
     ChatResponseFormat,
     chat_completion_json_schema,
     final_assistant_text,
+    final_assistant_tool_calls,
     parse_chat_completion,
     parse_responses_request,
     responses_json_schema,
     stream_text_for_inference,
+    validate_caller_function_calls,
 )
 from xaa.channels.email import EmailConfig, EmailService, EmailStore
 from xaa.channels.ntfy import NtfyConfig, NtfyService, NtfyStore
@@ -7047,6 +7049,7 @@ def create_app(
         response_format: dict[str, Any] | None = None,
         api_text_only: bool = False,
         api_stream: bool = False,
+        api_function_tools: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         try:
             image_bytes: bytes | None = None
@@ -7307,6 +7310,7 @@ def create_app(
                 response_format=response_format,
                 api_text_only=api_text_only,
                 api_stream=api_stream,
+                api_function_tools=api_function_tools,
                 pre_inference_token_reservations=payload.pre_inference_token_reservations,
                 file_checks=[check.model_dump() for check in payload.file_checks],
                 procedure_trial=payload.procedure_trial.model_dump()
@@ -8614,6 +8618,7 @@ def create_app(
         content: str,
         run_status: str,
         finish_reason: str = "stop",
+        tool_calls: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         usage = run_store.token_usage(run_id)
         response: dict[str, Any] = {
@@ -8624,8 +8629,12 @@ def create_app(
             "choices": [
                 {
                     "index": 0,
-                    "message": {"role": "assistant", "content": content},
-                    "finish_reason": finish_reason,
+                    "message": {
+                        "role": "assistant",
+                        "content": None if tool_calls else content,
+                        **({"tool_calls": tool_calls} if tool_calls else {}),
+                    },
+                    "finish_reason": "tool_calls" if tool_calls else finish_reason,
                 }
             ],
         }
@@ -8733,6 +8742,14 @@ def create_app(
             )
         external_session_id = request.headers.get("X-Hermes-Session-Id")
         api_session_id: str | None = None
+        if external_session_id is not None and parsed.tools:
+            return JSONResponse(
+                openai_error(
+                    "Caller-defined function turns must send their full transcript without X-Hermes-Session-Id.",
+                    "invalid_request",
+                ),
+                400,
+            )
         session_user_message = parsed.messages[-1].text_content
         if parsed.image_data_url is not None:
             session_user_message = (
@@ -8841,6 +8858,11 @@ def create_app(
                 ),
                 api_text_only=True,
                 api_stream=parsed.stream,
+                api_function_tools=(
+                    [tool.model_dump(mode="json") for tool in parsed.tools]
+                    if parsed.tools and parsed.tool_choice != "none"
+                    else None
+                ),
             )
         except HTTPException as exc:
             return JSONResponse(
@@ -8886,7 +8908,39 @@ def create_app(
             return run, events, content, inference_id, structured_output_error
 
         if not parsed.stream:
-            run, _events, content, _inference_id, structured_output_error = await final_result()
+            run, events, content, _inference_id, structured_output_error = await final_result()
+            function_calls: list[dict[str, Any]] | None = None
+            caller_function_handoff = any(
+                event.get("event_type") == "run.state_changed"
+                and isinstance(event.get("payload"), dict)
+                and event["payload"].get("to") == RunState.BLOCKED.value
+                and event["payload"].get("reason") == "caller_function_handoff"
+                for event in events
+            )
+            if caller_function_handoff:
+                raw_calls = final_assistant_tool_calls(events)
+                try:
+                    if raw_calls is None:
+                        raise ValueError("Coordinator did not persist a function proposal.")
+                    function_calls = validate_caller_function_calls(raw_calls, parsed.tools)
+                except (TypeError, ValueError) as exc:
+                    return JSONResponse(
+                        openai_error(str(exc), "invalid_function_call", run_id=run_id), 502
+                    )
+                response = JSONResponse(
+                    completion_body(
+                        run_id,
+                        parsed.model,
+                        created_at,
+                        "",
+                        str(run["state"]),
+                        tool_calls=function_calls,
+                    )
+                )
+                response.headers["X-XAA-Run-Id"] = run_id
+                if external_session_id is not None:
+                    response.headers["X-Hermes-Session-Id"] = external_session_id
+                return response
             if (
                 run["state"] not in {RunState.COMPLETED.value, RunState.VERIFYING.value}
                 or content is None
@@ -8903,6 +8957,7 @@ def create_app(
             response = JSONResponse(
                 completion_body(run_id, parsed.model, created_at, content, str(run["state"]))
             )
+            response.headers["X-XAA-Run-Id"] = run_id
             if external_session_id is not None:
                 response.headers["X-Hermes-Session-Id"] = external_session_id
             return response
@@ -8960,6 +9015,110 @@ def create_app(
                             + "\n\n"
                         )
             run, events, content, inference_id, structured_output_error = await final_result()
+            caller_function_handoff = any(
+                event.get("event_type") == "run.state_changed"
+                and isinstance(event.get("payload"), dict)
+                and event["payload"].get("to") == RunState.BLOCKED.value
+                and event["payload"].get("reason") == "caller_function_handoff"
+                for event in events
+            )
+            if caller_function_handoff:
+                try:
+                    raw_calls = final_assistant_tool_calls(events)
+                    if raw_calls is None:
+                        raise ValueError("Coordinator did not persist a function proposal.")
+                    function_calls = validate_caller_function_calls(raw_calls, parsed.tools)
+                except (TypeError, ValueError) as exc:
+                    yield (
+                        "data: "
+                        + json.dumps(
+                            {
+                                "id": completion_id,
+                                "object": "chat.completion.chunk",
+                                "created": created_at,
+                                "model": parsed.model,
+                                **({"usage": None} if include_usage else {}),
+                                "choices": [{"index": 0, "delta": {}, "finish_reason": "error"}],
+                                "error": openai_error(
+                                    str(exc), "invalid_function_call", run_id=run_id
+                                )["error"],
+                            },
+                            ensure_ascii=False,
+                        )
+                        + "\n\n"
+                    )
+                    yield "data: [DONE]\n\n"
+                    return
+                yield (
+                    "data: "
+                    + json.dumps(
+                        {
+                            "id": completion_id,
+                            "object": "chat.completion.chunk",
+                            "created": created_at,
+                            "model": parsed.model,
+                            **({"usage": None} if include_usage else {}),
+                            "choices": [
+                                {
+                                    "index": 0,
+                                    "delta": {
+                                        "tool_calls": [
+                                            {
+                                                "index": index,
+                                                **call,
+                                            }
+                                            for index, call in enumerate(function_calls)
+                                        ]
+                                    },
+                                    "finish_reason": None,
+                                }
+                            ],
+                        },
+                        ensure_ascii=False,
+                    )
+                    + "\n\n"
+                )
+                yield (
+                    "data: "
+                    + json.dumps(
+                        {
+                            "id": completion_id,
+                            "object": "chat.completion.chunk",
+                            "created": created_at,
+                            "model": parsed.model,
+                            **({"usage": None} if include_usage else {}),
+                            "choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}],
+                        },
+                        ensure_ascii=False,
+                    )
+                    + "\n\n"
+                )
+                if include_usage:
+                    usage = run_store.token_usage(run_id)
+                    usage_chunk: dict[str, Any] = {
+                        "id": completion_id,
+                        "object": "chat.completion.chunk",
+                        "created": created_at,
+                        "model": parsed.model,
+                        "choices": [],
+                        "usage": (
+                            {
+                                "prompt_tokens": usage["prompt_tokens"],
+                                "completion_tokens": usage["completion_tokens"],
+                                "total_tokens": usage["total_tokens"],
+                            }
+                            if usage["unmeasured_calls"] == 0
+                            else None
+                        ),
+                    }
+                    if usage["unmeasured_calls"]:
+                        usage_chunk["xaa"] = {
+                            "usage_complete": False,
+                            "unmeasured_calls": usage["unmeasured_calls"],
+                        }
+                    yield "data: " + json.dumps(usage_chunk, ensure_ascii=False) + "\n\n"
+                yield "data: [DONE]\n\n"
+                return
             if (
                 run["state"] not in {RunState.COMPLETED.value, RunState.VERIFYING.value}
                 or content is None
