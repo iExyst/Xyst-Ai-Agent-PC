@@ -91,6 +91,13 @@ XAA_CHANNEL_SLICES: dict[str, XaaChannelSlice] = {
         "scope": "Explicitly excluded from X.A.A. product scope; retained in this upstream inventory for audit completeness.",
     },
 }
+XAA_CHANNEL_SLICES["api_server"]["scope"] = XAA_CHANNEL_SLICES["api_server"]["scope"].replace(
+    "broader gateway job behavior beyond malformed-ID status parity",
+    "other gateway job behavior beyond the implemented status, query, PATCH, and prompt parity",
+)
+XAA_CHANNEL_SLICES["api_server"]["scope"] += (
+    " Manual /api/jobs/{id}/run accepts optional transient prompt context, appends it to the durable run objective without changing the saved job, applies bounded injection screening, and binds idempotency replay to the prompt hash."
+)
 HOMEASSISTANT_SOURCE_AUDIT = {
     "repository": "NousResearch/hermes-official-plugins",
     "reference_commit": "4d492b1dc5326af3e38bb2cf3e4b9ad6d65f0072",

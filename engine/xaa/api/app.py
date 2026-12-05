@@ -192,6 +192,7 @@ from xaa.runtime.web_fetch import normalize_approved_hosts
 from xaa.runtime.web_search import diagnose_search_provider
 from xaa.runtime.wsl_transport import WSLTransport
 from xaa.scheduler.service import ScheduleService
+from xaa.security.cron_prompt import validate_cron_run_context
 from xaa.storage.backup_bundle import (
     MAX_BUNDLE_BYTES,
     create_backup_bundle,
@@ -988,6 +989,11 @@ class HermesJobCreateRequest(BaseModel):
     skills: list[str] | None = Field(default=None, max_length=50)
     skill: str | None = Field(default=None, max_length=200)
     paused: bool = False
+
+
+class HermesJobRunRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    prompt: str | None = Field(default=None, max_length=5_000)
 
 
 def parse_hermes_job_schedule(
@@ -6620,6 +6626,7 @@ def create_app(
     @app.post("/api/jobs/{job_id}/run")
     async def run_hermes_job(
         job_id: str,
+        payload: HermesJobRunRequest | None = None,
         idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
         _: None = Depends(authenticate),
     ) -> dict[str, Any]:
@@ -6628,9 +6635,18 @@ def create_app(
             raise HTTPException(
                 status_code=422, detail="Provide Idempotency-Key to safely run this job."
             )
+        extra_prompt = payload.prompt if payload is not None else None
+        extra_prompt = extra_prompt or None
+        if extra_prompt is not None:
+            prompt_error = validate_cron_run_context(extra_prompt)
+            if prompt_error is not None:
+                raise HTTPException(status_code=400, detail=prompt_error)
         try:
             run_id, execution_state, created = schedule_store.trigger_now_with_status(
-                str(job["id"]), idempotency_key, preserve_schedule=True
+                str(job["id"]),
+                idempotency_key,
+                preserve_schedule=True,
+                extra_prompt=extra_prompt,
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -6639,6 +6655,24 @@ def create_app(
         run = run_store.get_run(run_id)
         if run is None:
             raise HTTPException(status_code=500, detail="The queued job run is unavailable.")
+        saved_context = next(
+            (
+                event["payload"].get("prompt_sha256")
+                for event in run_store.list_events(run_id)
+                if event["event_type"] == "schedule.manual_run_context"
+            ),
+            None,
+        )
+        expected_context = (
+            hashlib.sha256(extra_prompt.encode("utf-8")).hexdigest()
+            if extra_prompt is not None
+            else None
+        )
+        if saved_context != expected_context:
+            raise HTTPException(
+                status_code=409,
+                detail="This Idempotency-Key was already used with a different prompt.",
+            )
         if created and run["state"] == RunState.QUEUED.value and run["model"]:
             supervisor.submit(run_id)
         return {"job": hermes_job_record(lookup_hermes_job(job_id)), "run_id": run_id}

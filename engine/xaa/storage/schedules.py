@@ -736,6 +736,7 @@ class ScheduleStore:
         idempotency_key: str,
         *,
         preserve_schedule: bool = False,
+        extra_prompt: str | None = None,
     ) -> tuple[str | None, str, bool]:
         """Queue an idempotent run and indicate whether this call created its execution."""
         if re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", idempotency_key) is None:
@@ -774,6 +775,7 @@ class ScheduleStore:
                 next_at=next_at,
                 advance_schedule=not preserve_schedule,
                 consume_repeat=not preserve_schedule,
+                extra_prompt=extra_prompt,
             )
             execution = connection.execute(
                 "SELECT state FROM schedule_executions WHERE occurrence_id=?",
@@ -838,6 +840,7 @@ class ScheduleStore:
         next_at: datetime | None,
         advance_schedule: bool = True,
         consume_repeat: bool = True,
+        extra_prompt: str | None = None,
     ) -> str | None:
         """Persist one unique occurrence and any resulting queued run atomically."""
         existing = connection.execute(
@@ -864,7 +867,11 @@ class ScheduleStore:
                 "INSERT INTO runs VALUES (?,?,?,?,?,?,?,?,?,0,NULL,NULL)",
                 (
                     run_id,
-                    str(schedule["objective"]),
+                    (
+                        f"{schedule['objective']}\n\n## Run Context\n{extra_prompt}"
+                        if extra_prompt
+                        else str(schedule["objective"])
+                    ),
                     json.dumps(recurrence["acceptance_criteria"]),
                     recurrence.get("workspace"),
                     str(schedule["mode"]),
@@ -884,6 +891,13 @@ class ScheduleStore:
                     "memory_scope": "local-user",
                 },
             )
+            if extra_prompt is not None:
+                RunStore.record_event(
+                    connection,
+                    run_id,
+                    "schedule.manual_run_context",
+                    {"prompt_sha256": hashlib.sha256(extra_prompt.encode("utf-8")).hexdigest()},
+                )
             raw_procedure_trials: object = recurrence.get("procedure_trials")
             if raw_procedure_trials is None:
                 procedure_trial = recurrence.get("procedure_trial")

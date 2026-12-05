@@ -4045,6 +4045,11 @@ export interface components {
             /** Timezone */
             timezone?: string | null;
         };
+        /** HermesJobRunRequest */
+        HermesJobRunRequest: {
+            /** Prompt */
+            prompt?: string | null;
+        };
         /** InstalledDistribution */
         InstalledDistribution: {
             /** Name */
@@ -6687,7 +6692,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["HermesJobRunRequest"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
