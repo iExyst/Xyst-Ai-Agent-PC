@@ -1265,7 +1265,7 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
                 "prompt": "Summarize current project status.",
             },
         )
-        assert created.status_code == 201, created.text
+        assert created.status_code == 200, created.text
         job = created.json()["job"]
         job_id = job["id"]
         assert len(job_id) == 12 and all(char in "0123456789abcdef" for char in job_id)
@@ -1299,7 +1299,7 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
                 "prompt": "Run at second precision.",
             },
         )
-        assert seconds_cron.status_code == 201, seconds_cron.text
+        assert seconds_cron.status_code == 200, seconds_cron.text
         seconds_cron_job = seconds_cron.json()["job"]
         assert seconds_cron_job["schedule"] == "* * * * * */2"
         assert len(seconds_cron_job["next_run_at"]) == 19
@@ -1329,7 +1329,7 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
                 "timezone": "America/New_York",
             },
         )
-        assert one_shot.status_code == 201, one_shot.text
+        assert one_shot.status_code == 200, one_shot.text
         one_shot_job = one_shot.json()["job"]
         assert one_shot_job["schedule"] == "2030-01-02T12:30"
         assert one_shot_job["timezone"] == "America/New_York"
@@ -1356,7 +1356,7 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
                 "timezone": "America/New_York",
             },
         )
-        assert offset_one_shot.status_code == 201, offset_one_shot.text
+        assert offset_one_shot.status_code == 200, offset_one_shot.text
         offset_job = offset_one_shot.json()["job"]
         assert offset_job["schedule"] == "2030-01-02T12:30:00-05:00"
         assert offset_job["next_run_at"] == "2030-01-02T12:30:00-05:00"
@@ -1373,7 +1373,7 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
                 "prompt": "Run once after the delay.",
             },
         )
-        assert delay_job.status_code == 201, delay_job.text
+        assert delay_job.status_code == 200, delay_job.text
         delay_saved = ScheduleStore(store).get_by_job_id(delay_job.json()["job"]["id"])
         assert delay_saved is not None
         assert delay_saved["recurrence"]["frequency"] == "once_utc"
@@ -1397,7 +1397,7 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
                 "timezone": "America/New_York",
             },
         )
-        assert interval_job.status_code == 201, interval_job.text
+        assert interval_job.status_code == 200, interval_job.text
         interval_record = interval_job.json()["job"]
         assert interval_record["schedule"] == "every 120m"
         assert interval_record["next_run_at"].endswith("-05:00") or interval_record[
@@ -1441,7 +1441,7 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
                 "repeat": "1x",
             },
         )
-        assert finite.status_code == 201, finite.text
+        assert finite.status_code == 200, finite.text
         finite_job = finite.json()["job"]
         assert finite_job["repeat"] == {"times": 1, "completed": 0}
         finite_run = client.post(
@@ -1607,7 +1607,7 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
                 "paused": True,
             },
         )
-        assert created_paused.status_code == 201, created_paused.text
+        assert created_paused.status_code == 200, created_paused.text
         paused_job = created_paused.json()["job"]
         assert paused_job["enabled"] is False and paused_job["state"] == "paused"
         assert client.get("/api/jobs", headers=HEADERS).json() == {"jobs": []}
@@ -1682,7 +1682,7 @@ def test_hermes_job_selected_skill_is_snapshotted_into_each_run(
                 "skills": ["status summary", "Evidence links"],
             },
         )
-        assert created.status_code == 201, created.text
+        assert created.status_code == 200, created.text
         job = created.json()["job"]
         assert job["skill"] is None
         assert job["skills"] == ["Status summary", "Evidence links"]
@@ -1852,7 +1852,7 @@ def test_hermes_job_telegram_delivery_uses_only_a_linked_configured_recipient(
         created = client.post(
             "/api/jobs", headers=HEADERS, json={**base, "deliver": "telegram:123"}
         )
-        assert created.status_code == 201, created.text
+        assert created.status_code == 200, created.text
         job = created.json()["job"]
         assert job["deliver"] == "telegram:123"
         saved = ScheduleStore(store).get_by_job_id(job["id"])

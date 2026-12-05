@@ -6418,7 +6418,7 @@ def create_app(
             ]
         }
 
-    @app.post("/api/jobs", status_code=status.HTTP_201_CREATED)
+    @app.post("/api/jobs")
     def create_hermes_job(
         payload: HermesJobCreateRequest,
         _: None = Depends(authenticate),
