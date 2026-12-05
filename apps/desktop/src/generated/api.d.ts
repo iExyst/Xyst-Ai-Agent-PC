@@ -12583,6 +12583,11 @@ export interface operations {
                     }[];
                     /** Model */
                     model: string;
+                    /**
+                     * Parallel Tool Calls
+                     * @default true
+                     */
+                    parallel_tool_calls?: boolean;
                     /** Presence Penalty */
                     presence_penalty?: number | null;
                     response_format?: {
