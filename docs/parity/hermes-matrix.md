@@ -1832,4 +1832,3 @@ The pinned `gateway/platforms/api_server.py::_cron_request_guard` returns 400 fo
 ## Match Hermes API job creation status (2026-12-05)
 
 The pinned `/api/jobs` create route returns HTTP 200. X.A.A.'s compatibility route now does likewise; the separate native `/schedules` API retains HTTP 201. The focused schedule suite passes (**38 tests**) and the OpenAPI contract and channel-inventory audits pass. Hosted verification is pending. This narrows the gap in `CHANNEL-API_SERVER`; it does not claim full gateway parity.
-

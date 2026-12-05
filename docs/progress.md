@@ -6212,4 +6212,3 @@ The pinned Hermes API gateway returns HTTP 400 for a job ID that does not match 
 ## Match Hermes API job creation status (2026-12-05)
 
 The pinned Hermes `/api/jobs` create route uses aiohttp's default HTTP 200. X.A.A. previously returned 201 from its compatibility route. `/api/jobs` now returns 200, while the separate native `/schedules` route retains 201. All 38 schedule API tests pass with assertions covering both route families. Ruff, the generated OpenAPI contract check/type audit, the channel inventory audit, and diff checks pass. Exact-head hosted verification is pending. This is a narrow compatibility correction; overall completion remains approximately **74%**, with gateway lifecycle and release gates still open.
-
