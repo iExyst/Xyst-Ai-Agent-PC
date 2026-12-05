@@ -40,6 +40,25 @@ def ogg_opus_bytes(seconds: int = 1) -> bytes:
     return output.getvalue()
 
 
+def compressed_audio_bytes(encoding: str, seconds: int = 1, *, bit_depth: int = 16) -> bytes:
+    from io import BytesIO
+
+    import numpy as np
+    import soundfile as sf
+
+    output = BytesIO()
+    sample_type = "int32" if bit_depth == 24 else "int16"
+    subtype = "PCM_24" if bit_depth == 24 else "PCM_16"
+    sf.write(
+        output,
+        np.zeros((16_000 * seconds, 1), dtype=sample_type),
+        16_000,
+        format="MP3" if encoding == "mp3" else "FLAC",
+        subtype="MPEG_LAYER_III" if encoding == "mp3" else subtype,
+    )
+    return output.getvalue()
+
+
 def test_decodes_bounded_telegram_ogg_opus_to_mono_pcm_wav() -> None:
     import wave
     from io import BytesIO
@@ -66,6 +85,31 @@ def test_rejects_telegram_ogg_opus_above_size_limit() -> None:
 def test_rejects_telegram_ogg_opus_above_duration_limit() -> None:
     with pytest.raises(TranscriptionError, match="60 seconds"):
         windows_speech.decode_telegram_ogg_opus(ogg_opus_bytes(seconds=61))
+
+
+@pytest.mark.parametrize(
+    ("encoding", "bit_depth"),
+    [("mp3", 16), ("flac", 16), ("flac", 24)],
+)
+def test_decodes_bounded_api_mp3_and_flac_to_mono_pcm_wav(encoding: str, bit_depth: int) -> None:
+    import wave
+    from io import BytesIO
+
+    decoded = windows_speech.decode_openai_audio_to_wav(
+        compressed_audio_bytes(encoding, bit_depth=bit_depth), encoding=encoding
+    )
+    with wave.open(BytesIO(decoded), "rb") as audio:
+        assert audio.getnchannels() == 1
+        assert audio.getsampwidth() == 2
+        assert audio.getframerate() == 16_000
+        assert audio.getnframes() == 16_000
+
+
+def test_rejects_api_mp3_above_duration_limit() -> None:
+    with pytest.raises(TranscriptionError, match="no longer than 60 seconds"):
+        windows_speech.decode_openai_audio_to_wav(
+            compressed_audio_bytes("mp3", seconds=61), encoding="mp3"
+        )
 
 
 @pytest.mark.asyncio

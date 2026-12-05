@@ -9315,7 +9315,7 @@ def create_app(
                                 "file": {
                                     "type": "string",
                                     "format": "binary",
-                                    "description": "One PCM WAV or Ogg/Opus voice note, up to 4 MiB.",
+                                    "description": "One PCM WAV, Ogg/Opus, MP3, or FLAC file, up to 4 MiB.",
                                 },
                                 "model": {"type": "string", "enum": ["whisper-1"]},
                                 "response_format": {
@@ -9409,7 +9409,7 @@ def create_app(
             )
         if len(audio_files) != 1:
             return JSONResponse(
-                openai_error("One WAV or Ogg/Opus file is required.", "invalid_request"), 400
+                openai_error("One supported audio file is required.", "invalid_request"), 400
             )
         filename, media_type, audio = audio_files[0]
         if len(audio) > MAX_AUDIO_BYTES:
@@ -9425,9 +9425,20 @@ def create_app(
             "audio/x-wav",
             "audio/wave",
         }
-        if not (is_wav or is_ogg_opus):
+        is_mp3 = filename.lower().endswith(b".mp3") and media_type in {
+            "audio/mpeg",
+            "audio/mp3",
+        }
+        is_flac = filename.lower().endswith(b".flac") and media_type in {
+            "audio/flac",
+            "audio/x-flac",
+        }
+        if not (is_wav or is_ogg_opus or is_mp3 or is_flac):
             return JSONResponse(
-                openai_error("Audio file must be PCM WAV or Ogg/Opus.", "invalid_audio"), 422
+                openai_error(
+                    "Audio file must be PCM WAV, Ogg/Opus, MP3, or FLAC.", "invalid_audio"
+                ),
+                422,
             )
         if fields.get("model") != "whisper-1":
             return JSONResponse(
@@ -9460,6 +9471,15 @@ def create_app(
                 from xaa.runtime.windows_speech import transcribe_windows_ogg_opus
 
                 transcript = await transcribe_windows_ogg_opus(audio)
+            elif is_mp3 or is_flac:
+                from xaa.runtime.windows_speech import (
+                    decode_openai_audio_to_wav,
+                    transcribe_windows_wav,
+                )
+
+                transcript = await transcribe_windows_wav(
+                    decode_openai_audio_to_wav(audio, encoding="mp3" if is_mp3 else "flac")
+                )
             else:
                 from xaa.runtime.windows_speech import transcribe_windows_wav
 

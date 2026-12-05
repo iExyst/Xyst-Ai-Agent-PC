@@ -12480,7 +12480,7 @@ export interface operations {
                 "multipart/form-data": {
                     /**
                      * Format: binary
-                     * @description One PCM WAV or Ogg/Opus voice note, up to 4 MiB.
+                     * @description One PCM WAV, Ogg/Opus, MP3, or FLAC file, up to 4 MiB.
                      */
                     file: string;
                     /** @enum {string} */

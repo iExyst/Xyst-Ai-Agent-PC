@@ -911,18 +911,66 @@ def test_openai_audio_transcription_accepts_local_ogg_opus(
             data={"model": "whisper-1", "response_format": "text"},
             files={"file": ("voice.ogg", voice, "audio/ogg")},
         )
-        unsupported = client.post(
-            "/v1/audio/transcriptions",
-            headers=HEADERS,
-            data={"model": "whisper-1"},
-            files={"file": ("voice.mp3", b"mp3 fixture", "audio/mpeg")},
-        )
     assert response.status_code == 200
     assert response.text == "local voice transcript"
     assert response.headers["content-type"].startswith("text/plain")
     assert received == [voice]
-    assert unsupported.status_code == 422
-    assert unsupported.json()["error"]["code"] == "invalid_audio"
+
+
+@pytest.mark.parametrize(
+    ("filename", "media_type", "encoding"),
+    [
+        ("voice.mp3", "audio/mpeg", "mp3"),
+        ("voice.flac", "audio/flac", "flac"),
+    ],
+)
+def test_openai_audio_transcription_accepts_local_mp3_and_flac(
+    workspace_tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    filename: str,
+    media_type: str,
+    encoding: str,
+) -> None:
+    decoded: list[tuple[bytes, str]] = []
+    transcribed: list[bytes] = []
+    pcm_wav = b"decoded PCM WAV fixture"
+
+    def decode(audio: bytes, *, encoding: str) -> bytes:
+        decoded.append((audio, encoding))
+        return pcm_wav
+
+    async def transcribe(audio: bytes) -> str:
+        transcribed.append(audio)
+        return "local voice transcript"
+
+    monkeypatch.setattr(api_app_module, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(windows_speech, "decode_openai_audio_to_wav", decode)
+    monkeypatch.setattr(windows_speech, "transcribe_windows_wav", transcribe)
+    app = create_app(
+        FixtureProvider(),
+        SecretStr(TOKEN),
+        store=RunStore(workspace_tmp_path / f"api-server-{encoding}-transcription.sqlite3"),
+    )
+    source = f"{encoding} bounded file fixture".encode()
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/audio/transcriptions",
+            headers=HEADERS,
+            data={"model": "whisper-1"},
+            files={"file": (filename, source, media_type)},
+        )
+        mismatch = client.post(
+            "/v1/audio/transcriptions",
+            headers=HEADERS,
+            data={"model": "whisper-1"},
+            files={"file": (filename, source, "audio/wav")},
+        )
+    assert response.status_code == 200, response.text
+    assert response.json() == {"text": "local voice transcript"}
+    assert decoded == [(source, encoding)]
+    assert transcribed == [pcm_wav]
+    assert mismatch.status_code == 422
+    assert mismatch.json()["error"]["code"] == "invalid_audio"
 
 
 def test_openai_chat_completion_passes_and_persists_structured_output_format(

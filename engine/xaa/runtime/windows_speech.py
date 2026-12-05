@@ -46,6 +46,7 @@ _POWERSHELL_ENCODED = base64.b64encode(_POWERSHELL_PROGRAM.encode("utf-16le")).d
 _MAX_RESPONSE_BYTES = 64 * 1024
 _RECOGNITION_TIMEOUT_SECONDS = 40
 MAX_TELEGRAM_OPUS_SECONDS = 60
+MAX_API_COMPRESSED_AUDIO_SECONDS = 60
 MIN_SPEECH_CONFIDENCE = 0.15
 
 
@@ -129,6 +130,98 @@ def decode_telegram_ogg_opus(audio: bytes) -> bytes:
 async def transcribe_windows_ogg_opus(audio: bytes) -> str:
     """Decode Ogg/Opus locally and pass PCM WAV to Windows SAPI."""
     return await transcribe_windows_wav(decode_telegram_ogg_opus(audio))
+
+
+def decode_openai_audio_to_wav(audio: bytes, *, encoding: str) -> bytes:
+    """Decode bounded MP3 or FLAC input to mono 16 kHz PCM WAV."""
+    formats = {
+        "mp3": (0x00230000, {0x0082}),
+        "flac": (0x00170000, {0x0001, 0x0002, 0x0003}),
+    }
+    expected = formats.get(encoding)
+    if expected is None:
+        raise TranscriptionError("Audio format is not supported.")
+    if not audio or len(audio) > 4 * 1024 * 1024:
+        raise TranscriptionError("Audio files must be between 1 byte and 4 MiB.")
+    if os.name != "nt":
+        raise TranscriptionError("Compressed audio decoding is available only on Windows.")
+    format_name = encoding.upper()
+    try:
+        soundfile_ffi: Any = import_module("_soundfile").ffi
+        decoder: Any = soundfile_ffi.dlopen(
+            str(resources.files("_soundfile_data").joinpath("libsndfile_x64.dll"))
+        )
+        with TemporaryDirectory(prefix="xaa-api-audio-") as directory:
+            source_path = Path(directory) / f"audio.{encoding}"
+            source_path.write_bytes(audio)
+            info: Any = soundfile_ffi.new("SF_INFO *")
+            source: Any = decoder.sf_wchar_open(
+                soundfile_ffi.new("wchar_t[]", str(source_path)), 0x10, info
+            )
+            if source == soundfile_ffi.NULL:
+                raise TranscriptionError(f"Audio is not a valid {format_name} recording.")
+            try:
+                frames = int(info.frames)
+                channels = int(info.channels)
+                audio_format = int(info.format)
+                sample_rate = int(info.samplerate)
+                if (
+                    audio_format & 0x0FFF0000 != expected[0]
+                    or audio_format & 0x0000FFFF not in expected[1]
+                    or sample_rate not in range(8_000, 96_001)
+                    or channels not in {1, 2}
+                    or frames < 1
+                    or frames > sample_rate * MAX_API_COMPRESSED_AUDIO_SECONDS
+                ):
+                    raise TranscriptionError(
+                        f"{format_name} audio must be mono or stereo, 8–96 kHz, and no longer than 60 seconds."
+                    )
+                samples: Any = soundfile_ffi.new("short[]", frames * channels)
+                if decoder.sf_readf_short(source, samples, frames) != frames:
+                    raise TranscriptionError(f"{format_name} audio is truncated or malformed.")
+                interleaved = memoryview(soundfile_ffi.buffer(samples, frames * channels * 2)).cast(
+                    "h"
+                )
+                output_frames = frames * 16_000 // sample_rate
+                resampled = array("h")
+                for output_frame in range(output_frames):
+                    frame_start = output_frame * sample_rate // 16_000
+                    frame_stop = (output_frame + 1) * sample_rate // 16_000
+                    if frame_stop <= frame_start:
+                        frame_stop = frame_start + 1
+                    total = 0
+                    sample_count = 0
+                    for frame in range(frame_start, min(frame_stop, frames)):
+                        offset = frame * channels
+                        frame_total = sum(interleaved[offset : offset + channels])
+                        total += frame_total // channels
+                        sample_count += 1
+                    value = total // sample_count
+                    resampled.append(value)
+            finally:
+                decoder.sf_close(source)
+        output = BytesIO()
+        with wave.open(output, "wb") as wav:
+            wav.setnchannels(1)
+            wav.setsampwidth(2)
+            wav.setframerate(16_000)
+            wav.writeframes(resampled.tobytes())
+        decoded = output.getvalue()
+        validate_wav(decoded)
+        return decoded
+    except TranscriptionError:
+        raise
+    except (
+        ImportError,
+        AttributeError,
+        RuntimeError,
+        OSError,
+        ValueError,
+        TypeError,
+        wave.Error,
+        EOFError,
+    ):
+        raise TranscriptionError(f"Audio is not a valid {format_name} recording.") from None
 
 
 async def transcribe_windows_wav(audio: bytes) -> str:
