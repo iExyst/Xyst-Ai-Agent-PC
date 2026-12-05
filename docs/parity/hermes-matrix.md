@@ -1,6 +1,6 @@
 ## Forward bounded sampling controls through the OpenAI-compatible API (2026-12-04)
 
-Chat Completions and Responses accept optional temperature from 0 to 2 and `top_p` from 0 to 1; Chat Completions also accepts a single stop string or up to four bounded stop sequences. Coordinator persistence and normal/streamed adapter forwarding are covered by deterministic tests. Provider/model support is not assumed and no live model was used. OpenAI-compatible API parity remains partial.
+Chat Completions and Responses accept optional temperature from 0 to 2 and `top_p` from 0 to 1; Chat Completions also accepts a single stop string or up to four bounded stop sequences. Coordinator persistence and normal/streamed adapter forwarding are covered by deterministic tests; exact-head Windows source CI [47454357904](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47454357904) passed with 2,084 tests and 51 skips. Provider/model support is not assumed and no live model was used. OpenAI-compatible API parity remains partial.
 
 ## Add structured output to the OpenAI Responses API (2026-12-04)
 
