@@ -99,6 +99,7 @@ XAA_CHANNEL_SLICES["api_server"]["scope"] += (
     " The /api/jobs create, PATCH prompt, and manual run routes apply the same bounded injection screening; manual context is appended to the durable run objective without changing the saved job and idempotency replay is bound to its prompt hash."
     " It returns a retryable HTTP 503 with Retry-After while the local engine is shutting down, before creating another scheduled execution."
     " Deleting an /api/jobs entry retires its compatibility ID and disables future runs while preserving the native schedule record and execution history; subsequent Hermes job lookup returns 404."
+    " Job creation ignores unrecognized JSON fields like the pinned gateway, while explicit X.A.A. model and timezone fields remain supported."
 )
 HOMEASSISTANT_SOURCE_AUDIT = {
     "repository": "NousResearch/hermes-official-plugins",

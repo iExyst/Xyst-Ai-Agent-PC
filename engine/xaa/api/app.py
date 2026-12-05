@@ -978,7 +978,7 @@ def parse_hermes_repeat_limit(value: int | str | None) -> int | None:
 
 
 class HermesJobCreateRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="ignore")
     name: str = Field(min_length=1, max_length=200)
     schedule: str = Field(min_length=1, max_length=128)
     prompt: str = Field(min_length=1, max_length=5_000)

@@ -2526,7 +2526,6 @@
         "type": "object"
       },
       "HermesJobCreateRequest": {
-        "additionalProperties": false,
         "properties": {
           "deliver": {
             "default": "local",

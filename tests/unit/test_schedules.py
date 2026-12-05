@@ -1275,6 +1275,7 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
                 "name": "Morning status",
                 "schedule": "*/15 * * * *",
                 "prompt": "Summarize current project status.",
+                "gateway_extension": "ignored",
             },
         )
         assert created.status_code == 200, created.text
