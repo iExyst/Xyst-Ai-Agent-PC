@@ -6602,7 +6602,8 @@ def create_app(
         _: None = Depends(authenticate),
     ) -> dict[str, bool]:
         job = lookup_hermes_job(job_id)
-        schedule_store.delete(str(job["id"]))
+        if not schedule_store.remove_job(str(job["job_id"])):
+            raise HTTPException(status_code=404, detail="Job not found.")
         return {"ok": True}
 
     @app.post("/api/jobs/{job_id}/pause")

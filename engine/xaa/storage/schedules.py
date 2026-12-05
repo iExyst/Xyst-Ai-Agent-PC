@@ -703,6 +703,16 @@ class ScheduleStore:
             )
         return cursor.rowcount == 1
 
+    def remove_job(self, job_id: str) -> bool:
+        """Retire a Hermes job ID while retaining its native schedule and run history."""
+        with self.runs.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            cursor = connection.execute(
+                "UPDATE schedules SET job_id=NULL,enabled=0,updated_at=? WHERE job_id=?",
+                (utc_now(), job_id),
+            )
+        return cursor.rowcount == 1
+
     def set_enabled(self, schedule_id: str, enabled: bool) -> bool:
         with self.runs.connection() as connection:
             connection.execute("BEGIN IMMEDIATE")

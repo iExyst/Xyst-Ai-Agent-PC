@@ -1649,10 +1649,42 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
             == next_run_before_manual
         )
 
+        with store.connection() as connection:
+            original_schedule = connection.execute(
+                "SELECT id FROM schedules WHERE job_id=?", (job_id,)
+            ).fetchone()
+            assert original_schedule is not None
+            original_schedule_id = original_schedule["id"]
         deleted = client.delete(f"/api/jobs/{job_id}", headers=HEADERS)
         assert deleted.status_code == 200 and deleted.json() == {"ok": True}
         assert client.get("/api/jobs", headers=HEADERS).json() == {"jobs": []}
-        assert client.get(f"/api/jobs/{job_id}", headers=HEADERS).status_code == 200
+        assert job_id not in {
+            item["id"]
+            for item in client.get("/api/jobs?include_disabled=true", headers=HEADERS).json()[
+                "jobs"
+            ]
+        }
+        assert client.get(f"/api/jobs/{job_id}", headers=HEADERS).status_code == 404
+        assert client.delete(f"/api/jobs/{job_id}", headers=HEADERS).status_code == 404
+        assert (
+            client.post(
+                f"/api/jobs/{job_id}/run",
+                headers={**HEADERS, "Idempotency-Key": "retired-job-run"},
+            ).status_code
+            == 404
+        )
+        with store.connection() as connection:
+            retired_schedule = connection.execute(
+                "SELECT id,job_id,enabled FROM schedules WHERE id=?",
+                (original_schedule_id,),
+            ).fetchone()
+            assert retired_schedule is not None
+            assert retired_schedule["job_id"] is None and retired_schedule["enabled"] == 0
+            retained_executions = connection.execute(
+                "SELECT COUNT(*) FROM schedule_executions WHERE schedule_id=?",
+                (retired_schedule["id"],),
+            ).fetchone()[0]
+            assert retained_executions > 0
 
         created_paused = client.post(
             "/api/jobs",
