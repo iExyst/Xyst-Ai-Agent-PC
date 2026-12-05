@@ -62,6 +62,13 @@ test('LM Studio address, discovered model and tool diagnostic are configured bef
       expect(req.postDataJSON().token).toBe('second-account-token');
       return route.fulfill({json:{configured:true},headers});
     }
+    if(path==='/providers/openai-compatible/profiles/second-account/credential/diagnostics'&&req.method()==='POST'){
+      return route.fulfill({json:{status:'reachable',model_count:1,message:'The provider returned its model list with the saved token configured. Some providers do not require a token.'},headers});
+    }
+    if(path==='/providers/openai-compatible/profiles/second-account'&&req.method()==='DELETE'){
+      namedProfileConfigured=false;namedProfileSelectedModel=null;
+      return route.fulfill({json:{id:'second-account',deleted:true},headers});
+    }
     if(path==='/providers/openai-compatible/profiles/second-account/selection'&&req.method()==='PUT'){
       namedProfileSelectedModel=req.postDataJSON().model;selectedModel=null;compatibleSelectedModel=null;
       return route.fulfill({json:{model:namedProfileSelectedModel},headers});
@@ -191,4 +198,9 @@ test('LM Studio address, discovered model and tool diagnostic are configured bef
   await expect(page.getByRole('option',{name:'openai-compatible-profile::second-account::shared-model',exact:true})).toHaveCount(1);
   await page.getByLabel('Local model or compatible provider model').selectOption('openai-compatible-profile::second-account::shared-model');
   await expect.poll(()=>namedProfileSelectedModel).toBe('openai-compatible-profile::second-account::shared-model');
+  await page.getByRole('button',{name:'Check second-account token'}).click();
+  await expect(page.getByRole('list',{name:'Named compatible provider profiles'}).getByRole('status').filter({hasText:'Some providers do not require a token'})).toBeVisible();
+  await page.getByRole('button',{name:'Remove second-account'}).click();
+  await expect(page.getByRole('option',{name:'openai-compatible-profile::second-account::shared-model',exact:true})).toHaveCount(0);
+  await expect(page.getByText('Removed provider profile “second-account” and its saved token.')).toBeVisible();
 });

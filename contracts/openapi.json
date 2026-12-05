@@ -1138,6 +1138,25 @@
         "title": "CompatibleProviderProfileCreate",
         "type": "object"
       },
+      "CompatibleProviderProfileDeleteRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "deleted": {
+            "title": "Deleted",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "deleted"
+        ],
+        "title": "CompatibleProviderProfileDeleteRecord",
+        "type": "object"
+      },
       "CompatibleProviderProfileRecord": {
         "additionalProperties": false,
         "properties": {
@@ -14917,6 +14936,51 @@
         "summary": "Create Compatible Provider Profile"
       }
     },
+    "/providers/openai-compatible/profiles/{profile_id}": {
+      "delete": {
+        "operationId": "delete_compatible_provider_profile_providers_openai_compatible_profiles__profile_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z][a-z0-9-]{1,47}$",
+              "title": "Profile Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompatibleProviderProfileDeleteRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Compatible Provider Profile"
+      }
+    },
     "/providers/openai-compatible/profiles/{profile_id}/config": {
       "put": {
         "operationId": "update_compatible_provider_profile_providers_openai_compatible_profiles__profile_id__config_put",
@@ -15068,6 +15132,51 @@
           }
         ],
         "summary": "Set Compatible Profile Credential"
+      }
+    },
+    "/providers/openai-compatible/profiles/{profile_id}/credential/diagnostics": {
+      "post": {
+        "operationId": "diagnose_compatible_profile_credential_providers_openai_compatible_profiles__profile_id__credential_diagnostics_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z][a-z0-9-]{1,47}$",
+              "title": "Profile Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompatibleProviderCredentialDiagnostic"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Diagnose Compatible Profile Credential"
       }
     },
     "/providers/openai-compatible/profiles/{profile_id}/selection": {

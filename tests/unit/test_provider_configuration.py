@@ -225,12 +225,14 @@ def test_compatible_provider_settings_and_token_use_named_vault_profile(workspac
             self.values.pop(profile, None)
 
     credentials = ProfileCredentials()
+    router = ProviderRouter(AvailableProvider())
+    store = RunStore(workspace_tmp_path / "compatible-provider.sqlite3")
     headers = {"Authorization": f"Bearer {TOKEN}"}
     with TestClient(
         create_app(
-            AvailableProvider(),
+            router,
             SecretStr(TOKEN),
-            store=RunStore(workspace_tmp_path / "compatible-provider.sqlite3"),
+            store=store,
             credential_store=credentials,
         )
     ) as client:
@@ -298,6 +300,15 @@ def test_compatible_provider_settings_and_token_use_named_vault_profile(workspac
         ).json() == {"configured": True}
         assert credentials.get("xaa-provider-profile:account-one") == token_one
         assert credentials.get("xaa-provider-profile:account-two") == token_two
+        router.openai_compatible_profiles["account-one"] = FixtureCompatibleProvider()
+        diagnosis = client.post(
+            "/providers/openai-compatible/profiles/account-one/credential/diagnostics",
+            headers=headers,
+        )
+        assert diagnosis.status_code == 200
+        assert diagnosis.json()["status"] == "reachable"
+        assert diagnosis.json()["model_count"] == 1
+        assert token_one not in diagnosis.text
         profile_list = client.get("/providers/openai-compatible/profiles", headers=headers)
         assert profile_list.status_code == 200
         assert [item["id"] for item in profile_list.json()] == ["account-one", "account-two"]
@@ -309,6 +320,30 @@ def test_compatible_provider_settings_and_token_use_named_vault_profile(workspac
             json={"id": "account-one", "endpoint": "https://other.example.test"},
         )
         assert duplicate.status_code == 409
+        cleared_profile = client.delete(
+            "/providers/openai-compatible/profiles/account-two/credential",
+            headers=headers,
+        )
+        assert cleared_profile.json() == {"configured": False}
+        assert credentials.get("xaa-provider-profile:account-two") is None
+        run = store.create_run(
+            objective="Use the named provider profile",
+            acceptance_criteria=["Finish the selected profile run"],
+            workspace=None,
+            mode="observe",
+            model="openai-compatible-profile::account-one::remote/model",
+        )
+        in_use = client.delete("/providers/openai-compatible/profiles/account-one", headers=headers)
+        assert in_use.status_code == 409
+        with store.connection() as connection:
+            connection.execute("UPDATE runs SET state='completed' WHERE id=?", (run["id"],))
+        removed_profile = client.delete(
+            "/providers/openai-compatible/profiles/account-one", headers=headers
+        )
+        assert removed_profile.status_code == 200
+        assert removed_profile.json() == {"id": "account-one", "deleted": True}
+        assert credentials.get("xaa-provider-profile:account-one") is None
+        assert "account-one" not in router.openai_compatible_profiles
 
 
 def test_compatible_provider_credential_diagnostic_checks_saved_token_without_exposing_details(

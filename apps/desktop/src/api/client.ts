@@ -280,6 +280,14 @@ export class EngineClient {
     return this.#request(`/providers/openai-compatible/profiles/${encodeURIComponent(id)}/credential`, {method:'PUT',body:JSON.stringify({token})});
   }
 
+  diagnoseCompatibleProviderProfileCredential(id: string): Promise<components['schemas']['CompatibleProviderCredentialDiagnostic']> {
+    return this.#request(`/providers/openai-compatible/profiles/${encodeURIComponent(id)}/credential/diagnostics`, {method:'POST'});
+  }
+
+  deleteCompatibleProviderProfile(id: string): Promise<components['schemas']['CompatibleProviderProfileDeleteRecord']> {
+    return this.#request(`/providers/openai-compatible/profiles/${encodeURIComponent(id)}`, {method:'DELETE'});
+  }
+
   selectCompatibleProviderProfileModel(id: string, model: string | null): Promise<{model:string|null}> {
     return this.#request(`/providers/openai-compatible/profiles/${encodeURIComponent(id)}/selection`, {method:'PUT',body:JSON.stringify({model})});
   }

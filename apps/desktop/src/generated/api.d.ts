@@ -1641,6 +1641,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/providers/openai-compatible/profiles/{profile_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Compatible Provider Profile */
+        delete: operations["delete_compatible_provider_profile_providers_openai_compatible_profiles__profile_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/providers/openai-compatible/profiles/{profile_id}/config": {
         parameters: {
             query?: never;
@@ -1671,6 +1688,23 @@ export interface paths {
         post?: never;
         /** Clear Compatible Profile Credential */
         delete: operations["clear_compatible_profile_credential_providers_openai_compatible_profiles__profile_id__credential_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/providers/openai-compatible/profiles/{profile_id}/credential/diagnostics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Diagnose Compatible Profile Credential */
+        post: operations["diagnose_compatible_profile_credential_providers_openai_compatible_profiles__profile_id__credential_diagnostics_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -3466,6 +3500,13 @@ export interface components {
         CompatibleProviderProfileCreate: {
             /** Endpoint */
             endpoint: string;
+            /** Id */
+            id: string;
+        };
+        /** CompatibleProviderProfileDeleteRecord */
+        CompatibleProviderProfileDeleteRecord: {
+            /** Deleted */
+            deleted: boolean;
             /** Id */
             id: string;
         };
@@ -9895,6 +9936,37 @@ export interface operations {
             };
         };
     };
+    delete_compatible_provider_profile_providers_openai_compatible_profiles__profile_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                profile_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompatibleProviderProfileDeleteRecord"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     update_compatible_provider_profile_providers_openai_compatible_profiles__profile_id__config_put: {
         parameters: {
             query?: never;
@@ -9983,6 +10055,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LMStudioCredentialStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    diagnose_compatible_profile_credential_providers_openai_compatible_profiles__profile_id__credential_diagnostics_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                profile_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompatibleProviderCredentialDiagnostic"];
                 };
             };
             /** @description Validation Error */

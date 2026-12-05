@@ -582,6 +582,12 @@ class CompatibleProviderProfileRecord(BaseModel):
     credential_configured: bool
 
 
+class CompatibleProviderProfileDeleteRecord(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str
+    deleted: bool
+
+
 class WebSearchCredentialRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     token: SecretStr = Field(min_length=1, max_length=512)
@@ -3697,6 +3703,90 @@ def create_app(
                 status_code=503, detail="Could not clear the provider credential securely."
             ) from exc
         return LMStudioCredentialStatus(configured=False)
+
+    @app.post(
+        "/providers/openai-compatible/profiles/{profile_id}/credential/diagnostics",
+        response_model=CompatibleProviderCredentialDiagnostic,
+    )
+    async def diagnose_compatible_profile_credential(
+        profile_id: str = PathParameter(pattern=r"^[a-z][a-z0-9-]{1,47}$"),
+        _: None = Depends(authenticate),
+    ) -> CompatibleProviderCredentialDiagnostic:
+        row = _compatible_profile_row(profile_id)
+        if credential_store is None:
+            raise HTTPException(status_code=503, detail="OS credential storage is unavailable.")
+        if credential_store.get(_compatible_profile_secret(row)) is None:
+            raise HTTPException(status_code=409, detail="Save a provider token before checking it.")
+        compatible = provider.openai_compatible_profiles.get(profile_id)
+        if compatible is None:
+            raise HTTPException(
+                status_code=409, detail="Configure the provider address before checking its token."
+            )
+        try:
+            models = await compatible.models()
+        except ProviderAuthenticationError:
+            return CompatibleProviderCredentialDiagnostic(
+                status="rejected",
+                model_count=None,
+                message="The provider rejected the saved token with an authentication error.",
+            )
+        except ProviderError:
+            return CompatibleProviderCredentialDiagnostic(
+                status="unavailable",
+                model_count=None,
+                message="The provider model endpoint could not be checked; token validity is unknown.",
+            )
+        return CompatibleProviderCredentialDiagnostic(
+            status="reachable",
+            model_count=len(models),
+            message="The provider returned its model list with the saved token configured. Some providers do not require a token.",
+        )
+
+    @app.delete(
+        "/providers/openai-compatible/profiles/{profile_id}",
+        response_model=CompatibleProviderProfileDeleteRecord,
+    )
+    async def delete_compatible_provider_profile(
+        profile_id: str = PathParameter(pattern=r"^[a-z][a-z0-9-]{1,47}$"),
+        _: None = Depends(authenticate),
+    ) -> CompatibleProviderProfileDeleteRecord:
+        row = _compatible_profile_row(profile_id)
+        with run_store.connection() as connection:
+            active = connection.execute(
+                "SELECT COUNT(*) FROM runs WHERE lease_owner IS NOT NULL"
+            ).fetchone()[0]
+            if active:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Finish or pause active work before removing provider profiles.",
+                )
+            model_pattern = f"{OPENAI_PROFILE_MODEL_PREFIX}{profile_id}::%"
+            unfinished = connection.execute(
+                "SELECT COUNT(*) FROM runs WHERE model LIKE ? "
+                "AND state NOT IN ('cancelled','completed','failed')",
+                (model_pattern,),
+            ).fetchone()[0]
+            routed_specialists = connection.execute(
+                "SELECT COUNT(*) FROM specialist_profiles WHERE model_route LIKE ?",
+                (model_pattern,),
+            ).fetchone()[0]
+            if unfinished or routed_specialists:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Finish or cancel unfinished work and clear specialist routes before removing this provider profile.",
+                )
+            if credential_store is None:
+                raise HTTPException(status_code=503, detail="OS credential storage is unavailable.")
+            try:
+                credential_store.delete(_compatible_profile_secret(row))
+            except (KeyringError, OSError) as exc:
+                raise HTTPException(
+                    status_code=503,
+                    detail="Could not clear the provider credential securely.",
+                ) from exc
+            await provider.configure_openai_compatible_profile(profile_id, None, None)
+            connection.execute("DELETE FROM provider_profiles WHERE id=?", (profile_id,))
+        return CompatibleProviderProfileDeleteRecord(id=profile_id, deleted=True)
 
     @app.put("/providers/openai-compatible/profiles/{profile_id}/selection")
     async def select_compatible_profile_model(

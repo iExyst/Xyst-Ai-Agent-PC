@@ -4,6 +4,7 @@ import type {ModelResourceEstimate} from './api/client.ts';
 import type {components} from './generated/api.js';
 
 type ModelInfo = components['schemas']['ModelInfo'];
+type CompatibleProviderProfile = components['schemas']['CompatibleProviderProfileRecord'];
 const isCompatibleProviderModel=(id:string)=>id.startsWith('openai-compatible::')||id.startsWith('openai-compatible-profile::');
 
 type Props = {
@@ -35,6 +36,8 @@ export function ProviderSetup({client,models,model,onModelsChanged,onModelChange
   const [namedProfileId,setNamedProfileId]=useState('openai-cloud');
   const [namedProfileEndpoint,setNamedProfileEndpoint]=useState('https://api.openai.com');
   const [namedProfileCredential,setNamedProfileCredential]=useState('');
+  const [namedProfiles,setNamedProfiles]=useState<CompatibleProviderProfile[]>([]);
+  const [namedProfileDiagnostics,setNamedProfileDiagnostics]=useState<Record<string,string>>({});
   const selectedDetails=modelDetails.find(item=>item.id===model);
   const loadedInstances=selectedDetails?.loaded_instances??[];
   const reportedGpuFreeBytes=gpuResources&&gpuResources.length>0&&gpuResources.every(gpu=>gpu.memory_free_bytes!==null)
@@ -52,6 +55,7 @@ export function ProviderSetup({client,models,model,onModelsChanged,onModelChange
         if(!live)return;
         if(compatibleConfig.endpoint)setCompatibleEndpoint(compatibleConfig.endpoint);
         const namedProfiles=await client.compatibleProviderProfiles();
+        setNamedProfiles(namedProfiles);
         const compatibleCredentialStatus=await client.compatibleProviderCredentialStatus();
         if(live)setCompatibleCredentialConfigured(compatibleCredentialStatus.configured);
         const credentialStatus=await client.lmStudioCredentialStatus();
@@ -151,7 +155,10 @@ export function ProviderSetup({client,models,model,onModelsChanged,onModelChange
       if(value.startsWith('openai-compatible-profile::')) {
         const remainder=value.slice('openai-compatible-profile::'.length);
         const profileId=remainder.split('::',1)[0];
-        if(profileId)await client.selectCompatibleProviderProfileModel(profileId,value||null);
+        if(profileId) {
+          await client.selectCompatibleProviderProfileModel(profileId,value||null);
+          setNamedProfiles(current=>current.map(item=>({...item,selected_model:item.id===profileId?value:null})));
+        }
       }
       else if(value.startsWith('openai-compatible::'))await client.selectCompatibleProviderModel(value||null);
       else await client.selectLMStudioModel(value||null);
@@ -381,13 +388,47 @@ export function ProviderSetup({client,models,model,onModelsChanged,onModelChange
       setBusy(true);setError('');
       try {
         const profile=await client.createCompatibleProviderProfile(namedProfileId.trim(),namedProfileEndpoint.trim());
-        if(namedProfileCredential)await client.setCompatibleProviderProfileCredential(profile.id,namedProfileCredential);
+        let credentialConfigured=profile.credential_configured;
+        if(namedProfileCredential) {
+          const result=await client.setCompatibleProviderProfileCredential(profile.id,namedProfileCredential);
+          credentialConfigured=result.configured;
+        }
         setNamedProfileCredential('');
+        setNamedProfiles(current=>[...current,{...profile,credential_configured:credentialConfigured}]);
         const found=await client.models();
         setModelDetails(found);onModelsChanged(found.map(item=>item.id));
         setStatus(`Added profile “${profile.id}”. Discovered ${found.filter(item=>item.id.startsWith(`openai-compatible-profile::${profile.id}::`)).length} model(s).`);
       } catch(failure) {setError(failure instanceof Error?failure.message:'Could not add the provider profile.');}
       finally {setBusy(false);}
     })()}>Add profile and discover models</button>
+    {namedProfiles.length>0&&<ul className="provider-profile-list" aria-label="Named compatible provider profiles">
+      {namedProfiles.map(profile=><li key={profile.id}>
+        <span><strong>{profile.id}</strong> · {profile.endpoint}{profile.credential_configured?' · token saved securely':' · no token saved'}</span>
+        {profile.credential_configured&&<button type="button" className="secondary-button" disabled={busy} onClick={()=>void (async()=>{
+          setBusy(true);setError('');
+          try {
+            const result=await client.diagnoseCompatibleProviderProfileCredential(profile.id);
+            setNamedProfileDiagnostics(current=>({...current,[profile.id]:result.message}));
+          } catch(failure) {setError(failure instanceof Error?failure.message:'Could not check this provider token.');}
+          finally {setBusy(false);}
+        })()}>Check {profile.id} token</button>}
+        <button type="button" className="secondary-button" disabled={busy} onClick={()=>void (async()=>{
+          setBusy(true);setError('');
+          try {
+            await client.deleteCompatibleProviderProfile(profile.id);
+            if(model.startsWith(`openai-compatible-profile::${profile.id}::`)) {
+              onModelChanged('');onDiagnosticPassed(false);
+            }
+            const found=await client.models();
+            setModelDetails(found);onModelsChanged(found.map(item=>item.id));
+            setNamedProfiles(current=>current.filter(item=>item.id!==profile.id));
+            setNamedProfileDiagnostics(current=>{const next={...current};delete next[profile.id];return next;});
+            setStatus(`Removed provider profile “${profile.id}” and its saved token.`);
+          } catch(failure) {setError(failure instanceof Error?failure.message:'Could not remove this provider profile.');}
+          finally {setBusy(false);}
+        })()}>Remove {profile.id}</button>
+        {namedProfileDiagnostics[profile.id]&&<p role="status">{namedProfileDiagnostics[profile.id]}</p>}
+      </li>)}
+    </ul>}
   </section>;
 }
