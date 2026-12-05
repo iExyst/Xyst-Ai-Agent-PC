@@ -1275,7 +1275,21 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
         assert job["enabled"] is True
         assert client.get("/api/jobs", headers=HEADERS).json() == {"jobs": [job]}
         assert client.get(f"/api/jobs/{job_id}", headers=HEADERS).json() == {"job": job}
-        assert client.get("/api/jobs/not-a-job-id", headers=HEADERS).status_code == 422
+        malformed_job_id = "not-a-job-id"
+        invalid_job_requests = (
+            client.get(f"/api/jobs/{malformed_job_id}", headers=HEADERS),
+            client.patch(f"/api/jobs/{malformed_job_id}", headers=HEADERS, json={"name": "x"}),
+            client.delete(f"/api/jobs/{malformed_job_id}", headers=HEADERS),
+            client.post(f"/api/jobs/{malformed_job_id}/pause", headers=HEADERS),
+            client.post(f"/api/jobs/{malformed_job_id}/resume", headers=HEADERS),
+            client.post(f"/api/jobs/{malformed_job_id}/run", headers=HEADERS),
+        )
+        assert [response.status_code for response in invalid_job_requests] == [400] * 6
+        assert all(
+            response.json()["detail"] == "Invalid job ID format."
+            for response in invalid_job_requests
+        )
+        assert client.get("/api/jobs/000000000000", headers=HEADERS).status_code == 404
         seconds_cron = client.post(
             "/api/jobs",
             headers=HEADERS,

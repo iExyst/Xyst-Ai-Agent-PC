@@ -6486,7 +6486,13 @@ def create_app(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return {"job": hermes_job_record(schedule)}
 
+    def validate_hermes_job_id(job_id: str) -> str:
+        if re.fullmatch(r"[a-f0-9]{12}", job_id) is None:
+            raise HTTPException(status_code=400, detail="Invalid job ID format.")
+        return job_id
+
     def lookup_hermes_job(job_id: str) -> dict[str, Any]:
+        validate_hermes_job_id(job_id)
         job = schedule_store.get_by_job_id(job_id)
         if job is None:
             raise HTTPException(status_code=404, detail="Job not found.")
@@ -6494,7 +6500,7 @@ def create_app(
 
     @app.get("/api/jobs/{job_id}")
     def get_hermes_job(
-        job_id: str = PathParameter(pattern=r"^[a-f0-9]{12}$"),
+        job_id: str,
         _: None = Depends(authenticate),
     ) -> dict[str, Any]:
         return {"job": hermes_job_record(lookup_hermes_job(job_id))}
@@ -6502,9 +6508,10 @@ def create_app(
     @app.patch("/api/jobs/{job_id}")
     def patch_hermes_job(
         payload: HermesJobPatchRequest,
-        job_id: str = PathParameter(pattern=r"^[a-f0-9]{12}$"),
+        job_id: str,
         _: None = Depends(authenticate),
     ) -> dict[str, Any]:
+        validate_hermes_job_id(job_id)
         fields = payload.model_fields_set
         updates = {key: getattr(payload, key) for key in fields}
         if "repeat" in fields:
@@ -6574,7 +6581,7 @@ def create_app(
 
     @app.delete("/api/jobs/{job_id}")
     def delete_hermes_job(
-        job_id: str = PathParameter(pattern=r"^[a-f0-9]{12}$"),
+        job_id: str,
         _: None = Depends(authenticate),
     ) -> dict[str, bool]:
         job = lookup_hermes_job(job_id)
@@ -6583,7 +6590,7 @@ def create_app(
 
     @app.post("/api/jobs/{job_id}/pause")
     def pause_hermes_job(
-        job_id: str = PathParameter(pattern=r"^[a-f0-9]{12}$"),
+        job_id: str,
         _: None = Depends(authenticate),
     ) -> dict[str, Any]:
         job = lookup_hermes_job(job_id)
@@ -6594,7 +6601,7 @@ def create_app(
 
     @app.post("/api/jobs/{job_id}/resume")
     def resume_hermes_job(
-        job_id: str = PathParameter(pattern=r"^[a-f0-9]{12}$"),
+        job_id: str,
         _: None = Depends(authenticate),
     ) -> dict[str, Any]:
         job = lookup_hermes_job(job_id)
@@ -6608,7 +6615,7 @@ def create_app(
 
     @app.post("/api/jobs/{job_id}/run", status_code=status.HTTP_202_ACCEPTED)
     async def run_hermes_job(
-        job_id: str = PathParameter(pattern=r"^[a-f0-9]{12}$"),
+        job_id: str,
         idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
         _: None = Depends(authenticate),
     ) -> dict[str, Any]:
