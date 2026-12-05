@@ -473,7 +473,7 @@ class ChatMessage(BaseModel):
                     raise ValueError("assistant tool_calls must use bounded function calls.")
                 function_value = call.get("function")
                 if not isinstance(function_value, dict):
-                    raise ValueError("assistant tool_calls contain an invalid function payload.")
+                    raise TypeError("assistant tool_calls contain an invalid function payload.")
                 function = cast(dict[str, Any], function_value)
                 if (
                     set(function) != {"name", "arguments"}
@@ -698,7 +698,7 @@ class ChatCompletionRequest(BaseModel):
                             "assistant tool arguments must contain valid JSON."
                         ) from exc
                     if not isinstance(arguments, dict):
-                        raise ValueError("assistant tool arguments must be a JSON object.")
+                        raise TypeError("assistant tool arguments must be a JSON object.")
             if message.role == "tool" and message.tool_call_id:
                 result_ids.append(message.tool_call_id)
         if len(call_ids) != len(set(call_ids)) or len(result_ids) != len(set(result_ids)):
@@ -928,6 +928,8 @@ def parse_chat_completion(value: object) -> ChatCompletionRequest:
     """Validate an OpenAI-style request and normalize its input errors."""
     try:
         return ChatCompletionRequest.model_validate(value)
+    except TypeError as exc:
+        raise ValueError(str(exc) or "Invalid chat completion request.") from exc
     except ValidationError as exc:
         details = "; ".join(
             f"{'.'.join(str(part) for part in item['loc'])}: {item['msg']}"
