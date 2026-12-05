@@ -289,6 +289,7 @@ class CreateRunRequest(BaseModel):
     max_total_tokens: int | None = Field(default=None, ge=1, le=100_000_000, strict=True)
     max_output_tokens: int | None = Field(default=None, ge=1, le=1_000_000, strict=True)
     top_k: int | None = Field(default=None, ge=1, le=1_000_000, strict=True)
+    seed: int | None = Field(default=None, ge=-(2**63), le=2**63 - 1, strict=True)
     temperature: float | None = Field(default=None, ge=0, le=2, strict=True)
     top_p: float | None = Field(default=None, ge=0, le=1, strict=True)
     presence_penalty: float | None = Field(default=None, ge=-2, le=2, strict=True)
@@ -7293,6 +7294,7 @@ def create_app(
                 max_total_tokens=payload.max_total_tokens,
                 max_output_tokens=payload.max_output_tokens,
                 top_k=payload.top_k,
+                seed=payload.seed,
                 temperature=payload.temperature,
                 top_p=payload.top_p,
                 presence_penalty=payload.presence_penalty,
@@ -8793,6 +8795,7 @@ def create_app(
                 mode="observe",
                 max_output_tokens=parsed.output_limit,
                 top_k=parsed.top_k,
+                seed=parsed.seed,
                 temperature=parsed.temperature,
                 top_p=parsed.top_p,
                 presence_penalty=parsed.presence_penalty,

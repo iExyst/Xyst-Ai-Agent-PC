@@ -74,6 +74,7 @@ class MeasuredProvider(LMStudioProvider):
         response_format: dict[str, Any] | None = None,
         max_output_tokens: int | None = None,
         top_k: int | None = None,
+        seed: int | None = None,
         temperature: float | None = None,
         top_p: float | None = None,
         presence_penalty: float | None = None,

@@ -1581,6 +1581,19 @@
               }
             ]
           },
+          "seed": {
+            "anyOf": [
+              {
+                "maximum": 9.223372036854776e+18,
+                "minimum": -9.223372036854776e+18,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seed"
+          },
           "specialist_credential_grants": {
             "items": {
               "$ref": "#/components/schemas/SpecialistCredentialGrant"
@@ -5995,6 +6008,19 @@
             ],
             "title": "Presence Penalty"
           },
+          "seed": {
+            "anyOf": [
+              {
+                "maximum": 9.223372036854776e+18,
+                "minimum": -9.223372036854776e+18,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seed"
+          },
           "stop_sequences": {
             "anyOf": [
               {
@@ -8575,6 +8601,19 @@
               }
             ],
             "title": "Presence Penalty"
+          },
+          "seed": {
+            "anyOf": [
+              {
+                "maximum": 9.223372036854776e+18,
+                "minimum": -9.223372036854776e+18,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seed"
           },
           "stop_sequences": {
             "anyOf": [
@@ -19492,6 +19531,19 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "seed": {
+                    "anyOf": [
+                      {
+                        "maximum": 9.223372036854776e+18,
+                        "minimum": -9.223372036854776e+18,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Seed"
                   },
                   "stop": {
                     "anyOf": [

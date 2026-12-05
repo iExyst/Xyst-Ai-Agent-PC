@@ -3554,6 +3554,8 @@ export interface components {
             /** Procedure Python Environment Digest */
             procedure_python_environment_digest?: string | null;
             procedure_trial?: components["schemas"]["SkillTrial"] | null;
+            /** Seed */
+            seed?: number | null;
             /** Specialist Credential Grants */
             specialist_credential_grants?: components["schemas"]["SpecialistCredentialGrant"][];
             /** Stop Sequences */
@@ -5000,6 +5002,8 @@ export interface components {
             pre_inference_token_reservations: boolean;
             /** Presence Penalty */
             presence_penalty?: number | null;
+            /** Seed */
+            seed?: number | null;
             /** Stop Sequences */
             stop_sequences?: string[] | null;
             /** Temperature */
@@ -5830,6 +5834,8 @@ export interface components {
             max_total_tokens?: number | null;
             /** Presence Penalty */
             presence_penalty?: number | null;
+            /** Seed */
+            seed?: number | null;
             /** Stop Sequences */
             stop_sequences?: string[] | null;
             /** Temperature */
@@ -12565,6 +12571,8 @@ export interface operations {
                          */
                         type: "text" | "json_object" | "json_schema";
                     } | null;
+                    /** Seed */
+                    seed?: number | null;
                     /** Stop */
                     stop?: string | string[] | null;
                     /**

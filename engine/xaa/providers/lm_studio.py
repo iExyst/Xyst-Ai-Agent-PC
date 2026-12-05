@@ -725,6 +725,7 @@ class LMStudioProvider:
         response_format: dict[str, Any] | None = None,
         max_output_tokens: int | None = None,
         top_k: int | None = None,
+        seed: int | None = None,
         temperature: float | None = None,
         top_p: float | None = None,
         presence_penalty: float | None = None,
@@ -759,6 +760,7 @@ class LMStudioProvider:
                 tools=prepared,
                 response_format=response_format,
                 top_k=top_k,
+                seed=seed,
                 temperature=temperature,
                 top_p=top_p,
                 presence_penalty=presence_penalty,
@@ -1039,6 +1041,7 @@ class LMStudioProvider:
         response_format: dict[str, Any] | None = None,
         max_output_tokens: int | None = None,
         top_k: int | None = None,
+        seed: int | None = None,
         temperature: float | None = None,
         top_p: float | None = None,
         presence_penalty: float | None = None,
@@ -1051,6 +1054,10 @@ class LMStudioProvider:
             if type(top_k) is not int or not 1 <= top_k <= 1_000_000:
                 raise ValueError("top_k must be an integer from 1 to 1000000.")
             payload["top_k"] = top_k
+        if seed is not None:
+            if type(seed) is not int or not -(2**63) <= seed <= 2**63 - 1:
+                raise ValueError("seed must be a signed 64-bit integer.")
+            payload["seed"] = seed
         if reasoning_effort is not None:
             payload["reasoning_effort"] = reasoning_effort
         if response_format is not None:
@@ -1138,6 +1145,7 @@ class LMStudioProvider:
         response_format: dict[str, Any] | None = None,
         max_output_tokens: int | None = None,
         top_k: int | None = None,
+        seed: int | None = None,
         temperature: float | None = None,
         top_p: float | None = None,
         presence_penalty: float | None = None,
@@ -1157,6 +1165,7 @@ class LMStudioProvider:
             tools=tools,
             response_format=response_format,
             top_k=top_k,
+            seed=seed,
             temperature=temperature,
             top_p=top_p,
             presence_penalty=presence_penalty,
@@ -1184,6 +1193,7 @@ class LMStudioProvider:
         response_format: dict[str, Any] | None = None,
         max_output_tokens: int | None = None,
         top_k: int | None = None,
+        seed: int | None = None,
         temperature: float | None = None,
         top_p: float | None = None,
         presence_penalty: float | None = None,
@@ -1215,6 +1225,7 @@ class LMStudioProvider:
                 tools=prepared,
                 response_format=response_format,
                 top_k=top_k,
+                seed=seed,
                 temperature=temperature,
                 top_p=top_p,
                 presence_penalty=presence_penalty,
@@ -1246,6 +1257,7 @@ class LMStudioProvider:
         response_format: dict[str, Any] | None = None,
         max_output_tokens: int | None = None,
         top_k: int | None = None,
+        seed: int | None = None,
         temperature: float | None = None,
         top_p: float | None = None,
         presence_penalty: float | None = None,
@@ -1257,6 +1269,10 @@ class LMStudioProvider:
             if type(top_k) is not int or not 1 <= top_k <= 1_000_000:
                 raise ValueError("top_k must be an integer from 1 to 1000000.")
             payload["top_k"] = top_k
+        if seed is not None:
+            if type(seed) is not int or not -(2**63) <= seed <= 2**63 - 1:
+                raise ValueError("seed must be a signed 64-bit integer.")
+            payload["seed"] = seed
         if response_format is not None:
             payload["response_format"] = response_format
         if temperature is not None:

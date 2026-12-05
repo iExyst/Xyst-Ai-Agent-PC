@@ -519,6 +519,7 @@ class ChatCompletionRequest(BaseModel):
     messages: list[ChatMessage] = Field(min_length=1, max_length=100)
     stream: bool = False
     top_k: int | None = Field(default=None, ge=1, le=1_000_000, strict=True)
+    seed: int | None = Field(default=None, ge=-(2**63), le=2**63 - 1, strict=True)
     max_tokens: int | None = Field(default=None, gt=0, le=1_000_000)
     max_completion_tokens: int | None = Field(default=None, gt=0, le=1_000_000)
     temperature: float | None = Field(default=None, ge=0, le=2, strict=True)

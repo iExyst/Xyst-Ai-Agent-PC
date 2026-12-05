@@ -463,6 +463,9 @@ class Coordinator:
         top_k = run["limits"].get("top_k")
         if top_k is not None:
             options["top_k"] = top_k
+        seed = run["limits"].get("seed")
+        if seed is not None:
+            options["seed"] = seed
         top_p = run["limits"].get("top_p")
         if top_p is not None:
             options["top_p"] = top_p

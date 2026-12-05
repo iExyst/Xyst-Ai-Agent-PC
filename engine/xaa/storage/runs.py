@@ -1319,6 +1319,7 @@ class RunStore:
         max_total_tokens: int | None = None,
         max_output_tokens: int | None = None,
         top_k: int | None = None,
+        seed: int | None = None,
         temperature: float | None = None,
         top_p: float | None = None,
         presence_penalty: float | None = None,
@@ -1497,6 +1498,8 @@ class RunStore:
             raise ValueError("Output token limit must be an integer from 1 to 1000000.")
         if top_k is not None and (type(top_k) is not int or not 1 <= top_k <= 1_000_000):
             raise ValueError("top_k must be an integer from 1 to 1000000.")
+        if seed is not None and (type(seed) is not int or not -(2**63) <= seed <= 2**63 - 1):
+            raise ValueError("seed must be a signed 64-bit integer.")
         if temperature is not None and (
             type(temperature) not in {float, int} or not 0 <= temperature <= 2
         ):
@@ -1815,6 +1818,7 @@ class RunStore:
                     "max_total_tokens": max_total_tokens,
                     "max_output_tokens": max_output_tokens,
                     "top_k": top_k,
+                    "seed": seed,
                     "temperature": temperature,
                     "top_p": top_p,
                     "presence_penalty": presence_penalty,
@@ -2453,6 +2457,12 @@ class RunStore:
                 (run_id,),
             ).fetchone()
         run_limits["top_k"] = top_k[0] if top_k else None
+        with self._connection() as connection:
+            seed = connection.execute(
+                "SELECT json_extract(payload,'$.seed') FROM run_events WHERE run_id=? AND event_type='run.queued' ORDER BY sequence LIMIT 1",
+                (run_id,),
+            ).fetchone()
+        run_limits["seed"] = seed[0] if seed else None
         with self._connection() as connection:
             temperature = connection.execute(
                 "SELECT json_extract(payload,'$.temperature') FROM run_events WHERE run_id=? AND event_type='run.queued' ORDER BY sequence LIMIT 1",
