@@ -1275,6 +1275,17 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
         assert job["enabled"] is True
         assert client.get("/api/jobs", headers=HEADERS).json() == {"jobs": [job]}
         assert client.get(f"/api/jobs/{job_id}", headers=HEADERS).json() == {"job": job}
+        unknown_only = client.patch(
+            f"/api/jobs/{job_id}", headers=HEADERS, json={"unsupported_field": "ignored"}
+        )
+        assert unknown_only.status_code == 400
+        mixed_patch = client.patch(
+            f"/api/jobs/{job_id}",
+            headers=HEADERS,
+            json={"name": job["name"], "unsupported_field": "ignored"},
+        )
+        assert mixed_patch.status_code == 200, mixed_patch.text
+        assert mixed_patch.json()["job"]["name"] == job["name"]
         malformed_job_id = "not-a-job-id"
         invalid_job_requests = (
             client.get(f"/api/jobs/{malformed_job_id}", headers=HEADERS),

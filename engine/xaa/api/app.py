@@ -1129,7 +1129,7 @@ def _natural_schedule_to_cron(schedule: str) -> str | None:
 
 
 class HermesJobPatchRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="ignore")
     name: str | None = Field(default=None, min_length=1, max_length=200)
     schedule: str | None = Field(default=None, min_length=1, max_length=128)
     prompt: str | None = Field(default=None, min_length=1, max_length=5_000)
@@ -6516,6 +6516,8 @@ def create_app(
         validate_hermes_job_id(job_id)
         fields = payload.model_fields_set
         updates = {key: getattr(payload, key) for key in fields}
+        if not updates:
+            raise HTTPException(status_code=400, detail="No valid fields to update.")
         if "repeat" in fields:
             try:
                 updates["repeat"] = parse_hermes_repeat_limit(payload.repeat)
