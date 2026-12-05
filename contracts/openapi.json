@@ -10052,9 +10052,9 @@
             "name": "include_disabled",
             "required": false,
             "schema": {
-              "default": false,
+              "default": "",
               "title": "Include Disabled",
-              "type": "boolean"
+              "type": "string"
             }
           }
         ],

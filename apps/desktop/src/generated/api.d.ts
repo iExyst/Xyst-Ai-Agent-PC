@@ -6442,7 +6442,7 @@ export interface operations {
     list_hermes_jobs_api_jobs_get: {
         parameters: {
             query?: {
-                include_disabled?: boolean;
+                include_disabled?: string;
             };
             header?: never;
             path?: never;

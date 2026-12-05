@@ -6408,13 +6408,15 @@ def create_app(
 
     @app.get("/api/jobs")
     def list_hermes_jobs(
-        include_disabled: bool = Query(default=False),
+        include_disabled: str = Query(default=""),
         _: None = Depends(authenticate),
     ) -> dict[str, Any]:
         return {
             "jobs": [
                 hermes_job_record(schedule)
-                for schedule in schedule_store.list_jobs(include_disabled=include_disabled)
+                for schedule in schedule_store.list_jobs(
+                    include_disabled=include_disabled.lower() in {"true", "1"}
+                )
             ]
         }
 

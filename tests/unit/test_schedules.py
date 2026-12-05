@@ -1571,6 +1571,9 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
         assert (
             len(client.get("/api/jobs?include_disabled=true", headers=HEADERS).json()["jobs"]) == 7
         )
+        assert len(client.get("/api/jobs?include_disabled=1", headers=HEADERS).json()["jobs"]) == 7
+        assert client.get("/api/jobs?include_disabled=yes", headers=HEADERS).json() == {"jobs": []}
+        assert client.get("/api/jobs?include_disabled=on", headers=HEADERS).json() == {"jobs": []}
         resumed = client.post(f"/api/jobs/{job_id}/resume", headers=HEADERS)
         assert resumed.status_code == 200 and resumed.json()["job"]["enabled"] is True
 
