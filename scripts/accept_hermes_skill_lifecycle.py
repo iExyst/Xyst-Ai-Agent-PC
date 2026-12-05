@@ -39,6 +39,7 @@ class NoInferenceProvider(LMStudioProvider):
         max_output_tokens: int | None = None,
         top_k: int | None = None,
         seed: int | None = None,
+        logit_bias: dict[str, int | float] | None = None,
         temperature: float | None = None,
         top_p: float | None = None,
         presence_penalty: float | None = None,

@@ -31,6 +31,7 @@ class FixtureProvider(LMStudioProvider):
     last_response_format: dict[str, Any] | None = None
     last_top_k: int | None = None
     last_seed: int | None = None
+    last_logit_bias: dict[str, int | float] | None = None
     last_temperature: float | None = None
     last_top_p: float | None = None
     last_presence_penalty: float | None = None
@@ -51,6 +52,7 @@ class FixtureProvider(LMStudioProvider):
         max_output_tokens: int | None = None,
         top_k: int | None = None,
         seed: int | None = None,
+        logit_bias: dict[str, int | float] | None = None,
         temperature: float | None = None,
         top_p: float | None = None,
         presence_penalty: float | None = None,
@@ -66,6 +68,7 @@ class FixtureProvider(LMStudioProvider):
             max_output_tokens,
             top_k,
             seed,
+            logit_bias,
             temperature,
             top_p,
             presence_penalty,
@@ -90,6 +93,7 @@ class FixtureProvider(LMStudioProvider):
         max_output_tokens: int | None = None,
         top_k: int | None = None,
         seed: int | None = None,
+        logit_bias: dict[str, int | float] | None = None,
         temperature: float | None = None,
         top_p: float | None = None,
         presence_penalty: float | None = None,
@@ -103,6 +107,7 @@ class FixtureProvider(LMStudioProvider):
         self.last_response_format = response_format
         self.last_top_k = top_k
         self.last_seed = seed
+        self.last_logit_bias = logit_bias
         self.last_temperature = temperature
         self.last_top_p = top_p
         self.last_presence_penalty = presence_penalty
@@ -118,6 +123,7 @@ class FixtureProvider(LMStudioProvider):
             max_output_tokens,
             top_k,
             seed,
+            logit_bias,
             temperature,
             top_p,
             presence_penalty,
@@ -147,6 +153,7 @@ class FixtureProvider(LMStudioProvider):
         max_output_tokens: int | None = None,
         top_k: int | None = None,
         seed: int | None = None,
+        logit_bias: dict[str, int | float] | None = None,
         temperature: float | None = None,
         top_p: float | None = None,
         presence_penalty: float | None = None,
@@ -170,6 +177,7 @@ class FixtureProvider(LMStudioProvider):
             max_output_tokens=max_output_tokens,
             top_k=top_k,
             seed=seed,
+            logit_bias=logit_bias,
             temperature=temperature,
             top_p=top_p,
             presence_penalty=presence_penalty,
@@ -268,6 +276,7 @@ def test_chat_completion_sampling_is_forwarded_and_persisted(workspace_tmp_path:
                 "messages": [{"role": "user", "content": "Say hello."}],
                 "top_k": 44,
                 "seed": 987654321,
+                "logit_bias": {"42": -100, "7": 0.5},
                 "temperature": 0.25,
                 "top_p": 0.8,
                 "presence_penalty": 1.25,
@@ -282,6 +291,7 @@ def test_chat_completion_sampling_is_forwarded_and_persisted(workspace_tmp_path:
     assert run["limits"]["temperature"] == 0.25
     assert run["limits"]["top_k"] == 44
     assert run["limits"]["seed"] == 987654321
+    assert run["limits"]["logit_bias"] == {"42": -100, "7": 0.5}
     assert run["limits"]["top_p"] == 0.8
     assert run["limits"]["presence_penalty"] == 1.25
     assert run["limits"]["frequency_penalty"] == -0.5
@@ -289,6 +299,7 @@ def test_chat_completion_sampling_is_forwarded_and_persisted(workspace_tmp_path:
     assert provider.last_temperature == 0.25
     assert provider.last_top_k == 44
     assert provider.last_seed == 987654321
+    assert provider.last_logit_bias == {"42": -100, "7": 0.5}
     assert provider.last_top_p == 0.8
     assert provider.last_presence_penalty == 1.25
     assert provider.last_frequency_penalty == -0.5
@@ -340,6 +351,39 @@ def test_chat_completion_top_k_is_bounded() -> None:
         except ValueError:
             continue
         raise AssertionError(f"seed accepted invalid value {value!r}.")
+
+
+def test_chat_completion_logit_bias_is_bounded() -> None:
+    base = {
+        "model": "fixture/model",
+        "messages": [{"role": "user", "content": "Say hello."}],
+    }
+    assert parse_chat_completion({**base, "logit_bias": {"0": -100, "123": 1.5}}).logit_bias == {
+        "0": -100,
+        "123": 1.5,
+    }
+    invalid = (
+        {"01": 1},
+        {"-1": 1},
+        {"9223372036854775808": 1},
+        {"1": -100.1},
+        {"1": 100.1},
+        {"1": True},
+        {"1": float("inf")},
+        {"1": 10**400},
+    )
+    for value in invalid:
+        try:
+            parse_chat_completion({**base, "logit_bias": value})
+        except ValueError:
+            continue
+        raise AssertionError(f"logit_bias accepted invalid value {value!r}.")
+    try:
+        parse_chat_completion({**base, "logit_bias": {str(token): 0 for token in range(257)}})
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("logit_bias accepted more than 256 token IDs.")
 
 
 def test_chat_completion_stop_string_normalizes_to_one_sequence() -> None:
@@ -1770,6 +1814,7 @@ def test_chat_completion_request_schema_is_published_in_openapi(workspace_tmp_pa
             "stream",
             "top_k",
             "seed",
+            "logit_bias",
             "max_tokens",
             "max_completion_tokens",
             "temperature",

@@ -3517,6 +3517,10 @@ export interface components {
             image?: string | null;
             /** Image Filename */
             image_filename?: string | null;
+            /** Logit Bias */
+            logit_bias?: {
+                [key: string]: number;
+            } | null;
             /**
              * Max Iterations
              * @default 8
@@ -4987,6 +4991,10 @@ export interface components {
         RunLimits: {
             /** Frequency Penalty */
             frequency_penalty?: number | null;
+            /** Logit Bias */
+            logit_bias?: {
+                [key: string]: number;
+            } | null;
             /** Max Iterations */
             max_iterations: number;
             /** Max Output Tokens */
@@ -5824,6 +5832,10 @@ export interface components {
         TaskBudgets: {
             /** Frequency Penalty */
             frequency_penalty?: number | null;
+            /** Logit Bias */
+            logit_bias?: {
+                [key: string]: number;
+            } | null;
             /** Max Iterations */
             max_iterations: number;
             /** Max Output Tokens */
@@ -12502,6 +12514,10 @@ export interface operations {
                 "application/json": {
                     /** Frequency Penalty */
                     frequency_penalty?: number | null;
+                    /** Logit Bias */
+                    logit_bias?: {
+                        [key: string]: number;
+                    } | null;
                     /** Max Completion Tokens */
                     max_completion_tokens?: number | null;
                     /** Max Tokens */

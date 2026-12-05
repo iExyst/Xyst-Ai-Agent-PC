@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import math
 import os
 import re
 import sqlite3
@@ -1320,6 +1321,7 @@ class RunStore:
         max_output_tokens: int | None = None,
         top_k: int | None = None,
         seed: int | None = None,
+        logit_bias: dict[str, int | float] | None = None,
         temperature: float | None = None,
         top_p: float | None = None,
         presence_penalty: float | None = None,
@@ -1500,6 +1502,27 @@ class RunStore:
             raise ValueError("top_k must be an integer from 1 to 1000000.")
         if seed is not None and (type(seed) is not int or not -(2**63) <= seed <= 2**63 - 1):
             raise ValueError("seed must be a signed 64-bit integer.")
+        if logit_bias is not None:
+            if type(logit_bias) is not dict or len(logit_bias) > 256:
+                raise ValueError("logit_bias must contain at most 256 token IDs.")
+            for token, bias in logit_bias.items():
+                if (
+                    type(token) is not str
+                    or not token.isascii()
+                    or not token.isdecimal()
+                    or len(token) > 19
+                    or (len(token) > 1 and token.startswith("0"))
+                    or int(token) > 2**63 - 1
+                ):
+                    raise ValueError(
+                        "logit_bias keys must be decimal token IDs in signed 64-bit range."
+                    )
+                if (
+                    type(bias) not in {int, float}
+                    or (type(bias) is float and not math.isfinite(bias))
+                    or not -100 <= bias <= 100
+                ):
+                    raise ValueError("logit_bias values must be finite numbers from -100 to 100.")
         if temperature is not None and (
             type(temperature) not in {float, int} or not 0 <= temperature <= 2
         ):
@@ -1819,6 +1842,7 @@ class RunStore:
                     "max_output_tokens": max_output_tokens,
                     "top_k": top_k,
                     "seed": seed,
+                    "logit_bias": logit_bias,
                     "temperature": temperature,
                     "top_p": top_p,
                     "presence_penalty": presence_penalty,
@@ -2463,6 +2487,14 @@ class RunStore:
                 (run_id,),
             ).fetchone()
         run_limits["seed"] = seed[0] if seed else None
+        with self._connection() as connection:
+            logit_bias = connection.execute(
+                "SELECT json_extract(payload,'$.logit_bias') FROM run_events WHERE run_id=? AND event_type='run.queued' ORDER BY sequence LIMIT 1",
+                (run_id,),
+            ).fetchone()
+        run_limits["logit_bias"] = (
+            json.loads(logit_bias[0]) if logit_bias and logit_bias[0] else None
+        )
         with self._connection() as connection:
             temperature = connection.execute(
                 "SELECT json_extract(payload,'$.temperature') FROM run_events WHERE run_id=? AND event_type='run.queued' ORDER BY sequence LIMIT 1",

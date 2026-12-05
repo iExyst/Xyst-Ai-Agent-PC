@@ -466,6 +466,9 @@ class Coordinator:
         seed = run["limits"].get("seed")
         if seed is not None:
             options["seed"] = seed
+        logit_bias = run["limits"].get("logit_bias")
+        if isinstance(logit_bias, dict):
+            options["logit_bias"] = logit_bias
         top_p = run["limits"].get("top_p")
         if top_p is not None:
             options["top_p"] = top_p

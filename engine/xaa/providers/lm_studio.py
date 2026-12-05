@@ -6,6 +6,7 @@ import asyncio
 import base64
 import ipaddress
 import json
+import math
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from pathlib import Path
@@ -702,6 +703,32 @@ class LMStudioProvider:
             options[name] = float(value)
         return options
 
+    @staticmethod
+    def validate_logit_bias(
+        value: dict[str, int | float],
+    ) -> dict[str, int | float]:
+        if type(value) is not dict or len(value) > 256:
+            raise ValueError("logit_bias must contain at most 256 token IDs.")
+        for token, bias in value.items():
+            if (
+                type(token) is not str
+                or not token.isascii()
+                or not token.isdecimal()
+                or len(token) > 19
+                or (len(token) > 1 and token.startswith("0"))
+                or int(token) > 2**63 - 1
+            ):
+                raise ValueError(
+                    "logit_bias keys must be decimal token IDs in signed 64-bit range."
+                )
+            if (
+                type(bias) not in {int, float}
+                or (type(bias) is float and not math.isfinite(bias))
+                or not -100 <= bias <= 100
+            ):
+                raise ValueError("logit_bias values must be finite numbers from -100 to 100.")
+        return value
+
     def context_limit_for(self, model_instance: str) -> int | None:
         """Return the known conservative limit for an exact loaded instance ID."""
         return self._context_limits.get(model_instance)
@@ -726,6 +753,7 @@ class LMStudioProvider:
         max_output_tokens: int | None = None,
         top_k: int | None = None,
         seed: int | None = None,
+        logit_bias: dict[str, int | float] | None = None,
         temperature: float | None = None,
         top_p: float | None = None,
         presence_penalty: float | None = None,
@@ -761,6 +789,7 @@ class LMStudioProvider:
                 response_format=response_format,
                 top_k=top_k,
                 seed=seed,
+                logit_bias=logit_bias,
                 temperature=temperature,
                 top_p=top_p,
                 presence_penalty=presence_penalty,
@@ -1042,6 +1071,7 @@ class LMStudioProvider:
         max_output_tokens: int | None = None,
         top_k: int | None = None,
         seed: int | None = None,
+        logit_bias: dict[str, int | float] | None = None,
         temperature: float | None = None,
         top_p: float | None = None,
         presence_penalty: float | None = None,
@@ -1058,6 +1088,8 @@ class LMStudioProvider:
             if type(seed) is not int or not -(2**63) <= seed <= 2**63 - 1:
                 raise ValueError("seed must be a signed 64-bit integer.")
             payload["seed"] = seed
+        if logit_bias is not None:
+            payload["logit_bias"] = self.validate_logit_bias(logit_bias)
         if reasoning_effort is not None:
             payload["reasoning_effort"] = reasoning_effort
         if response_format is not None:
@@ -1146,6 +1178,7 @@ class LMStudioProvider:
         max_output_tokens: int | None = None,
         top_k: int | None = None,
         seed: int | None = None,
+        logit_bias: dict[str, int | float] | None = None,
         temperature: float | None = None,
         top_p: float | None = None,
         presence_penalty: float | None = None,
@@ -1166,6 +1199,7 @@ class LMStudioProvider:
             response_format=response_format,
             top_k=top_k,
             seed=seed,
+            logit_bias=logit_bias,
             temperature=temperature,
             top_p=top_p,
             presence_penalty=presence_penalty,
@@ -1194,6 +1228,7 @@ class LMStudioProvider:
         max_output_tokens: int | None = None,
         top_k: int | None = None,
         seed: int | None = None,
+        logit_bias: dict[str, int | float] | None = None,
         temperature: float | None = None,
         top_p: float | None = None,
         presence_penalty: float | None = None,
@@ -1226,6 +1261,7 @@ class LMStudioProvider:
                 response_format=response_format,
                 top_k=top_k,
                 seed=seed,
+                logit_bias=logit_bias,
                 temperature=temperature,
                 top_p=top_p,
                 presence_penalty=presence_penalty,
@@ -1258,6 +1294,7 @@ class LMStudioProvider:
         max_output_tokens: int | None = None,
         top_k: int | None = None,
         seed: int | None = None,
+        logit_bias: dict[str, int | float] | None = None,
         temperature: float | None = None,
         top_p: float | None = None,
         presence_penalty: float | None = None,
@@ -1273,6 +1310,8 @@ class LMStudioProvider:
             if type(seed) is not int or not -(2**63) <= seed <= 2**63 - 1:
                 raise ValueError("seed must be a signed 64-bit integer.")
             payload["seed"] = seed
+        if logit_bias is not None:
+            payload["logit_bias"] = self.validate_logit_bias(logit_bias)
         if response_format is not None:
             payload["response_format"] = response_format
         if temperature is not None:

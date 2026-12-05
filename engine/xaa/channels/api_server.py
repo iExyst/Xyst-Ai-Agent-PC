@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+import math
 import re
 from typing import Any, Literal, cast
 
@@ -520,6 +521,7 @@ class ChatCompletionRequest(BaseModel):
     stream: bool = False
     top_k: int | None = Field(default=None, ge=1, le=1_000_000, strict=True)
     seed: int | None = Field(default=None, ge=-(2**63), le=2**63 - 1, strict=True)
+    logit_bias: dict[str, int | float] | None = Field(default=None, max_length=256, strict=True)
     max_tokens: int | None = Field(default=None, gt=0, le=1_000_000)
     max_completion_tokens: int | None = Field(default=None, gt=0, le=1_000_000)
     temperature: float | None = Field(default=None, ge=0, le=2, strict=True)
@@ -547,6 +549,32 @@ class ChatCompletionRequest(BaseModel):
             not sequence or len(sequence) > 256 for sequence in sequences
         ):
             raise ValueError("stop must contain 1–4 non-empty sequences of at most 256 characters.")
+        return value
+
+    @field_validator("logit_bias")
+    @classmethod
+    def bounded_logit_bias(
+        cls, value: dict[str, int | float] | None
+    ) -> dict[str, int | float] | None:
+        if value is None:
+            return None
+        for token, bias in value.items():
+            if (
+                not token.isascii()
+                or not token.isdecimal()
+                or len(token) > 19
+                or (len(token) > 1 and token.startswith("0"))
+                or int(token) > 2**63 - 1
+            ):
+                raise ValueError(
+                    "logit_bias keys must be decimal token IDs in signed 64-bit range."
+                )
+            if (
+                type(bias) not in {int, float}
+                or (type(bias) is float and not math.isfinite(bias))
+                or not -100 <= bias <= 100
+            ):
+                raise ValueError("logit_bias values must be finite numbers from -100 to 100.")
         return value
 
     @property

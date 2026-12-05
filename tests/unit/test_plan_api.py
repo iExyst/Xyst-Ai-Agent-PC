@@ -127,6 +127,7 @@ def test_plan_api_returns_typed_tasks_without_worker_authority(workspace_tmp_pat
         "max_output_tokens": None,
         "top_k": None,
         "seed": None,
+        "logit_bias": None,
         "temperature": None,
         "top_p": None,
         "presence_penalty": None,

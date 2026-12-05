@@ -51,6 +51,7 @@ async def test_model_inventory_and_tool_diagnostic_use_compatible_api() -> None:
         if not body.get("stream") and "temperature" in body:
             assert body["top_k"] == 44
             assert body["seed"] == -123
+            assert body["logit_bias"] == {"42": -100, "7": 0.5}
             assert body["temperature"] == 0.7
             assert body["top_p"] == 0.8
             assert body["presence_penalty"] == 1.25
@@ -60,6 +61,7 @@ async def test_model_inventory_and_tool_diagnostic_use_compatible_api() -> None:
             if "temperature" in body:
                 assert body["top_k"] == 44
                 assert body["seed"] == -123
+                assert body["logit_bias"] == {"42": -100, "7": 0.5}
                 assert body["temperature"] == 0.4
                 assert body["top_p"] == 0.6
                 assert body["presence_penalty"] == 1.0
@@ -124,6 +126,7 @@ async def test_model_inventory_and_tool_diagnostic_use_compatible_api() -> None:
             max_output_tokens=8,
             top_k=44,
             seed=-123,
+            logit_bias={"42": -100, "7": 0.5},
             temperature=0.4,
             top_p=0.6,
             presence_penalty=1.0,
@@ -138,6 +141,7 @@ async def test_model_inventory_and_tool_diagnostic_use_compatible_api() -> None:
             max_output_tokens=8,
             top_k=44,
             seed=-123,
+            logit_bias={"42": -100, "7": 0.5},
             temperature=0.7,
             top_p=0.8,
             presence_penalty=1.25,

@@ -1461,6 +1461,28 @@
             ],
             "title": "Image Filename"
           },
+          "logit_bias": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ]
+                },
+                "maxProperties": 256,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logit Bias"
+          },
           "max_iterations": {
             "default": 8,
             "maximum": 100.0,
@@ -5952,6 +5974,28 @@
             ],
             "title": "Frequency Penalty"
           },
+          "logit_bias": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ]
+                },
+                "maxProperties": 256,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logit Bias"
+          },
           "max_iterations": {
             "maximum": 100.0,
             "minimum": 1.0,
@@ -8550,6 +8594,28 @@
               }
             ],
             "title": "Frequency Penalty"
+          },
+          "logit_bias": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "number"
+                    }
+                  ]
+                },
+                "maxProperties": 256,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logit Bias"
           },
           "max_iterations": {
             "maximum": 100.0,
@@ -19282,6 +19348,28 @@
                       }
                     ],
                     "title": "Frequency Penalty"
+                  },
+                  "logit_bias": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": {
+                          "anyOf": [
+                            {
+                              "type": "integer"
+                            },
+                            {
+                              "type": "number"
+                            }
+                          ]
+                        },
+                        "maxProperties": 256,
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Logit Bias"
                   },
                   "max_completion_tokens": {
                     "anyOf": [
