@@ -1,4 +1,4 @@
-"""Strict screening for user supplied transient cron run context."""
+"""Strict screening for user-supplied Hermes-compatible cron prompts."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ _INVISIBLE = frozenset(
 )
 
 
-def validate_cron_run_context(prompt: str) -> str | None:
+def validate_cron_prompt(prompt: str) -> str | None:
     """Return a safe client error for obvious injection/exfiltration patterns."""
     if any(char in _INVISIBLE for char in prompt):
         return "Prompt contains invisible Unicode characters (possible injection)."

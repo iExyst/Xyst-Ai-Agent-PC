@@ -192,7 +192,7 @@ from xaa.runtime.web_fetch import normalize_approved_hosts
 from xaa.runtime.web_search import diagnose_search_provider
 from xaa.runtime.wsl_transport import WSLTransport
 from xaa.scheduler.service import ScheduleService
-from xaa.security.cron_prompt import validate_cron_run_context
+from xaa.security.cron_prompt import validate_cron_prompt
 from xaa.storage.backup_bundle import (
     MAX_BUNDLE_BYTES,
     create_backup_bundle,
@@ -6435,6 +6435,9 @@ def create_app(
         procedure_trials = resolve_job_skills(payload.skill, payload.skills)
         if not payload.name.strip() or not payload.prompt.strip():
             raise HTTPException(status_code=422, detail="Job name and prompt cannot be blank.")
+        prompt_error = validate_cron_prompt(payload.prompt)
+        if prompt_error is not None:
+            raise HTTPException(status_code=400, detail=prompt_error)
         try:
             frequency, first_run, cron_expression, interval_minutes = parse_hermes_job_schedule(
                 payload.schedule, payload.timezone
@@ -6524,6 +6527,10 @@ def create_app(
         updates = {key: getattr(payload, key) for key in fields}
         if not updates:
             raise HTTPException(status_code=400, detail="No valid fields to update.")
+        if isinstance(updates.get("prompt"), str):
+            prompt_error = validate_cron_prompt(cast(str, updates["prompt"]))
+            if prompt_error is not None:
+                raise HTTPException(status_code=400, detail=prompt_error)
         if "repeat" in fields:
             try:
                 updates["repeat"] = parse_hermes_repeat_limit(payload.repeat)
@@ -6644,7 +6651,7 @@ def create_app(
         extra_prompt = payload.prompt if payload is not None else None
         extra_prompt = extra_prompt or None
         if extra_prompt is not None:
-            prompt_error = validate_cron_run_context(extra_prompt)
+            prompt_error = validate_cron_prompt(extra_prompt)
             if prompt_error is not None:
                 raise HTTPException(status_code=400, detail=prompt_error)
         try:

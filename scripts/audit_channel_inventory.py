@@ -96,7 +96,7 @@ XAA_CHANNEL_SLICES["api_server"]["scope"] = XAA_CHANNEL_SLICES["api_server"]["sc
     "other gateway job behavior beyond the implemented status, query, PATCH, and prompt parity",
 )
 XAA_CHANNEL_SLICES["api_server"]["scope"] += (
-    " Manual /api/jobs/{id}/run accepts optional transient prompt context, appends it to the durable run objective without changing the saved job, applies bounded injection screening, and binds idempotency replay to the prompt hash."
+    " The /api/jobs create, PATCH prompt, and manual run routes apply the same bounded injection screening; manual context is appended to the durable run objective without changing the saved job and idempotency replay is bound to its prompt hash."
     " It returns a retryable HTTP 503 with Retry-After while the local engine is shutting down, before creating another scheduled execution."
 )
 HOMEASSISTANT_SOURCE_AUDIT = {
