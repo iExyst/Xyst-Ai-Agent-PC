@@ -50,6 +50,7 @@ class FixtureProvider(LMStudioProvider):
         self.stream_gate: threading.Event | None = None
         self.last_chat_tools: list[dict[str, Any]] | None = None
         self.last_stream_tools: list[dict[str, Any]] | None = None
+        self.omit_usage = False
 
     async def models(self) -> list[ModelInfo]:
         return [ModelInfo(id="fixture/model")]
@@ -169,15 +170,21 @@ class FixtureProvider(LMStudioProvider):
                 ],
                 "usage": {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5},
             }
-        return {
+        response: dict[str, Any] = {
             "choices": [
                 {
                     "message": {"role": "assistant", "content": content},
                     "finish_reason": "stop",
                 }
-            ],
-            "usage": {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5},
+            ]
         }
+        if not self.omit_usage:
+            response["usage"] = {
+                "prompt_tokens": 3,
+                "completion_tokens": 2,
+                "total_tokens": 5,
+            }
+        return response
 
     async def chat_streamed(
         self,
@@ -973,6 +980,7 @@ def test_openai_chat_completion_blocks_unrequested_tool_call(
             {
                 "model": "fixture/model",
                 "stream": True,
+                "stream_options": {"include_usage": True},
                 "messages": [{"role": "user", "content": "Say hello."}],
             },
             '"content": "hello"',
@@ -1071,6 +1079,50 @@ def test_openai_text_stream_delivers_before_run_finishes(
         assert any(terminal_marker in frame for frame in frames)
         if endpoint_path == "/v1/chat/completions":
             assert frames[-1] == "data: [DONE]\n\n"
+            chat_chunks = [
+                json.loads(frame.removeprefix("data: ").strip())
+                for frame in frames
+                if frame.startswith("data: {")
+            ]
+            usage_frame = next(frame for frame in frames if '"choices": []' in frame)
+            assert frames[-2] == usage_frame
+            usage_payload = json.loads(usage_frame.removeprefix("data: ").strip())
+            assert all("usage" in chunk and chunk["usage"] is None for chunk in chat_chunks[:-1])
+            assert usage_payload["usage"] == {
+                "prompt_tokens": 3,
+                "completion_tokens": 2,
+                "total_tokens": 5,
+            }
+
+
+def test_openai_stream_reports_when_usage_is_unmeasured(workspace_tmp_path: Path) -> None:
+    provider = FixtureProvider()
+    provider.omit_usage = True
+    app = create_app(
+        provider,
+        SecretStr(TOKEN),
+        store=RunStore(workspace_tmp_path / "api-server-unmeasured-stream-usage.sqlite3"),
+    )
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/chat/completions",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "stream": True,
+                "stream_options": {"include_usage": True},
+                "messages": [{"role": "user", "content": "Say hello."}],
+            },
+        )
+    assert response.status_code == 200
+    chunks = [
+        json.loads(frame.removeprefix("data: ").strip())
+        for frame in response.text.split("\n\n")
+        if frame.startswith("data: {")
+    ]
+    usage_chunk = next(chunk for chunk in chunks if chunk["choices"] == [])
+    assert usage_chunk["usage"] is None
+    assert usage_chunk["xaa"] == {"usage_complete": False, "unmeasured_calls": 1}
 
 
 def test_openai_chat_completion_restores_hashed_hermes_session_history(
@@ -1885,6 +1937,12 @@ def test_openai_request_rejects_unsupported_tools_and_wrong_model(
             json={**base, "tools": [{"type": "function"}]},
         )
         assert unsupported.status_code == 400
+        stream_options_without_stream = client.post(
+            "/v1/chat/completions",
+            headers=HEADERS,
+            json={**base, "stream_options": {"include_usage": True}},
+        )
+        assert stream_options_without_stream.status_code == 400
         wrong_model = client.post(
             "/v1/chat/completions",
             headers={**HEADERS, "X-Hermes-Session-Id": "unknown-model-session"},
@@ -2024,4 +2082,9 @@ def test_chat_completion_request_schema_is_published_in_openapi(workspace_tmp_pa
             "frequency_penalty",
             "stop",
             "response_format",
+            "stream_options",
         }
+        stream_options = schema["properties"]["stream_options"]
+        stream_options_schema = stream_options["anyOf"][0]
+        assert set(stream_options_schema["properties"]) == {"include_usage"}
+        assert stream_options_schema["properties"]["include_usage"]["type"] == "boolean"

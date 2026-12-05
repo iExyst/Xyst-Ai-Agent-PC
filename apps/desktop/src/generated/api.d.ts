@@ -12596,6 +12596,13 @@ export interface operations {
                      * @default false
                      */
                     stream?: boolean;
+                    stream_options?: {
+                        /**
+                         * Include Usage
+                         * @default false
+                         */
+                        include_usage?: boolean;
+                    } | null;
                     /** Temperature */
                     temperature?: number | null;
                     /** Top K */

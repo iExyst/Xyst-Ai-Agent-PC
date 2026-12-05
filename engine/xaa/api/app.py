@@ -8909,6 +8909,9 @@ def create_app(
 
         async def stream_completion() -> AsyncIterator[str]:
             completion_id = f"chatcmpl-{run_id}"
+            include_usage = (
+                parsed.stream_options is not None and parsed.stream_options.include_usage
+            )
             yield (
                 "data: "
                 + json.dumps(
@@ -8917,6 +8920,7 @@ def create_app(
                         "object": "chat.completion.chunk",
                         "created": created_at,
                         "model": parsed.model,
+                        **({"usage": None} if include_usage else {}),
                         "choices": [
                             {"index": 0, "delta": {"role": "assistant"}, "finish_reason": None}
                         ],
@@ -8942,6 +8946,7 @@ def create_app(
                                     "object": "chat.completion.chunk",
                                     "created": created_at,
                                     "model": parsed.model,
+                                    **({"usage": None} if include_usage else {}),
                                     "choices": [
                                         {
                                             "index": 0,
@@ -8964,6 +8969,7 @@ def create_app(
                     "object": "chat.completion.chunk",
                     "created": created_at,
                     "model": parsed.model,
+                    **({"usage": None} if include_usage else {}),
                     "choices": [
                         {
                             "index": 0,
@@ -8988,6 +8994,7 @@ def create_app(
                         "object": "chat.completion.chunk",
                         "created": created_at,
                         "model": parsed.model,
+                        **({"usage": None} if include_usage else {}),
                         "choices": [{"index": 0, "delta": {}, "finish_reason": "error"}],
                         "error": openai_error(
                             "Streamed text did not match the persisted candidate.",
@@ -9010,6 +9017,7 @@ def create_app(
                                 "object": "chat.completion.chunk",
                                 "created": created_at,
                                 "model": parsed.model,
+                                **({"usage": None} if include_usage else {}),
                                 "choices": [
                                     {"index": 0, "delta": {"content": chunk}, "finish_reason": None}
                                 ],
@@ -9023,6 +9031,7 @@ def create_app(
                 "object": "chat.completion.chunk",
                 "created": created_at,
                 "model": parsed.model,
+                **({"usage": None} if include_usage else {}),
                 "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
             }
             if run["state"] == RunState.VERIFYING.value:
@@ -9032,6 +9041,30 @@ def create_app(
                     "candidate_requires_owner_review": True,
                 }
             yield "data: " + json.dumps(finish_chunk, ensure_ascii=False) + "\n\n"
+            if include_usage:
+                usage = run_store.token_usage(run_id)
+                usage_chunk: dict[str, Any] = {
+                    "id": completion_id,
+                    "object": "chat.completion.chunk",
+                    "created": created_at,
+                    "model": parsed.model,
+                    "choices": [],
+                    "usage": (
+                        {
+                            "prompt_tokens": usage["prompt_tokens"],
+                            "completion_tokens": usage["completion_tokens"],
+                            "total_tokens": usage["total_tokens"],
+                        }
+                        if usage["unmeasured_calls"] == 0
+                        else None
+                    ),
+                }
+                if usage["unmeasured_calls"]:
+                    usage_chunk["xaa"] = {
+                        "usage_complete": False,
+                        "unmeasured_calls": usage["unmeasured_calls"],
+                    }
+                yield "data: " + json.dumps(usage_chunk, ensure_ascii=False) + "\n\n"
             yield "data: [DONE]\n\n"
 
         response = StreamingResponse(

@@ -19655,6 +19655,25 @@
                     "title": "Stream",
                     "type": "boolean"
                   },
+                  "stream_options": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "include_usage": {
+                            "default": false,
+                            "title": "Include Usage",
+                            "type": "boolean"
+                          }
+                        },
+                        "title": "ChatCompletionStreamOptions",
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "temperature": {
                     "anyOf": [
                       {

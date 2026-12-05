@@ -513,6 +513,12 @@ class ChatMessage(BaseModel):
         )
 
 
+class ChatCompletionStreamOptions(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    include_usage: bool = False
+
+
 class ChatCompletionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -530,6 +536,7 @@ class ChatCompletionRequest(BaseModel):
     frequency_penalty: float | None = Field(default=None, ge=-2, le=2, strict=True)
     stop: str | list[str] | None = None
     response_format: ChatResponseFormat | None = None
+    stream_options: ChatCompletionStreamOptions | None = None
 
     @field_validator("model")
     @classmethod
@@ -585,6 +592,8 @@ class ChatCompletionRequest(BaseModel):
 
     @model_validator(mode="after")
     def valid_turn(self) -> ChatCompletionRequest:
+        if self.stream_options is not None and not self.stream:
+            raise ValueError("stream_options may only be set when stream is true")
         if self.max_tokens is not None and self.max_completion_tokens is not None:
             raise ValueError("set only one of max_tokens or max_completion_tokens")
         if self.messages[-1].role != "user":
