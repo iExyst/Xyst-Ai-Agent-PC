@@ -1855,3 +1855,5 @@ Windows source and installer validation are complete. Exact-product-commit insta
 ## Reject manual job runs during gateway draining (2026-12-05)
 
 Hermes checks its gateway draining state before accepting `/api/jobs/{id}/run` and returns a retryable HTTP 503. X.A.A. now checks the supervisor shutdown state first and returns HTTP 503 with `Retry-After: 1`; the regression confirms no schedule execution row is created after shutdown begins. All **38** schedule API tests pass, along with Ruff and strict Pyright. The generated channel inventory records this lifecycle behavior. Exact-head Windows source and installer checks are pending for this follow-up.
+
+Validation update: Exact-head Windows source workflow [47574787593](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47574787593) passed on product commit `e87f4c22`: **2,114 passed, 51 skipped in 693.44 seconds**, including desktop/browser, synthetic offline audio, A2A SDK, and process-recovery checks. Reports are retained in [`.acceptance/hosted-source-47574787593/`](../../.acceptance/hosted-source-47574787593/). The exact-head installer run remains in progress.

@@ -6235,3 +6235,5 @@ Windows installer acceptance passed on product commit `a2029edfd96e3ede374a8a1ac
 ## Reject manual job runs during shutdown (2026-12-05)
 
 The Hermes compatibility route rejects a manual trigger while the gateway is draining. X.A.A. `/api/jobs/{id}/run` now returns a retryable HTTP 503 with `Retry-After: 1` once the local supervisor closes, before creating a run or schedule execution. A regression covers the response and verifies execution counts do not change. The schedule suite passes (**38 tests**); Ruff and strict Pyright pass, and the channel inventory is regenerated. Exact-head Windows source and installer acceptance remain pending. Overall completion remains approximately **74%**.
+
+Exact-head Windows source CI [47574787593](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47574787593) passed on product commit `e87f4c22`: **2,114 passed, 51 skipped in 693.44 seconds**, including desktop/browser, synthetic offline audio, A2A SDK interoperability, and recovery checks. Reports are retained in [`.acceptance/hosted-source-47574787593/`](../.acceptance/hosted-source-47574787593/). The exact-head installer workflow remains active.
