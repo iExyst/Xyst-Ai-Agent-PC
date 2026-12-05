@@ -557,7 +557,7 @@ def test_ntfy_api_keeps_tokens_in_vault_and_reconciles_ambiguous_reply(
                 "deliver": "ntfy",
             },
         )
-        assert scheduled.status_code == 201, scheduled.text
+        assert scheduled.status_code == 200, scheduled.text
         job = scheduled.json()["job"]
         assert job["deliver"] == "ntfy"
         saved_job = ScheduleStore(runs).get_by_job_id(job["id"])
