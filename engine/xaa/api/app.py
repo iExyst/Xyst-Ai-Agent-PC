@@ -6630,6 +6630,12 @@ def create_app(
         idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
         _: None = Depends(authenticate),
     ) -> dict[str, Any]:
+        if supervisor.closed:
+            raise HTTPException(
+                status_code=503,
+                detail="The local engine is stopping; retry shortly.",
+                headers={"Retry-After": "1"},
+            )
         job = lookup_hermes_job(job_id)
         if idempotency_key is None:
             raise HTTPException(

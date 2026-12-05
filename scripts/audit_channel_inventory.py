@@ -97,6 +97,7 @@ XAA_CHANNEL_SLICES["api_server"]["scope"] = XAA_CHANNEL_SLICES["api_server"]["sc
 )
 XAA_CHANNEL_SLICES["api_server"]["scope"] += (
     " Manual /api/jobs/{id}/run accepts optional transient prompt context, appends it to the durable run objective without changing the saved job, applies bounded injection screening, and binds idempotency replay to the prompt hash."
+    " It returns a retryable HTTP 503 with Retry-After while the local engine is shutting down, before creating another scheduled execution."
 )
 HOMEASSISTANT_SOURCE_AUDIT = {
     "repository": "NousResearch/hermes-official-plugins",

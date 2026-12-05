@@ -1245,7 +1245,9 @@ def test_daily_occurrence_is_not_repeated_after_forward_backward_clock_jump_and_
 
 def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monkeypatch) -> None:
     store = RunStore(workspace_tmp_path / "hermes-jobs-api.sqlite3")
-    app = create_app(ScheduleProvider(), SecretStr(TOKEN), store=store)
+    app = create_app(
+        ScheduleProvider(), SecretStr(TOKEN), store=store, shutdown_callback=lambda: None
+    )
     with store.connection() as connection:
         connection.execute(
             "UPDATE provider_profiles SET selected_model='fixture/model' WHERE id='lm-studio'"
@@ -1670,6 +1672,25 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
         resumed_paused = client.post(f"/api/jobs/{paused_job['id']}/resume", headers=HEADERS)
         assert resumed_paused.status_code == 200
         assert resumed_paused.json()["job"]["enabled"] is True
+        shutdown = client.post("/shutdown", headers=HEADERS)
+        assert shutdown.status_code == 200
+        with store.connection() as connection:
+            executions_before_drain = connection.execute(
+                "SELECT COUNT(*) FROM schedule_executions WHERE schedule_id=?",
+                (paused_job["id"],),
+            ).fetchone()[0]
+        draining = client.post(
+            f"/api/jobs/{paused_job['id']}/run",
+            headers={**HEADERS, "Idempotency-Key": "run-after-shutdown"},
+        )
+        assert draining.status_code == 503
+        assert draining.headers["Retry-After"] == "1"
+        with store.connection() as connection:
+            executions_after_drain = connection.execute(
+                "SELECT COUNT(*) FROM schedule_executions WHERE schedule_id=?",
+                (paused_job["id"],),
+            ).fetchone()[0]
+        assert executions_after_drain == executions_before_drain
 
 
 def test_hermes_job_selected_skill_is_snapshotted_into_each_run(
