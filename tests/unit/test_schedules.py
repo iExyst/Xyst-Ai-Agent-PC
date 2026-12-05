@@ -1459,7 +1459,7 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
             f"/api/jobs/{finite_job['id']}/run",
             headers={**HEADERS, "Idempotency-Key": "finite-job-run-1"},
         )
-        assert finite_run.status_code == 202
+        assert finite_run.status_code == 200
         finite_after = client.get(f"/api/jobs/{finite_job['id']}", headers=HEADERS).json()["job"]
         assert finite_after["enabled"] is True
         assert finite_after["repeat"] == {"times": 1, "completed": 0}
@@ -1471,7 +1471,7 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
             f"/api/jobs/{finite_job['id']}/run",
             headers={**HEADERS, "Idempotency-Key": "finite-job-run-2"},
         )
-        assert finite_run_2.status_code == 202
+        assert finite_run_2.status_code == 200
         finite_after_manual_runs = client.get(
             f"/api/jobs/{finite_job['id']}", headers=HEADERS
         ).json()["job"]
@@ -1515,7 +1515,7 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
             f"/api/jobs/{finite_job['id']}/run",
             headers={**HEADERS, "Idempotency-Key": "finite-job-run-3"},
         )
-        assert finite_run_3.status_code == 202
+        assert finite_run_3.status_code == 200
         finite_after_extra_run = client.get(
             f"/api/jobs/{finite_job['id']}", headers=HEADERS
         ).json()["job"]
@@ -1592,7 +1592,7 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
         run_headers = {**HEADERS, "Idempotency-Key": "hermes-job-run-1"}
         first = client.post(f"/api/jobs/{job_id}/run", headers=run_headers)
         replay = client.post(f"/api/jobs/{job_id}/run", headers=run_headers)
-        assert first.status_code == replay.status_code == 202
+        assert first.status_code == replay.status_code == 200
         assert first.json()["run_id"] == replay.json()["run_id"]
         assert store.get_run(first.json()["run_id"])["model"] == "fixture/alternate"
         assert submitted == [
@@ -1635,7 +1635,7 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
             f"/api/jobs/{paused_job['id']}/run",
             headers={**HEADERS, "Idempotency-Key": "paused-job-run-once"},
         )
-        assert paused_run.status_code == 202, paused_run.text
+        assert paused_run.status_code == 200, paused_run.text
         paused_after_manual_run = client.get(
             f"/api/jobs/{paused_job['id']}", headers=HEADERS
         ).json()["job"]
@@ -1713,7 +1713,7 @@ def test_hermes_job_selected_skill_is_snapshotted_into_each_run(
             f"/api/jobs/{job_id}/run",
             headers={**headers, "Idempotency-Key": "job-skill-run-1"},
         )
-        assert run.status_code == 202, run.text
+        assert run.status_code == 200, run.text
 
         events = client.get(f"/runs/{run.json()['run_id']}/events", headers=headers).json()
         selected = [event for event in events if event["event_type"] == "procedure.selected"]

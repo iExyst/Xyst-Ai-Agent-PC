@@ -6617,7 +6617,7 @@ def create_app(
         assert updated is not None
         return {"job": hermes_job_record(updated)}
 
-    @app.post("/api/jobs/{job_id}/run", status_code=status.HTTP_202_ACCEPTED)
+    @app.post("/api/jobs/{job_id}/run")
     async def run_hermes_job(
         job_id: str,
         idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),

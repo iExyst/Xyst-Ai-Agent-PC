@@ -569,7 +569,7 @@ def test_ntfy_api_keeps_tokens_in_vault_and_reconciles_ambiguous_reply(
             f"/api/jobs/{job['id']}/run",
             headers={**headers, "Idempotency-Key": "ntfy-manual-job-run"},
         )
-        assert queued.status_code == 202, queued.text
+        assert queued.status_code == 200, queued.text
         with runs.connection() as connection:
             delivery = connection.execute(
                 "SELECT d.execution_id,e.schedule_id FROM schedule_deliveries d "
