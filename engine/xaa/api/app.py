@@ -9304,7 +9304,11 @@ def create_app(
                         "schema": {
                             "type": "object",
                             "properties": {
-                                "file": {"type": "string", "format": "binary"},
+                                "file": {
+                                    "type": "string",
+                                    "format": "binary",
+                                    "description": "One PCM WAV or Ogg/Opus voice note, up to 4 MiB.",
+                                },
                                 "model": {"type": "string", "enum": ["whisper-1"]},
                                 "response_format": {
                                     "type": "string",
@@ -9346,7 +9350,7 @@ def create_app(
             )
 
         fields: dict[str, str] = {}
-        audio_files: list[bytes] = []
+        audio_files: list[tuple[bytes, str, bytes]] = []
 
         def collect_field(field: Any) -> None:
             name_value = field.field_name
@@ -9369,7 +9373,13 @@ def create_app(
                 raise ValueError("Provide exactly one file field.")
             file_object = upload.file_object
             file_object.seek(0)
-            audio_files.append(file_object.read(MAX_AUDIO_BYTES + 1))
+            filename = upload.file_name
+            media_type = upload.content_type
+            if not isinstance(filename, bytes) or not isinstance(media_type, str):
+                raise TypeError("Audio file metadata is invalid.")
+            audio_files.append(
+                (filename, media_type.lower(), file_object.read(MAX_AUDIO_BYTES + 1))
+            )
 
         try:
             python_multipart.parse_form(
@@ -9390,11 +9400,26 @@ def create_app(
                 400,
             )
         if len(audio_files) != 1:
-            return JSONResponse(openai_error("One WAV file is required.", "invalid_request"), 400)
-        audio = audio_files[0]
+            return JSONResponse(
+                openai_error("One WAV or Ogg/Opus file is required.", "invalid_request"), 400
+            )
+        filename, media_type, audio = audio_files[0]
         if len(audio) > MAX_AUDIO_BYTES:
             return JSONResponse(
-                openai_error("WAV file exceeds the 4 MiB limit.", "body_too_large"), 413
+                openai_error("Audio file exceeds the 4 MiB limit.", "body_too_large"), 413
+            )
+        is_ogg_opus = filename.lower().endswith(b".ogg") and media_type in {
+            "audio/ogg",
+            "application/ogg",
+        }
+        is_wav = filename.lower().endswith(b".wav") and media_type in {
+            "audio/wav",
+            "audio/x-wav",
+            "audio/wave",
+        }
+        if not (is_wav or is_ogg_opus):
+            return JSONResponse(
+                openai_error("Audio file must be PCM WAV or Ogg/Opus.", "invalid_audio"), 422
             )
         if fields.get("model") != "whisper-1":
             return JSONResponse(
@@ -9409,10 +9434,11 @@ def create_app(
             return JSONResponse(
                 openai_error("response_format must be 'json' or 'text'.", "invalid_request"), 400
             )
-        try:
-            validate_wav(audio)
-        except TranscriptionError as exc:
-            return JSONResponse(openai_error(str(exc), "invalid_audio"), 422)
+        if is_wav:
+            try:
+                validate_wav(audio)
+            except TranscriptionError as exc:
+                return JSONResponse(openai_error(str(exc), "invalid_audio"), 422)
         if os.name != "nt":
             return JSONResponse(
                 openai_error(
@@ -9422,9 +9448,14 @@ def create_app(
                 503,
             )
         try:
-            from xaa.runtime.windows_speech import transcribe_windows_wav
+            if is_ogg_opus:
+                from xaa.runtime.windows_speech import transcribe_windows_ogg_opus
 
-            transcript = await transcribe_windows_wav(audio)
+                transcript = await transcribe_windows_ogg_opus(audio)
+            else:
+                from xaa.runtime.windows_speech import transcribe_windows_wav
+
+                transcript = await transcribe_windows_wav(audio)
         except TranscriptionError as exc:
             return JSONResponse(openai_error(str(exc), "transcription_unavailable"), 503)
         if response_format == "text":

@@ -8,9 +8,11 @@ import threading
 from collections.abc import AsyncGenerator
 from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import xaa.api.app as api_app_module
 from fastapi.testclient import TestClient
 from PIL import Image
 from pydantic import SecretStr
@@ -24,6 +26,7 @@ from xaa.channels.api_server import (
     stream_text_for_inference,
 )
 from xaa.providers.lm_studio import LMStudioProvider, ModelCapabilities, ModelInfo
+from xaa.runtime import windows_speech
 from xaa.storage.cli_chat import CLIChatStore
 from xaa.storage.runs import RunStore
 
@@ -773,6 +776,20 @@ def test_chat_completion_rejects_invalid_named_or_empty_required_tool_choice() -
                 "messages": [{"role": "user", "content": "Go"}],
             }
         )
+    with pytest.raises(ValueError, match="match a supplied function tool"):
+        parse_chat_completion(
+            {
+                "model": "fixture/model",
+                "tool_choice": {"type": "function", "function": {"name": "missing"}},
+                "tools": [
+                    {
+                        "type": "function",
+                        "function": {"name": "lookup_record", "parameters": {"type": "object"}},
+                    }
+                ],
+                "messages": [{"role": "user", "content": "Go"}],
+            }
+        )
 
 
 def test_openai_chat_completion_limits_named_choice_to_selected_function(
@@ -811,20 +828,44 @@ def test_openai_chat_completion_limits_named_choice_to_selected_function(
         response.json()["choices"][0]["message"]["tool_calls"][0]["function"]["name"]
         == "selected_function"
     )
-    with pytest.raises(ValueError, match="match a supplied function tool"):
-        parse_chat_completion(
-            {
-                "model": "fixture/model",
-                "tool_choice": {"type": "function", "function": {"name": "missing"}},
-                "tools": [
-                    {
-                        "type": "function",
-                        "function": {"name": "lookup_record", "parameters": {"type": "object"}},
-                    }
-                ],
-                "messages": [{"role": "user", "content": "Go"}],
-            }
+
+
+def test_openai_audio_transcription_accepts_local_ogg_opus(
+    workspace_tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    received: list[bytes] = []
+    voice = b"OggS-bounded-voice-fixture"
+
+    async def transcribe(audio: bytes) -> str:
+        received.append(audio)
+        return "local voice transcript"
+
+    monkeypatch.setattr(api_app_module, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(windows_speech, "transcribe_windows_ogg_opus", transcribe)
+    app = create_app(
+        FixtureProvider(),
+        SecretStr(TOKEN),
+        store=RunStore(workspace_tmp_path / "api-server-ogg-transcription.sqlite3"),
+    )
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/audio/transcriptions",
+            headers=HEADERS,
+            data={"model": "whisper-1", "response_format": "text"},
+            files={"file": ("voice.ogg", voice, "audio/ogg")},
         )
+        unsupported = client.post(
+            "/v1/audio/transcriptions",
+            headers=HEADERS,
+            data={"model": "whisper-1"},
+            files={"file": ("voice.mp3", b"mp3 fixture", "audio/mpeg")},
+        )
+    assert response.status_code == 200
+    assert response.text == "local voice transcript"
+    assert response.headers["content-type"].startswith("text/plain")
+    assert received == [voice]
+    assert unsupported.status_code == 422
+    assert unsupported.json()["error"]["code"] == "invalid_audio"
 
 
 def test_openai_chat_completion_passes_and_persists_structured_output_format(

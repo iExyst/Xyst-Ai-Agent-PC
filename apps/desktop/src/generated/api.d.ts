@@ -12478,7 +12478,10 @@ export interface operations {
         requestBody: {
             content: {
                 "multipart/form-data": {
-                    /** Format: binary */
+                    /**
+                     * Format: binary
+                     * @description One PCM WAV or Ogg/Opus voice note, up to 4 MiB.
+                     */
                     file: string;
                     /** @enum {string} */
                     model: "whisper-1";

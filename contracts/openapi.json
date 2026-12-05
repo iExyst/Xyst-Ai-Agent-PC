@@ -19281,6 +19281,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "file": {
+                    "description": "One PCM WAV or Ogg/Opus voice note, up to 4 MiB.",
                     "format": "binary",
                     "type": "string"
                   },

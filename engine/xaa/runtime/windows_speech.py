@@ -52,9 +52,9 @@ MIN_SPEECH_CONFIDENCE = 0.15
 def decode_telegram_ogg_opus(audio: bytes) -> bytes:
     """Decode a bounded Telegram Ogg/Opus voice note to mono 16 kHz PCM WAV."""
     if not audio or len(audio) > 4 * 1024 * 1024:
-        raise TranscriptionError("Telegram voice notes must be between 1 byte and 4 MiB.")
+        raise TranscriptionError("Ogg/Opus voice notes must be between 1 byte and 4 MiB.")
     if os.name != "nt":
-        raise TranscriptionError("Telegram Ogg/Opus decoding is available only on Windows.")
+        raise TranscriptionError("Ogg/Opus decoding is available only on Windows.")
     try:
         soundfile_ffi: Any = import_module("_soundfile").ffi
 
@@ -69,7 +69,7 @@ def decode_telegram_ogg_opus(audio: bytes) -> bytes:
                 soundfile_ffi.new("wchar_t[]", str(source_path)), 0x10, info
             )
             if source == soundfile_ffi.NULL:
-                raise TranscriptionError("Telegram voice note is not a valid Ogg/Opus recording.")
+                raise TranscriptionError("Audio is not a valid Ogg/Opus recording.")
             try:
                 frames = int(info.frames)
                 channels = int(info.channels)
@@ -83,11 +83,11 @@ def decode_telegram_ogg_opus(audio: bytes) -> bytes:
                     or frames > 48_000 * MAX_TELEGRAM_OPUS_SECONDS
                 ):
                     raise TranscriptionError(
-                        "Telegram voice notes must be mono or stereo Ogg/Opus audio up to 60 seconds."
+                        "Ogg/Opus audio must be mono or stereo and no longer than 60 seconds."
                     )
                 samples: Any = soundfile_ffi.new("short[]", frames * channels)
                 if decoder.sf_readf_short(source, samples, frames) != frames:
-                    raise TranscriptionError("Telegram voice note is truncated or malformed.")
+                    raise TranscriptionError("Ogg/Opus audio is truncated or malformed.")
                 interleaved = memoryview(soundfile_ffi.buffer(samples, frames * channels * 2)).cast(
                     "h"
                 )
@@ -123,11 +123,11 @@ def decode_telegram_ogg_opus(audio: bytes) -> bytes:
         wave.Error,
         EOFError,
     ):
-        raise TranscriptionError("Telegram voice note is not a valid Ogg/Opus recording.") from None
+        raise TranscriptionError("Audio is not a valid Ogg/Opus recording.") from None
 
 
 async def transcribe_windows_ogg_opus(audio: bytes) -> str:
-    """Decode Telegram Ogg/Opus locally and pass PCM WAV to Windows SAPI."""
+    """Decode Ogg/Opus locally and pass PCM WAV to Windows SAPI."""
     return await transcribe_windows_wav(decode_telegram_ogg_opus(audio))
 
 
