@@ -8861,12 +8861,17 @@ def create_app(
                 api_text_only=True,
                 api_stream=parsed.stream,
                 api_function_tools=(
-                    [tool.model_dump(mode="json") for tool in parsed.tools]
+                    [
+                        tool.model_dump(mode="json")
+                        for tool in parsed.tools
+                        if parsed.named_caller_function is None
+                        or tool.function["name"] == parsed.named_caller_function
+                    ]
                     if parsed.tools and parsed.tool_choice != "none"
                     else None
                 ),
                 api_function_transcript=parsed.caller_function_transcript_events()
-                if parsed.tools and parsed.tool_choice != "none"
+                if parsed.tools
                 else None,
             )
         except HTTPException as exc:
@@ -8953,6 +8958,15 @@ def create_app(
                 if external_session_id is not None:
                     response.headers["X-Hermes-Session-Id"] = external_session_id
                 return response
+            if parsed.requires_caller_function_call:
+                return JSONResponse(
+                    openai_error(
+                        "The model did not return the required caller function call.",
+                        "required_function_call_missing",
+                        run_id=run_id,
+                    ),
+                    502,
+                )
             if (
                 run["state"] not in {RunState.COMPLETED.value, RunState.VERIFYING.value}
                 or content is None
@@ -9004,6 +9018,8 @@ def create_app(
                     if event.get("event_type") == "model.delta" and isinstance(payload_value, dict):
                         delta_text = cast(dict[str, Any], payload_value).get("text")
                     if isinstance(delta_text, str) and delta_text:
+                        if parsed.requires_caller_function_call:
+                            continue
                         streamed_chunks.append(delta_text)
                         yield (
                             "data: "
@@ -9136,6 +9152,29 @@ def create_app(
                             "unmeasured_calls": usage["unmeasured_calls"],
                         }
                     yield "data: " + json.dumps(usage_chunk, ensure_ascii=False) + "\n\n"
+                yield "data: [DONE]\n\n"
+                return
+            if parsed.requires_caller_function_call:
+                yield (
+                    "data: "
+                    + json.dumps(
+                        {
+                            "id": completion_id,
+                            "object": "chat.completion.chunk",
+                            "created": created_at,
+                            "model": parsed.model,
+                            **({"usage": None} if include_usage else {}),
+                            "choices": [{"index": 0, "delta": {}, "finish_reason": "error"}],
+                            "error": openai_error(
+                                "The model did not return the required caller function call.",
+                                "required_function_call_missing",
+                                run_id=run_id,
+                            )["error"],
+                        },
+                        ensure_ascii=False,
+                    )
+                    + "\n\n"
+                )
                 yield "data: [DONE]\n\n"
                 return
             if (

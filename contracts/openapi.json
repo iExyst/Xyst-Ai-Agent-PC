@@ -19724,13 +19724,50 @@
                     "title": "Temperature"
                   },
                   "tool_choice": {
-                    "default": "auto",
-                    "enum": [
-                      "none",
-                      "auto"
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "none",
+                          "auto",
+                          "required"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "function": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "name": {
+                                "maxLength": 64,
+                                "minLength": 1,
+                                "title": "Name",
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "name"
+                            ],
+                            "title": "ChatFunctionChoiceTarget",
+                            "type": "object"
+                          },
+                          "type": {
+                            "const": "function",
+                            "title": "Type",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "function"
+                        ],
+                        "title": "ChatFunctionChoice",
+                        "type": "object"
+                      }
                     ],
-                    "title": "Tool Choice",
-                    "type": "string"
+                    "default": "auto",
+                    "title": "Tool Choice"
                   },
                   "tools": {
                     "anyOf": [

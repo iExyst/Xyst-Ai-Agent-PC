@@ -554,8 +554,17 @@ def test_chat_completion_validates_function_tool_transcript() -> None:
 
 
 @pytest.mark.parametrize("stream", [False, True], ids=["json", "sse"])
+@pytest.mark.parametrize(
+    "tool_choice",
+    [
+        "auto",
+        "required",
+        {"type": "function", "function": {"name": "lookup_record"}},
+    ],
+    ids=["auto", "required", "named"],
+)
 def test_openai_chat_completion_hands_caller_function_calls_back_to_caller(
-    workspace_tmp_path: Path, stream: bool
+    workspace_tmp_path: Path, stream: bool, tool_choice: str | dict[str, Any]
 ) -> None:
     provider = FixtureProvider()
     provider.caller_function_call = True
@@ -582,6 +591,7 @@ def test_openai_chat_completion_hands_caller_function_calls_back_to_caller(
                 "model": "fixture/model",
                 "stream": stream,
                 "tools": [tool],
+                "tool_choice": tool_choice,
                 "messages": [{"role": "user", "content": "Find the fixture."}],
             },
         )
@@ -688,6 +698,7 @@ def test_openai_chat_completion_records_caller_function_transcript(
             json={
                 "model": "fixture/model",
                 "tools": [tool],
+                "tool_choice": "none",
                 "messages": [
                     {
                         "role": "assistant",
@@ -720,6 +731,100 @@ def test_openai_chat_completion_records_caller_function_transcript(
     assert transcript[0]["payload"]["trust"] == "untrusted_caller_transcript"
     assert transcript[1]["payload"]["content"] == "untrusted result"
     assert transcript[1]["payload"]["trust"] == "untrusted_caller_transcript"
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["json", "sse"])
+def test_openai_chat_completion_rejects_missing_required_function_call(
+    workspace_tmp_path: Path, stream: bool
+) -> None:
+    store = RunStore(workspace_tmp_path / f"api-server-required-function-missing-{stream}.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    tool = {
+        "type": "function",
+        "function": {"name": "lookup_record", "parameters": {"type": "object"}},
+    }
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/chat/completions",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "stream": stream,
+                "tools": [tool],
+                "tool_choice": "required",
+                "messages": [{"role": "user", "content": "Answer without using a tool."}],
+            },
+        )
+    if stream:
+        assert response.status_code == 200
+        assert "required_function_call_missing" in response.text
+        assert "fixture answer" not in response.text
+    else:
+        assert response.status_code == 502
+        assert response.json()["error"]["code"] == "required_function_call_missing"
+
+
+def test_chat_completion_rejects_invalid_named_or_empty_required_tool_choice() -> None:
+    with pytest.raises(ValueError, match="at least one function tool"):
+        parse_chat_completion(
+            {
+                "model": "fixture/model",
+                "tool_choice": "required",
+                "messages": [{"role": "user", "content": "Go"}],
+            }
+        )
+
+
+def test_openai_chat_completion_limits_named_choice_to_selected_function(
+    workspace_tmp_path: Path,
+) -> None:
+    provider = FixtureProvider()
+    provider.caller_function_call = True
+    store = RunStore(workspace_tmp_path / "api-server-named-function.sqlite3")
+    app = create_app(provider, SecretStr(TOKEN), store=store)
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": name,
+                "parameters": {"type": "object", "properties": {"query": {"type": "string"}}},
+            },
+        }
+        for name in ("first_function", "selected_function")
+    ]
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/chat/completions",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "tools": tools,
+                "tool_choice": {"type": "function", "function": {"name": "selected_function"}},
+                "messages": [{"role": "user", "content": "Use the selected function."}],
+            },
+        )
+    assert response.status_code == 200, response.text
+    assert [item["function"]["name"] for item in provider.last_chat_tools or []] == [
+        "selected_function"
+    ]
+    assert (
+        response.json()["choices"][0]["message"]["tool_calls"][0]["function"]["name"]
+        == "selected_function"
+    )
+    with pytest.raises(ValueError, match="match a supplied function tool"):
+        parse_chat_completion(
+            {
+                "model": "fixture/model",
+                "tool_choice": {"type": "function", "function": {"name": "missing"}},
+                "tools": [
+                    {
+                        "type": "function",
+                        "function": {"name": "lookup_record", "parameters": {"type": "object"}},
+                    }
+                ],
+                "messages": [{"role": "user", "content": "Go"}],
+            }
+        )
 
 
 def test_openai_chat_completion_passes_and_persists_structured_output_format(

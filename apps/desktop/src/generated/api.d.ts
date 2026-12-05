@@ -12614,9 +12614,19 @@ export interface operations {
                     /**
                      * Tool Choice
                      * @default auto
-                     * @enum {string}
                      */
-                    tool_choice?: "none" | "auto";
+                    tool_choice?: ("none" | "auto" | "required") | {
+                        /** ChatFunctionChoiceTarget */
+                        function: {
+                            /** Name */
+                            name: string;
+                        };
+                        /**
+                         * Type
+                         * @constant
+                         */
+                        type: "function";
+                    };
                     /** Tools */
                     tools?: {
                         /** Function */
