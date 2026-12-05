@@ -1,17 +1,22 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
+import json
+import threading
 from collections.abc import AsyncGenerator
 from io import BytesIO
 from pathlib import Path
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 from pydantic import SecretStr
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+from starlette.requests import Request
 from xaa.api.app import create_app
 from xaa.channels.api_server import (
     ChatResponseFormat,
@@ -38,6 +43,11 @@ class FixtureProvider(LMStudioProvider):
     last_frequency_penalty: float | None = None
     last_stop: list[str] | None = None
     invalid_structured_output: bool = False
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.stream_gate: threading.Event | None = None
+        self.last_stream_tools: list[dict[str, Any]] | None = None
 
     async def models(self) -> list[ModelInfo]:
         return [ModelInfo(id="fixture/model")]
@@ -163,6 +173,29 @@ class FixtureProvider(LMStudioProvider):
         on_content: Any = None,
         require_exact_context: bool = False,
     ) -> dict[str, Any]:
+        self.last_stream_tools = tools
+        if self.stream_gate is not None and on_content is not None:
+            on_content("hello")
+            self.stream_gate.set()
+            await asyncio.sleep(0.75)
+            on_content(" world")
+            return await self.chat(
+                model=model,
+                messages=messages,
+                tools=tools,
+                response_format=response_format,
+                max_output_tokens=max_output_tokens,
+                top_k=top_k,
+                seed=seed,
+                logit_bias=logit_bias,
+                temperature=temperature,
+                top_p=top_p,
+                presence_penalty=presence_penalty,
+                frequency_penalty=frequency_penalty,
+                stop=stop,
+                on_admission=on_admission,
+                require_exact_context=require_exact_context,
+            )
         if on_content is not None:
             if response_format is None:
                 on_content("hello")
@@ -870,6 +903,114 @@ def test_openai_chat_completion_stream_is_valid_sse(workspace_tmp_path: Path) ->
         assert '"finish_reason": "stop"' in response.text
         assert '"candidate_requires_owner_review": true' in response.text
         assert "data: [DONE]" in response.text
+
+
+@pytest.mark.parametrize(
+    ("endpoint_path", "request_body", "first_delta", "second_delta", "terminal_marker"),
+    [
+        (
+            "/v1/chat/completions",
+            {
+                "model": "fixture/model",
+                "stream": True,
+                "messages": [{"role": "user", "content": "Say hello."}],
+            },
+            '"content": "hello"',
+            '"content": " world"',
+            '"finish_reason": "stop"',
+        ),
+        (
+            "/v1/responses",
+            {"model": "fixture/model", "stream": True, "input": "Say hello."},
+            '"delta": "hello"',
+            '"delta": " world"',
+            "event: response.completed",
+        ),
+    ],
+    ids=["chat-completions", "responses"],
+)
+def test_openai_text_stream_delivers_before_run_finishes(
+    workspace_tmp_path: Path,
+    endpoint_path: str,
+    request_body: dict[str, Any],
+    first_delta: str,
+    second_delta: str,
+    terminal_marker: str,
+) -> None:
+    provider = FixtureProvider()
+    delta_emitted = threading.Event()
+    provider.stream_gate = delta_emitted
+    store = RunStore(workspace_tmp_path / "api-server-live-stream.sqlite3")
+    app = create_app(
+        provider,
+        SecretStr(TOKEN),
+        store=store,
+    )
+    observed_run_ids: list[str] = []
+    with TestClient(app) as client:
+        del client
+
+        async def read_live_response() -> list[str]:
+            body = json.dumps(request_body).encode()
+
+            async def receive() -> dict[str, Any]:
+                return {"type": "http.request", "body": body, "more_body": False}
+
+            request = Request(
+                {
+                    "type": "http",
+                    "asgi": {"version": "3.0"},
+                    "http_version": "1.1",
+                    "method": "POST",
+                    "scheme": "http",
+                    "path": endpoint_path,
+                    "raw_path": endpoint_path.encode(),
+                    "query_string": b"",
+                    "headers": [
+                        (b"authorization", f"Bearer {TOKEN}".encode()),
+                        (b"content-type", b"application/json"),
+                    ],
+                    "server": ("testserver", 80),
+                    "client": ("testclient", 123),
+                },
+                receive,
+            )
+            route = next(
+                route for route in app.routes if getattr(route, "path", None) == endpoint_path
+            )
+            response = await route.endpoint(request, None)
+            run_id = response.headers["X-XAA-Run-Id"]
+            observed_run_ids.append(run_id)
+            frames: list[str] = [await anext(response.body_iterator)]
+            assert await asyncio.to_thread(delta_emitted.wait, 5), (
+                f"Provider emitted no content; events={store.public_events(run_id)}"
+            )
+            while not any(first_delta in frame for frame in frames):
+                try:
+                    frames.append(await asyncio.wait_for(anext(response.body_iterator), timeout=5))
+                except TimeoutError as exc:
+                    raise AssertionError(
+                        f"No live delta; persisted events: {store.public_events(run_id)}"
+                    ) from exc
+            assert provider.last_stream_tools == []
+            run_before_finish = store.get_run(run_id)
+            assert run_before_finish is not None
+            assert run_before_finish["state"] not in {
+                "completed",
+                "verifying",
+                "failed",
+                "cancelled",
+                "blocked",
+            }
+            async for frame in response.body_iterator:
+                frames.append(frame)
+            return frames
+
+        frames = asyncio.run(read_live_response())
+        assert any(second_delta in frame for frame in frames)
+        assert any(terminal_marker in frame for frame in frames)
+        if endpoint_path == "/v1/chat/completions":
+            assert frames[-1] == "data: [DONE]\n\n"
 
 
 def test_openai_chat_completion_restores_hashed_hermes_session_history(

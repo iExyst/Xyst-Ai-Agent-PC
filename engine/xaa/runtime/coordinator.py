@@ -444,6 +444,18 @@ class Coordinator:
     ) -> dict[str, Any]:
         run = self.store.get_run(run_id)
         assert run is not None
+        queued_event = next(
+            (
+                event
+                for event in self.store.list_events(run_id)
+                if event["event_type"] == "run.queued"
+            ),
+            None,
+        )
+        queued_payload: dict[str, Any] = {}
+        if queued_event is not None:
+            queued_payload = cast(dict[str, Any], queued_event["payload"])
+        run["api_stream"] = queued_payload.get("api_stream") is True
         options: dict[str, Any] = dict(
             self.provider.output_options(run["limits"]["max_output_tokens"])
         )
@@ -481,7 +493,7 @@ class Coordinator:
         stop_sequences = run["limits"].get("stop_sequences")
         if isinstance(stop_sequences, list):
             options["stop"] = stop_sequences
-        if not self.stream_responses:
+        if not self.stream_responses and not run.get("api_stream"):
             try:
                 return await self.provider.chat(
                     model=model, messages=messages, tools=tools, **options
@@ -2797,7 +2809,8 @@ class Coordinator:
                     {"inference_id": inference_id, "code": exc.code},
                 )
                 exhausted = self.store.inference_attempts(run_id) >= max_iterations
-                if retries or exhausted or exc.code not in retryable_codes:
+                api_stream = bool(run.get("api_stream"))
+                if api_stream or retries or exhausted or exc.code not in retryable_codes:
                     raise
                 feedback = {
                     "role": "user",
@@ -2839,6 +2852,15 @@ class Coordinator:
         token = self.store.acquire_lease(run_id, str(uuid4()), seconds=180)
         if token is None:
             return
+        queued_payload: dict[str, Any] = {}
+        for event in self.store.list_events(run_id):
+            if event["event_type"] == "run.queued":
+                payload = event.get("payload")
+                if isinstance(payload, dict):
+                    queued_payload = cast(dict[str, Any], payload)
+                break
+        run["api_text_only"] = queued_payload.get("api_text_only") is True
+        run["api_stream"] = queued_payload.get("api_stream") is True
         try:
             self.store.transition(run_id, RunState.PLANNING, owner=token)
             self.store.resolve_interrupted_reads(run_id, token)
@@ -2889,7 +2911,7 @@ class Coordinator:
             if history is None:
                 return
             messages.extend(history)
-            tools = self._tools(run_id, run)
+            tools = [] if run.get("api_text_only") else self._tools(run_id, run)
             answer_requested = any(
                 event["event_type"] == "model.answer_requested"
                 for event in self.store.list_events(run_id)
@@ -2967,8 +2989,24 @@ class Coordinator:
                 self.store.check_token_budget(run_id, token, before_inference=False)
                 messages.append(message)
                 calls = message.get("tool_calls", [])
+                if calls and run.get("api_text_only"):
+                    self.store.transition(
+                        run_id,
+                        RunState.BLOCKED,
+                        reason="tool_call_not_allowed_for_text_api",
+                        owner=token,
+                    )
+                    return
                 if not calls:
                     if not message.get("content", "").strip():
+                        if run.get("api_stream"):
+                            self.store.transition(
+                                run_id,
+                                RunState.BLOCKED,
+                                reason="model_no_public_response",
+                                owner=token,
+                            )
+                            return
                         if not self._request_model_response(run_id, token, messages):
                             return
                         continue

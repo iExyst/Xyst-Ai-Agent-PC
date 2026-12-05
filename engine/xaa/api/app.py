@@ -7045,6 +7045,8 @@ def create_app(
         request: Request | None = None,
         request_digest_override: str | None = None,
         response_format: dict[str, Any] | None = None,
+        api_text_only: bool = False,
+        api_stream: bool = False,
     ) -> dict[str, Any]:
         try:
             image_bytes: bytes | None = None
@@ -7303,6 +7305,8 @@ def create_app(
                 frequency_penalty=payload.frequency_penalty,
                 stop_sequences=payload.stop_sequences,
                 response_format=response_format,
+                api_text_only=api_text_only,
+                api_stream=api_stream,
                 pre_inference_token_reservations=payload.pre_inference_token_reservations,
                 file_checks=[check.model_dump() for check in payload.file_checks],
                 procedure_trial=payload.procedure_trial.model_dump()
@@ -8498,6 +8502,32 @@ def create_app(
             ],
         }
 
+    COMPAT_TERMINAL_STATES = {
+        RunState.COMPLETED.value,
+        RunState.VERIFYING.value,
+        RunState.FAILED.value,
+        RunState.CANCELLED.value,
+        RunState.BLOCKED.value,
+        RunState.PAUSED.value,
+        RunState.WAITING_FOR_APPROVAL.value,
+    }
+
+    async def iter_compat_event_batches(
+        run_id: str,
+    ) -> AsyncIterator[tuple[dict[str, Any], list[dict[str, Any]]]]:
+        sequence = 0
+        while True:
+            record = run_store.get_run(run_id)
+            if record is None:
+                raise HTTPException(status_code=404, detail="Run not found.")
+            batch = run_store.public_events(run_id, sequence)
+            if batch:
+                sequence = batch[-1]["sequence"]
+            yield record, batch
+            if record["state"] in COMPAT_TERMINAL_STATES:
+                return
+            await asyncio.sleep(0.05)
+
     async def wait_for_compat_run(run_id: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         observed: list[dict[str, Any]] = []
         sequence = 0
@@ -8509,15 +8539,7 @@ def create_app(
             if batch:
                 observed.extend(batch)
                 sequence = batch[-1]["sequence"]
-            if record["state"] in {
-                RunState.COMPLETED.value,
-                RunState.VERIFYING.value,
-                RunState.FAILED.value,
-                RunState.CANCELLED.value,
-                RunState.BLOCKED.value,
-                RunState.PAUSED.value,
-                RunState.WAITING_FOR_APPROVAL.value,
-            }:
+            if record["state"] in COMPAT_TERMINAL_STATES:
                 return record, observed
             await asyncio.sleep(0.1)
 
@@ -8817,6 +8839,8 @@ def create_app(
                     if parsed.response_format is not None
                     else None
                 ),
+                api_text_only=True,
+                api_stream=parsed.stream,
             )
         except HTTPException as exc:
             return JSONResponse(
@@ -8901,6 +8925,35 @@ def create_app(
                 )
                 + "\n\n"
             )
+            streamed_chunks: list[str] = []
+            async for _run_snapshot, batch in iter_compat_event_batches(run_id):
+                for event in batch:
+                    payload_value = event.get("payload")
+                    delta_text: object = None
+                    if event.get("event_type") == "model.delta" and isinstance(payload_value, dict):
+                        delta_text = cast(dict[str, Any], payload_value).get("text")
+                    if isinstance(delta_text, str) and delta_text:
+                        streamed_chunks.append(delta_text)
+                        yield (
+                            "data: "
+                            + json.dumps(
+                                {
+                                    "id": completion_id,
+                                    "object": "chat.completion.chunk",
+                                    "created": created_at,
+                                    "model": parsed.model,
+                                    "choices": [
+                                        {
+                                            "index": 0,
+                                            "delta": {"content": delta_text},
+                                            "finish_reason": None,
+                                        }
+                                    ],
+                                },
+                                ensure_ascii=False,
+                            )
+                            + "\n\n"
+                        )
             run, events, content, inference_id, structured_output_error = await final_result()
             if (
                 run["state"] not in {RunState.COMPLETED.value, RunState.VERIFYING.value}
@@ -8928,25 +8981,43 @@ def create_app(
                 yield "data: " + json.dumps(error_chunk, ensure_ascii=False) + "\n\n"
                 yield "data: [DONE]\n\n"
                 return
-            for chunk in stream_text_for_inference(events, inference_id, content):
-                if not chunk:
-                    continue
-                yield (
-                    "data: "
-                    + json.dumps(
-                        {
-                            "id": completion_id,
-                            "object": "chat.completion.chunk",
-                            "created": created_at,
-                            "model": parsed.model,
-                            "choices": [
-                                {"index": 0, "delta": {"content": chunk}, "finish_reason": None}
-                            ],
-                        },
-                        ensure_ascii=False,
+            if streamed_chunks:
+                if "".join(streamed_chunks) != content:
+                    mismatch_chunk: dict[str, Any] = {
+                        "id": completion_id,
+                        "object": "chat.completion.chunk",
+                        "created": created_at,
+                        "model": parsed.model,
+                        "choices": [{"index": 0, "delta": {}, "finish_reason": "error"}],
+                        "error": openai_error(
+                            "Streamed text did not match the persisted candidate.",
+                            "stream_integrity_error",
+                            run_id=run_id,
+                        )["error"],
+                    }
+                    yield "data: " + json.dumps(mismatch_chunk, ensure_ascii=False) + "\n\n"
+                    yield "data: [DONE]\n\n"
+                    return
+            else:
+                for chunk in stream_text_for_inference(events, inference_id, content):
+                    if not chunk:
+                        continue
+                    yield (
+                        "data: "
+                        + json.dumps(
+                            {
+                                "id": completion_id,
+                                "object": "chat.completion.chunk",
+                                "created": created_at,
+                                "model": parsed.model,
+                                "choices": [
+                                    {"index": 0, "delta": {"content": chunk}, "finish_reason": None}
+                                ],
+                            },
+                            ensure_ascii=False,
+                        )
+                        + "\n\n"
                     )
-                    + "\n\n"
-                )
             finish_chunk: dict[str, Any] = {
                 "id": completion_id,
                 "object": "chat.completion.chunk",
@@ -9294,6 +9365,8 @@ def create_app(
                     if parsed.structured_output_format is not None
                     else None
                 ),
+                api_text_only=True,
+                api_stream=parsed.stream,
             )
         except HTTPException as exc:
             return JSONResponse(
@@ -9410,6 +9483,27 @@ def create_app(
                     "part": {"type": "output_text", "text": "", "annotations": []},
                 },
             )
+            streamed_chunks: list[str] = []
+            if parsed.structured_output_format is None:
+                async for _run_snapshot, batch in iter_compat_event_batches(run_id):
+                    for event in batch:
+                        payload_value = event.get("payload")
+                        delta_text: object = None
+                        if event.get("event_type") == "model.delta" and isinstance(
+                            payload_value, dict
+                        ):
+                            delta_text = cast(dict[str, Any], payload_value).get("text")
+                        if isinstance(delta_text, str) and delta_text:
+                            streamed_chunks.append(delta_text)
+                            yield event_frame(
+                                "response.output_text.delta",
+                                {
+                                    "item_id": item_id,
+                                    "output_index": 0,
+                                    "content_index": 0,
+                                    "delta": delta_text,
+                                },
+                            )
             run, events, content, inference_id, structured_output_error = await final_result()
             if (
                 run["state"] not in {RunState.COMPLETED.value, RunState.VERIFYING.value}
@@ -9433,18 +9527,39 @@ def create_app(
                 yield event_frame("response.failed", {"response": failure})
                 return
             persist_responses_turn(content)
-            for chunk in stream_text_for_inference(events, inference_id, content):
-                if not chunk:
-                    continue
-                yield event_frame(
-                    "response.output_text.delta",
-                    {
-                        "item_id": item_id,
-                        "output_index": 0,
-                        "content_index": 0,
-                        "delta": chunk,
-                    },
-                )
+            if streamed_chunks:
+                if "".join(streamed_chunks) != content:
+                    yield event_frame(
+                        "response.failed",
+                        {
+                            "response": {
+                                "id": response_id,
+                                "object": "response",
+                                "created_at": created_at,
+                                "status": "failed",
+                                "model": parsed.model,
+                                "output": [],
+                                "error": {
+                                    "code": "stream_integrity_error",
+                                    "message": "Streamed text did not match the persisted candidate.",
+                                },
+                            }
+                        },
+                    )
+                    return
+            else:
+                for chunk in stream_text_for_inference(events, inference_id, content):
+                    if not chunk:
+                        continue
+                    yield event_frame(
+                        "response.output_text.delta",
+                        {
+                            "item_id": item_id,
+                            "output_index": 0,
+                            "content_index": 0,
+                            "delta": chunk,
+                        },
+                    )
             part: dict[str, Any] = {
                 "type": "output_text",
                 "text": content,
