@@ -68,6 +68,8 @@ class FixtureProvider(LMStudioProvider):
         max_output_tokens: int | None = None,
         temperature: float | None = None,
         top_p: float | None = None,
+        presence_penalty: float | None = None,
+        frequency_penalty: float | None = None,
         stop: list[str] | None = None,
         reasoning_effort: ReasoningEffort | None = None,
         on_admission: AdmissionCallback | None = None,

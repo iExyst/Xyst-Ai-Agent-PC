@@ -290,6 +290,8 @@ class CreateRunRequest(BaseModel):
     max_output_tokens: int | None = Field(default=None, ge=1, le=1_000_000, strict=True)
     temperature: float | None = Field(default=None, ge=0, le=2, strict=True)
     top_p: float | None = Field(default=None, ge=0, le=1, strict=True)
+    presence_penalty: float | None = Field(default=None, ge=-2, le=2, strict=True)
+    frequency_penalty: float | None = Field(default=None, ge=-2, le=2, strict=True)
     stop_sequences: list[str] | None = Field(default=None, max_length=4, strict=True)
     pre_inference_token_reservations: bool = Field(
         default=False,
@@ -7291,6 +7293,8 @@ def create_app(
                 max_output_tokens=payload.max_output_tokens,
                 temperature=payload.temperature,
                 top_p=payload.top_p,
+                presence_penalty=payload.presence_penalty,
+                frequency_penalty=payload.frequency_penalty,
                 stop_sequences=payload.stop_sequences,
                 response_format=response_format,
                 pre_inference_token_reservations=payload.pre_inference_token_reservations,
@@ -8788,6 +8792,8 @@ def create_app(
                 max_output_tokens=parsed.output_limit,
                 temperature=parsed.temperature,
                 top_p=parsed.top_p,
+                presence_penalty=parsed.presence_penalty,
+                frequency_penalty=parsed.frequency_penalty,
                 stop_sequences=parsed.stop_sequences,
                 client_request_id=request_id,
             )

@@ -31,6 +31,8 @@ class FixtureProvider(LMStudioProvider):
     last_response_format: dict[str, Any] | None = None
     last_temperature: float | None = None
     last_top_p: float | None = None
+    last_presence_penalty: float | None = None
+    last_frequency_penalty: float | None = None
     last_stop: list[str] | None = None
     invalid_structured_output: bool = False
 
@@ -47,6 +49,8 @@ class FixtureProvider(LMStudioProvider):
         max_output_tokens: int | None = None,
         temperature: float | None = None,
         top_p: float | None = None,
+        presence_penalty: float | None = None,
+        frequency_penalty: float | None = None,
         stop: list[str] | None = None,
         on_admission: Any = None,
         require_exact_context: bool = False,
@@ -58,6 +62,8 @@ class FixtureProvider(LMStudioProvider):
             max_output_tokens,
             temperature,
             top_p,
+            presence_penalty,
+            frequency_penalty,
             stop,
             on_admission,
             require_exact_context,
@@ -78,6 +84,8 @@ class FixtureProvider(LMStudioProvider):
         max_output_tokens: int | None = None,
         temperature: float | None = None,
         top_p: float | None = None,
+        presence_penalty: float | None = None,
+        frequency_penalty: float | None = None,
         stop: list[str] | None = None,
         reasoning_effort: Any = None,
         on_admission: Any = None,
@@ -87,6 +95,8 @@ class FixtureProvider(LMStudioProvider):
         self.last_response_format = response_format
         self.last_temperature = temperature
         self.last_top_p = top_p
+        self.last_presence_penalty = presence_penalty
+        self.last_frequency_penalty = frequency_penalty
         self.last_stop = stop
         content = '{"answer":"fixture"}' if response_format is not None else "hello world"
         if response_format is not None and self.invalid_structured_output:
@@ -98,6 +108,8 @@ class FixtureProvider(LMStudioProvider):
             max_output_tokens,
             temperature,
             top_p,
+            presence_penalty,
+            frequency_penalty,
             stop,
             reasoning_effort,
             on_admission,
@@ -123,6 +135,8 @@ class FixtureProvider(LMStudioProvider):
         max_output_tokens: int | None = None,
         temperature: float | None = None,
         top_p: float | None = None,
+        presence_penalty: float | None = None,
+        frequency_penalty: float | None = None,
         stop: list[str] | None = None,
         on_admission: Any = None,
         on_content: Any = None,
@@ -142,6 +156,8 @@ class FixtureProvider(LMStudioProvider):
             max_output_tokens=max_output_tokens,
             temperature=temperature,
             top_p=top_p,
+            presence_penalty=presence_penalty,
+            frequency_penalty=frequency_penalty,
             stop=stop,
             on_admission=on_admission,
             require_exact_context=require_exact_context,
@@ -223,7 +239,7 @@ def test_openai_chat_completion_runs_through_durable_coordinator(
         }
 
 
-def test_chat_completion_temperature_is_forwarded_and_persisted(workspace_tmp_path: Path) -> None:
+def test_chat_completion_sampling_is_forwarded_and_persisted(workspace_tmp_path: Path) -> None:
     store = RunStore(workspace_tmp_path / "api-server-temperature.sqlite3")
     provider = FixtureProvider()
     app = create_app(provider, SecretStr(TOKEN), store=store)
@@ -236,6 +252,8 @@ def test_chat_completion_temperature_is_forwarded_and_persisted(workspace_tmp_pa
                 "messages": [{"role": "user", "content": "Say hello."}],
                 "temperature": 0.25,
                 "top_p": 0.8,
+                "presence_penalty": 1.25,
+                "frequency_penalty": -0.5,
                 "stop": ["END", "<done>"],
             },
         )
@@ -245,10 +263,39 @@ def test_chat_completion_temperature_is_forwarded_and_persisted(workspace_tmp_pa
     assert run is not None
     assert run["limits"]["temperature"] == 0.25
     assert run["limits"]["top_p"] == 0.8
+    assert run["limits"]["presence_penalty"] == 1.25
+    assert run["limits"]["frequency_penalty"] == -0.5
     assert run["limits"]["stop_sequences"] == ["END", "<done>"]
     assert provider.last_temperature == 0.25
     assert provider.last_top_p == 0.8
+    assert provider.last_presence_penalty == 1.25
+    assert provider.last_frequency_penalty == -0.5
     assert provider.last_stop == ["END", "<done>"]
+
+
+def test_chat_completion_penalties_are_bounded() -> None:
+    base = {
+        "model": "fixture/model",
+        "messages": [{"role": "user", "content": "Say hello."}],
+    }
+    for field, value in (
+        ("presence_penalty", -2.0),
+        ("presence_penalty", 2.0),
+        ("frequency_penalty", -2.0),
+        ("frequency_penalty", 2.0),
+    ):
+        assert getattr(parse_chat_completion({**base, field: value}), field) == value
+    for field, value in (
+        ("presence_penalty", -2.01),
+        ("presence_penalty", 2.01),
+        ("frequency_penalty", -2.01),
+        ("frequency_penalty", 2.01),
+    ):
+        try:
+            parse_chat_completion({**base, field: value})
+        except ValueError:
+            continue
+        raise AssertionError(f"{field} accepted out-of-range value {value}.")
 
 
 def test_chat_completion_stop_string_normalizes_to_one_sequence() -> None:
@@ -1681,6 +1728,8 @@ def test_chat_completion_request_schema_is_published_in_openapi(workspace_tmp_pa
             "max_completion_tokens",
             "temperature",
             "top_p",
+            "presence_penalty",
+            "frequency_penalty",
             "stop",
             "response_format",
         }

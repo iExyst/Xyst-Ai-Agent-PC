@@ -1424,6 +1424,19 @@
             "title": "File Checks",
             "type": "array"
           },
+          "frequency_penalty": {
+            "anyOf": [
+              {
+                "maximum": 2.0,
+                "minimum": -2.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frequency Penalty"
+          },
           "image": {
             "anyOf": [
               {
@@ -1520,6 +1533,19 @@
             "description": "Require exact prompt counting and a durable token hold before each inference.",
             "title": "Pre Inference Token Reservations",
             "type": "boolean"
+          },
+          "presence_penalty": {
+            "anyOf": [
+              {
+                "maximum": 2.0,
+                "minimum": -2.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Presence Penalty"
           },
           "procedure_npm_environment_digest": {
             "anyOf": [
@@ -5887,6 +5913,19 @@
       },
       "RunLimits": {
         "properties": {
+          "frequency_penalty": {
+            "anyOf": [
+              {
+                "maximum": 2.0,
+                "minimum": -2.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frequency Penalty"
+          },
           "max_iterations": {
             "maximum": 100.0,
             "minimum": 1.0,
@@ -5929,6 +5968,19 @@
             "default": false,
             "title": "Pre Inference Token Reservations",
             "type": "boolean"
+          },
+          "presence_penalty": {
+            "anyOf": [
+              {
+                "maximum": 2.0,
+                "minimum": -2.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Presence Penalty"
           },
           "stop_sequences": {
             "anyOf": [
@@ -8434,6 +8486,19 @@
       },
       "TaskBudgets": {
         "properties": {
+          "frequency_penalty": {
+            "anyOf": [
+              {
+                "maximum": 2.0,
+                "minimum": -2.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Frequency Penalty"
+          },
           "max_iterations": {
             "maximum": 100.0,
             "minimum": 1.0,
@@ -8471,6 +8536,19 @@
               }
             ],
             "title": "Max Total Tokens"
+          },
+          "presence_penalty": {
+            "anyOf": [
+              {
+                "maximum": 2.0,
+                "minimum": -2.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Presence Penalty"
           },
           "stop_sequences": {
             "anyOf": [
@@ -19114,6 +19192,19 @@
               "schema": {
                 "additionalProperties": false,
                 "properties": {
+                  "frequency_penalty": {
+                    "anyOf": [
+                      {
+                        "maximum": 2.0,
+                        "minimum": -2.0,
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Frequency Penalty"
+                  },
                   "max_completion_tokens": {
                     "anyOf": [
                       {
@@ -19311,6 +19402,19 @@
                     "minLength": 1,
                     "title": "Model",
                     "type": "string"
+                  },
+                  "presence_penalty": {
+                    "anyOf": [
+                      {
+                        "maximum": 2.0,
+                        "minimum": -2.0,
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Presence Penalty"
                   },
                   "response_format": {
                     "anyOf": [

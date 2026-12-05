@@ -127,6 +127,8 @@ def test_plan_api_returns_typed_tasks_without_worker_authority(workspace_tmp_pat
         "max_output_tokens": None,
         "temperature": None,
         "top_p": None,
+        "presence_penalty": None,
+        "frequency_penalty": None,
         "stop_sequences": None,
     }
     assert task["resource_usage"]["inference_attempts"] == 1

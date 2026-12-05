@@ -685,6 +685,23 @@ class LMStudioProvider:
             raise ValueError("Output token limit must be an integer from 1 to 1000000.")
         return {"max_output_tokens": limit}
 
+    @staticmethod
+    def penalty_options(
+        presence_penalty: float | None,
+        frequency_penalty: float | None,
+    ) -> dict[str, float]:
+        options: dict[str, float] = {}
+        for name, value in (
+            ("presence_penalty", presence_penalty),
+            ("frequency_penalty", frequency_penalty),
+        ):
+            if value is None:
+                continue
+            if type(value) not in {float, int} or not -2 <= value <= 2:
+                raise ValueError(f"{name} must be a finite number from -2 to 2.")
+            options[name] = float(value)
+        return options
+
     def context_limit_for(self, model_instance: str) -> int | None:
         """Return the known conservative limit for an exact loaded instance ID."""
         return self._context_limits.get(model_instance)
@@ -709,6 +726,8 @@ class LMStudioProvider:
         max_output_tokens: int | None = None,
         temperature: float | None = None,
         top_p: float | None = None,
+        presence_penalty: float | None = None,
+        frequency_penalty: float | None = None,
         stop: list[str] | None = None,
         reasoning_effort: ReasoningEffort | None = None,
         on_admission: AdmissionCallback | None = None,
@@ -740,6 +759,8 @@ class LMStudioProvider:
                 response_format=response_format,
                 temperature=temperature,
                 top_p=top_p,
+                presence_penalty=presence_penalty,
+                frequency_penalty=frequency_penalty,
                 stop=stop,
                 reasoning_effort=reasoning_effort,
                 **options,
@@ -1017,6 +1038,8 @@ class LMStudioProvider:
         max_output_tokens: int | None = None,
         temperature: float | None = None,
         top_p: float | None = None,
+        presence_penalty: float | None = None,
+        frequency_penalty: float | None = None,
         stop: list[str] | None = None,
         reasoning_effort: ReasoningEffort | None = None,
     ) -> dict[str, Any]:
@@ -1033,6 +1056,7 @@ class LMStudioProvider:
             if type(top_p) not in {float, int} or not 0 <= top_p <= 1:
                 raise ValueError("top_p must be a finite number from 0 to 1.")
             payload["top_p"] = float(top_p)
+        payload.update(self.penalty_options(presence_penalty, frequency_penalty))
         if stop is not None:
             payload["stop"] = stop
         if max_output_tokens is not None:
@@ -1108,6 +1132,8 @@ class LMStudioProvider:
         max_output_tokens: int | None = None,
         temperature: float | None = None,
         top_p: float | None = None,
+        presence_penalty: float | None = None,
+        frequency_penalty: float | None = None,
         stop: list[str] | None = None,
         on_admission: AdmissionCallback | None = None,
         on_content: Callable[[str], None] | None = None,
@@ -1124,6 +1150,8 @@ class LMStudioProvider:
             response_format=response_format,
             temperature=temperature,
             top_p=top_p,
+            presence_penalty=presence_penalty,
+            frequency_penalty=frequency_penalty,
             stop=stop,
             on_admission=on_admission,
             require_exact_context=exact_context,
@@ -1148,6 +1176,8 @@ class LMStudioProvider:
         max_output_tokens: int | None = None,
         temperature: float | None = None,
         top_p: float | None = None,
+        presence_penalty: float | None = None,
+        frequency_penalty: float | None = None,
         stop: list[str] | None = None,
         on_admission: AdmissionCallback | None = None,
         require_exact_context: bool = False,
@@ -1176,6 +1206,8 @@ class LMStudioProvider:
                 response_format=response_format,
                 temperature=temperature,
                 top_p=top_p,
+                presence_penalty=presence_penalty,
+                frequency_penalty=frequency_penalty,
                 stop=stop,
                 **options,
             )
@@ -1204,6 +1236,8 @@ class LMStudioProvider:
         max_output_tokens: int | None = None,
         temperature: float | None = None,
         top_p: float | None = None,
+        presence_penalty: float | None = None,
+        frequency_penalty: float | None = None,
         stop: list[str] | None = None,
     ) -> AsyncGenerator[str]:
         payload: dict[str, Any] = {"model": model, "messages": messages, "stream": True}
@@ -1217,6 +1251,7 @@ class LMStudioProvider:
             if type(top_p) not in {float, int} or not 0 <= top_p <= 1:
                 raise ValueError("top_p must be a finite number from 0 to 1.")
             payload["top_p"] = float(top_p)
+        payload.update(self.penalty_options(presence_penalty, frequency_penalty))
         if stop is not None:
             payload["stop"] = stop
         if max_output_tokens is not None:

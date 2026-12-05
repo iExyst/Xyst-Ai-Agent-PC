@@ -1320,6 +1320,8 @@ class RunStore:
         max_output_tokens: int | None = None,
         temperature: float | None = None,
         top_p: float | None = None,
+        presence_penalty: float | None = None,
+        frequency_penalty: float | None = None,
         stop_sequences: list[str] | None = None,
         response_format: dict[str, Any] | None = None,
         pre_inference_token_reservations: bool = False,
@@ -1502,6 +1504,18 @@ class RunStore:
             raise ValueError("top_p must be a finite number from 0 to 1.")
         if top_p is not None:
             top_p = float(top_p)
+        for name, penalty in (
+            ("presence_penalty", presence_penalty),
+            ("frequency_penalty", frequency_penalty),
+        ):
+            if penalty is not None and (
+                type(penalty) not in {float, int} or not -2 <= penalty <= 2
+            ):
+                raise ValueError(f"{name} must be a finite number from -2 to 2.")
+        if presence_penalty is not None:
+            presence_penalty = float(presence_penalty)
+        if frequency_penalty is not None:
+            frequency_penalty = float(frequency_penalty)
         if stop_sequences is not None and (
             not 1 <= len(stop_sequences) <= 4
             or any(
@@ -1799,6 +1813,8 @@ class RunStore:
                     "max_output_tokens": max_output_tokens,
                     "temperature": temperature,
                     "top_p": top_p,
+                    "presence_penalty": presence_penalty,
+                    "frequency_penalty": frequency_penalty,
                     "stop_sequences": stop_sequences,
                     "response_format": response_format,
                     "pre_inference_token_reservations": pre_inference_token_reservations,
@@ -2439,6 +2455,13 @@ class RunStore:
                 (run_id,),
             ).fetchone()
         run_limits["top_p"] = top_p[0] if top_p else None
+        for key in ("presence_penalty", "frequency_penalty"):
+            with self._connection() as connection:
+                value = connection.execute(
+                    "SELECT json_extract(payload, ?) FROM run_events WHERE run_id=? AND event_type='run.queued' ORDER BY sequence LIMIT 1",
+                    (f"$.{key}", run_id),
+                ).fetchone()
+            run_limits[key] = value[0] if value else None
         with self._connection() as connection:
             stop_sequences = connection.execute(
                 "SELECT json_extract(payload,'$.stop_sequences') FROM run_events WHERE run_id=? AND event_type='run.queued' ORDER BY sequence LIMIT 1",

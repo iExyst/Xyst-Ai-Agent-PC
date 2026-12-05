@@ -39,6 +39,8 @@ class NoInferenceProvider(LMStudioProvider):
         max_output_tokens: int | None = None,
         temperature: float | None = None,
         top_p: float | None = None,
+        presence_penalty: float | None = None,
+        frequency_penalty: float | None = None,
         stop: list[str] | None = None,
         reasoning_effort: Any = None,
         on_admission: Any = None,

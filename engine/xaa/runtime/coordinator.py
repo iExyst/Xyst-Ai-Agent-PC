@@ -463,6 +463,12 @@ class Coordinator:
         top_p = run["limits"].get("top_p")
         if top_p is not None:
             options["top_p"] = top_p
+        presence_penalty = run["limits"].get("presence_penalty")
+        if presence_penalty is not None:
+            options["presence_penalty"] = presence_penalty
+        frequency_penalty = run["limits"].get("frequency_penalty")
+        if frequency_penalty is not None:
+            options["frequency_penalty"] = frequency_penalty
         stop_sequences = run["limits"].get("stop_sequences")
         if isinstance(stop_sequences, list):
             options["stop"] = stop_sequences

@@ -51,11 +51,15 @@ async def test_model_inventory_and_tool_diagnostic_use_compatible_api() -> None:
         if not body.get("stream") and "temperature" in body:
             assert body["temperature"] == 0.7
             assert body["top_p"] == 0.8
+            assert body["presence_penalty"] == 1.25
+            assert body["frequency_penalty"] == -0.5
             assert body["stop"] == ["DONE", "<end>"]
         if body.get("stream"):
             if "temperature" in body:
                 assert body["temperature"] == 0.4
                 assert body["top_p"] == 0.6
+                assert body["presence_penalty"] == 1.0
+                assert body["frequency_penalty"] == -1.0
                 assert body["stop"] == ["DONE", "<end>"]
             assert body["max_completion_tokens"] == 8
             assert body["stream_options"] == {"include_usage": True}
@@ -116,6 +120,8 @@ async def test_model_inventory_and_tool_diagnostic_use_compatible_api() -> None:
             max_output_tokens=8,
             temperature=0.4,
             top_p=0.6,
+            presence_penalty=1.0,
+            frequency_penalty=-1.0,
             stop=["DONE", "<end>"],
             on_content=lambda _text: None,
         )
@@ -126,6 +132,8 @@ async def test_model_inventory_and_tool_diagnostic_use_compatible_api() -> None:
             max_output_tokens=8,
             temperature=0.7,
             top_p=0.8,
+            presence_penalty=1.25,
+            frequency_penalty=-0.5,
             stop=["DONE", "<end>"],
         )
         assert normal["choices"][0]["message"]["content"] == "fixture"

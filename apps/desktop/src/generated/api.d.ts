@@ -3511,6 +3511,8 @@ export interface components {
             document_filename?: string | null;
             /** File Checks */
             file_checks?: components["schemas"]["FileContentCheck"][];
+            /** Frequency Penalty */
+            frequency_penalty?: number | null;
             /** Image */
             image?: string | null;
             /** Image Filename */
@@ -3545,6 +3547,8 @@ export interface components {
              * @default false
              */
             pre_inference_token_reservations: boolean;
+            /** Presence Penalty */
+            presence_penalty?: number | null;
             /** Procedure Npm Environment Digest */
             procedure_npm_environment_digest?: string | null;
             /** Procedure Python Environment Digest */
@@ -4977,6 +4981,8 @@ export interface components {
         };
         /** RunLimits */
         RunLimits: {
+            /** Frequency Penalty */
+            frequency_penalty?: number | null;
             /** Max Iterations */
             max_iterations: number;
             /** Max Output Tokens */
@@ -4990,6 +4996,8 @@ export interface components {
              * @default false
              */
             pre_inference_token_reservations: boolean;
+            /** Presence Penalty */
+            presence_penalty?: number | null;
             /** Stop Sequences */
             stop_sequences?: string[] | null;
             /** Temperature */
@@ -5806,6 +5814,8 @@ export interface components {
         };
         /** TaskBudgets */
         TaskBudgets: {
+            /** Frequency Penalty */
+            frequency_penalty?: number | null;
             /** Max Iterations */
             max_iterations: number;
             /** Max Output Tokens */
@@ -5814,6 +5824,8 @@ export interface components {
             max_seconds: number;
             /** Max Total Tokens */
             max_total_tokens?: number | null;
+            /** Presence Penalty */
+            presence_penalty?: number | null;
             /** Stop Sequences */
             stop_sequences?: string[] | null;
             /** Temperature */
@@ -12476,6 +12488,8 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
+                    /** Frequency Penalty */
+                    frequency_penalty?: number | null;
                     /** Max Completion Tokens */
                     max_completion_tokens?: number | null;
                     /** Max Tokens */
@@ -12532,6 +12546,8 @@ export interface operations {
                     }[];
                     /** Model */
                     model: string;
+                    /** Presence Penalty */
+                    presence_penalty?: number | null;
                     response_format?: {
                         /** Json Schema */
                         json_schema?: {
