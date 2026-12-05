@@ -152,7 +152,7 @@ from xaa.extensions.pypi_resolver import PyPIResolutionError, PyPIWheelResolver
 from xaa.extensions.pypi_wheels import PyPIAcquisitionError, acquire_wheelhouse_in_appcontainer
 from xaa.providers.lm_studio import LMStudioProvider, ModelInfo, ProviderError
 from xaa.providers.openai_compatible import OpenAICompatibleProvider, ProviderAuthenticationError
-from xaa.providers.router import OPENAI_MODEL_PREFIX, ProviderRouter
+from xaa.providers.router import OPENAI_MODEL_PREFIX, OPENAI_PROFILE_MODEL_PREFIX, ProviderRouter
 from xaa.providers.tokenization import PromptCount, PromptCountError, PromptCountRequest
 from xaa.runtime.command_contracts import CommandGrant
 from xaa.runtime.command_controller import CommandController
@@ -566,6 +566,20 @@ class CompatibleProviderCredentialDiagnostic(BaseModel):
 class CompatibleProviderSelectionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     model: str | None = Field(default=None, max_length=320)
+
+
+class CompatibleProviderProfileCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(min_length=2, max_length=48, pattern=r"^[a-z][a-z0-9-]*$")
+    endpoint: str = Field(min_length=1, max_length=2048)
+
+
+class CompatibleProviderProfileRecord(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str
+    endpoint: str
+    selected_model: str | None
+    credential_configured: bool
 
 
 class WebSearchCredentialRequest(BaseModel):
@@ -1507,6 +1521,10 @@ def create_app(
             "SELECT endpoint FROM provider_profiles WHERE id='openai-compatible'"
         ).fetchone()
         compatible_endpoint = str(compatible_profile["endpoint"]) or None
+        additional_compatible_profiles = connection.execute(
+            "SELECT id,endpoint,secret_reference FROM provider_profiles "
+            "WHERE adapter='openai-compatible' AND id<>'openai-compatible' ORDER BY id"
+        ).fetchall()
     if compatible_endpoint is not None:
         token = credential_store.get("openai-compatible") if credential_store else None
         try:
@@ -1516,6 +1534,22 @@ def create_app(
         if compatible_endpoint is not None:
             # Configure at construction time so health checks and requests share this client.
             provider.openai_compatible = OpenAICompatibleProvider(compatible_endpoint, token)
+    for compatible_profile in additional_compatible_profiles:
+        profile_id = str(compatible_profile["id"])
+        profile_endpoint = str(compatible_profile["endpoint"]) or None
+        if profile_endpoint is None:
+            continue
+        try:
+            profile_endpoint = OpenAICompatibleProvider.validate_endpoint(profile_endpoint)
+        except ValueError:
+            continue
+        secret_reference = str(
+            compatible_profile["secret_reference"] or f"xaa-provider-profile:{profile_id}"
+        )
+        profile_token = credential_store.get(secret_reference) if credential_store else None
+        provider.openai_compatible_profiles[profile_id] = OpenAICompatibleProvider(
+            profile_endpoint, profile_token
+        )
 
     a2a_listener: A2AListener
     a2a_push_service = A2APushService(run_store, credential_store)
@@ -3305,12 +3339,21 @@ def create_app(
                 }
         try:
             await provider.health()
-            return [{"id": "lm-studio", "status": "connected"}, compatible_status]
+            statuses = [{"id": "lm-studio", "status": "connected"}, compatible_status]
         except ProviderError as exc:
-            return [
+            statuses = [
                 {"id": "lm-studio", "status": "unavailable", "error": str(exc)},
                 compatible_status,
             ]
+        for profile_id, compatible in provider.openai_compatible_profiles.items():
+            if profile_id == "openai-compatible":
+                continue
+            try:
+                await compatible.health()
+                statuses.append({"id": profile_id, "status": "connected"})
+            except ProviderError as exc:
+                statuses.append({"id": profile_id, "status": "unavailable", "error": str(exc)})
+        return statuses
 
     @app.get("/providers/openai-compatible/config", response_model=CompatibleProviderConfigRecord)
     def compatible_provider_config(
@@ -3475,6 +3518,215 @@ def create_app(
             connection.execute(
                 "UPDATE provider_profiles SET selected_model=NULL,updated_at=? WHERE id='lm-studio'",
                 (utc_now(),),
+            )
+        return {"model": payload.model}
+
+    def _compatible_profile_row(profile_id: str) -> sqlite3.Row:
+        if not re.fullmatch(r"[a-z][a-z0-9-]{1,47}", profile_id):
+            raise HTTPException(status_code=404, detail="Provider profile was not found.")
+        with run_store.connection() as connection:
+            row = connection.execute(
+                "SELECT id,endpoint,selected_model,secret_reference FROM provider_profiles "
+                "WHERE id=? AND adapter='openai-compatible' AND id<>'openai-compatible'",
+                (profile_id,),
+            ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Provider profile was not found.")
+        return row
+
+    def _compatible_profile_secret(row: sqlite3.Row) -> str:
+        return str(row["secret_reference"] or f"xaa-provider-profile:{row['id']}")
+
+    @app.get(
+        "/providers/openai-compatible/profiles",
+        response_model=list[CompatibleProviderProfileRecord],
+    )
+    def list_compatible_provider_profiles(
+        _: None = Depends(authenticate),
+    ) -> list[CompatibleProviderProfileRecord]:
+        with run_store.connection() as connection:
+            rows = connection.execute(
+                "SELECT id,endpoint,selected_model,secret_reference FROM provider_profiles "
+                "WHERE adapter='openai-compatible' AND id<>'openai-compatible' ORDER BY id"
+            ).fetchall()
+        return [
+            CompatibleProviderProfileRecord(
+                id=str(row["id"]),
+                endpoint=str(row["endpoint"]),
+                selected_model=row["selected_model"],
+                credential_configured=bool(
+                    credential_store
+                    and credential_store.get(_compatible_profile_secret(row)) is not None
+                ),
+            )
+            for row in rows
+        ]
+
+    @app.post(
+        "/providers/openai-compatible/profiles",
+        response_model=CompatibleProviderProfileRecord,
+        status_code=201,
+    )
+    async def create_compatible_provider_profile(
+        payload: CompatibleProviderProfileCreate, _: None = Depends(authenticate)
+    ) -> CompatibleProviderProfileRecord:
+        if payload.id == "openai-compatible":
+            raise HTTPException(status_code=422, detail="That profile ID is reserved.")
+        try:
+            endpoint = OpenAICompatibleProvider.validate_endpoint(payload.endpoint)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        now = utc_now()
+        secret_reference = f"xaa-provider-profile:{payload.id}"
+        with run_store.connection() as connection:
+            try:
+                connection.execute(
+                    "INSERT INTO provider_profiles "
+                    "(id,adapter,endpoint,selected_model,secret_reference,capability_snapshot,created_at,updated_at) "
+                    "VALUES (?,'openai-compatible',?,NULL,?,NULL,?,?)",
+                    (payload.id, endpoint, secret_reference, now, now),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise HTTPException(
+                    status_code=409, detail="Provider profile ID already exists."
+                ) from exc
+        await provider.configure_openai_compatible_profile(payload.id, endpoint, None)
+        return CompatibleProviderProfileRecord(
+            id=payload.id, endpoint=endpoint, selected_model=None, credential_configured=False
+        )
+
+    @app.put(
+        "/providers/openai-compatible/profiles/{profile_id}/config",
+        response_model=CompatibleProviderProfileRecord,
+    )
+    async def update_compatible_provider_profile(
+        payload: CompatibleProviderConfigRequest,
+        profile_id: str = PathParameter(pattern=r"^[a-z][a-z0-9-]{1,47}$"),
+        _: None = Depends(authenticate),
+    ) -> CompatibleProviderProfileRecord:
+        row = _compatible_profile_row(profile_id)
+        try:
+            endpoint = OpenAICompatibleProvider.validate_endpoint(payload.endpoint)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        with run_store.connection() as connection:
+            active = connection.execute(
+                "SELECT COUNT(*) FROM runs WHERE lease_owner IS NOT NULL"
+            ).fetchone()[0]
+            if active:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Finish or pause active work before changing provider settings.",
+                )
+            token = (
+                credential_store.get(_compatible_profile_secret(row)) if credential_store else None
+            )
+            await provider.configure_openai_compatible_profile(profile_id, endpoint, token)
+            connection.execute(
+                "UPDATE provider_profiles SET endpoint=?,selected_model=NULL,updated_at=? WHERE id=?",
+                (endpoint, utc_now(), profile_id),
+            )
+        return CompatibleProviderProfileRecord(
+            id=profile_id,
+            endpoint=endpoint,
+            selected_model=None,
+            credential_configured=token is not None,
+        )
+
+    @app.put(
+        "/providers/openai-compatible/profiles/{profile_id}/credential",
+        response_model=LMStudioCredentialStatus,
+    )
+    async def set_compatible_profile_credential(
+        payload: LMStudioCredentialRequest,
+        profile_id: str = PathParameter(pattern=r"^[a-z][a-z0-9-]{1,47}$"),
+        _: None = Depends(authenticate),
+    ) -> LMStudioCredentialStatus:
+        row = _compatible_profile_row(profile_id)
+        if credential_store is None:
+            raise HTTPException(status_code=503, detail="OS credential storage is unavailable.")
+        with run_store.connection() as connection:
+            active = connection.execute(
+                "SELECT COUNT(*) FROM runs WHERE lease_owner IS NOT NULL"
+            ).fetchone()[0]
+        if active:
+            raise HTTPException(
+                status_code=409,
+                detail="Finish or pause active work before changing provider credentials.",
+            )
+        secret_reference = _compatible_profile_secret(row)
+        token = payload.token.get_secret_value()
+        try:
+            credential_store.set(token, secret_reference)
+            endpoint = str(row["endpoint"]) or None
+            if endpoint is not None:
+                await provider.configure_openai_compatible_profile(profile_id, endpoint, token)
+        except (KeyringError, OSError, ValueError) as exc:
+            raise HTTPException(
+                status_code=503, detail="Could not save the provider credential securely."
+            ) from exc
+        return LMStudioCredentialStatus(configured=True)
+
+    @app.delete(
+        "/providers/openai-compatible/profiles/{profile_id}/credential",
+        response_model=LMStudioCredentialStatus,
+    )
+    async def clear_compatible_profile_credential(
+        profile_id: str = PathParameter(pattern=r"^[a-z][a-z0-9-]{1,47}$"),
+        _: None = Depends(authenticate),
+    ) -> LMStudioCredentialStatus:
+        row = _compatible_profile_row(profile_id)
+        if credential_store is None:
+            raise HTTPException(status_code=503, detail="OS credential storage is unavailable.")
+        with run_store.connection() as connection:
+            active = connection.execute(
+                "SELECT COUNT(*) FROM runs WHERE lease_owner IS NOT NULL"
+            ).fetchone()[0]
+        if active:
+            raise HTTPException(
+                status_code=409,
+                detail="Finish or pause active work before changing provider credentials.",
+            )
+        secret_reference = _compatible_profile_secret(row)
+        try:
+            credential_store.delete(secret_reference)
+            endpoint = str(row["endpoint"]) or None
+            await provider.configure_openai_compatible_profile(profile_id, endpoint, None)
+        except (KeyringError, OSError, ValueError) as exc:
+            raise HTTPException(
+                status_code=503, detail="Could not clear the provider credential securely."
+            ) from exc
+        return LMStudioCredentialStatus(configured=False)
+
+    @app.put("/providers/openai-compatible/profiles/{profile_id}/selection")
+    async def select_compatible_profile_model(
+        payload: CompatibleProviderSelectionRequest,
+        profile_id: str = PathParameter(pattern=r"^[a-z][a-z0-9-]{1,47}$"),
+        _: None = Depends(authenticate),
+    ) -> dict[str, str | None]:
+        _compatible_profile_row(profile_id)
+        expected_prefix = f"openai-compatible-profile::{profile_id}::"
+        if payload.model is not None:
+            if not payload.model.startswith(expected_prefix):
+                raise HTTPException(
+                    status_code=422, detail="Select a discovered model from this provider profile."
+                )
+            try:
+                available = await provider.models()
+            except ProviderError as exc:
+                raise HTTPException(status_code=503, detail=str(exc)) from exc
+            if payload.model not in {item.id for item in available}:
+                raise HTTPException(
+                    status_code=422, detail="Selected model is not currently available."
+                )
+        now = utc_now()
+        with run_store.connection() as connection:
+            connection.execute(
+                "UPDATE provider_profiles SET selected_model=NULL,updated_at=?", (now,)
+            )
+            connection.execute(
+                "UPDATE provider_profiles SET selected_model=?,updated_at=? WHERE id=?",
+                (payload.model, now, profile_id),
             )
         return {"model": payload.model}
 
@@ -6713,7 +6965,7 @@ def create_app(
     async def estimate_lm_studio_model_load(
         payload: ModelRequest, _: None = Depends(authenticate)
     ) -> ModelResourceEstimateResponse:
-        if payload.model.startswith(OPENAI_MODEL_PREFIX):
+        if payload.model.startswith((OPENAI_MODEL_PREFIX, OPENAI_PROFILE_MODEL_PREFIX)):
             raise HTTPException(
                 status_code=422,
                 detail="Resource estimates are available only for discovered LM Studio models.",
@@ -7591,8 +7843,16 @@ def create_app(
                     str(row["id"])
                     for row in connection.execute("SELECT id FROM a2a_outbound_peers").fetchall()
                 ]
+                compatible_profile_secrets = [
+                    str(row["secret_reference"] or f"xaa-provider-profile:{row['id']}")
+                    for row in connection.execute(
+                        "SELECT id,secret_reference FROM provider_profiles "
+                        "WHERE adapter='openai-compatible' AND id<>'openai-compatible'"
+                    ).fetchall()
+                ]
             profiles = (
                 *CREDENTIAL_PROFILES_FOR_EXPORT_REDACTION,
+                *compatible_profile_secrets,
                 *(a2a_outbound_profile(peer_id) for peer_id in a2a_peer_ids),
             )
             for profile in profiles:

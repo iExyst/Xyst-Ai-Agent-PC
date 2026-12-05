@@ -273,6 +273,43 @@ def test_compatible_provider_settings_and_token_use_named_vault_profile(workspac
         assert cleared.json() == {"configured": False}
         assert credentials.get("openai-compatible") is None
 
+        first = client.post(
+            "/providers/openai-compatible/profiles",
+            headers=headers,
+            json={"id": "account-one", "endpoint": "https://one.example.test"},
+        )
+        second = client.post(
+            "/providers/openai-compatible/profiles",
+            headers=headers,
+            json={"id": "account-two", "endpoint": "https://two.example.test"},
+        )
+        assert first.status_code == second.status_code == 201
+        assert first.json()["credential_configured"] is False
+        token_one, token_two = "account-one-secret", "account-two-secret"
+        assert client.put(
+            "/providers/openai-compatible/profiles/account-one/credential",
+            headers=headers,
+            json={"token": token_one},
+        ).json() == {"configured": True}
+        assert client.put(
+            "/providers/openai-compatible/profiles/account-two/credential",
+            headers=headers,
+            json={"token": token_two},
+        ).json() == {"configured": True}
+        assert credentials.get("xaa-provider-profile:account-one") == token_one
+        assert credentials.get("xaa-provider-profile:account-two") == token_two
+        profile_list = client.get("/providers/openai-compatible/profiles", headers=headers)
+        assert profile_list.status_code == 200
+        assert [item["id"] for item in profile_list.json()] == ["account-one", "account-two"]
+        assert all(item["credential_configured"] for item in profile_list.json())
+        assert token_one not in profile_list.text and token_two not in profile_list.text
+        duplicate = client.post(
+            "/providers/openai-compatible/profiles",
+            headers=headers,
+            json={"id": "account-one", "endpoint": "https://other.example.test"},
+        )
+        assert duplicate.status_code == 409
+
 
 def test_compatible_provider_credential_diagnostic_checks_saved_token_without_exposing_details(
     workspace_tmp_path,

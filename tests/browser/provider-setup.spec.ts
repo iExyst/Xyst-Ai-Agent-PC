@@ -8,6 +8,8 @@ test('LM Studio address, discovered model and tool diagnostic are configured bef
   let compatibleEndpoint:string|null=null;
   let compatibleSelectedModel:string|null=null;
   let compatibleCredentialConfigured=false;
+  let namedProfileConfigured=false;
+  let namedProfileSelectedModel:string|null=null;
   let diagnostics=0;
   let loadedInstances:{id:string;context_length:number}[]=[];
   const modelLoads:{model:string;context_length?:number}[]=[];
@@ -28,7 +30,7 @@ test('LM Studio address, discovered model and tool diagnostic are configured bef
       resourceSnapshots++;
       return route.fulfill({json:{sampled_at:'2026-11-25T12:00:00Z',platform:'win32',logical_processors:32,cpu_percent:20,memory_total_bytes:64000000000,memory_available_bytes:32000000000,memory_used_percent:50,disk_total_bytes:1000000000000,disk_free_bytes:500000000000,queue_active:false,queue_other_process_active:false,queue_waiting:0,queue_reserved_weight:0,queue_max_reserved_weight:2000000,queue_max_pending:16,gpu_devices:gpuTelemetryAvailable?[{name:'NVIDIA GeForce RTX 5080',memory_total_bytes:16000000000,memory_free_bytes:12000000000,utilization_percent:43}]:[],accelerator_telemetry_available:gpuTelemetryAvailable},headers});
     }
-    if(path==='/models')return route.fulfill({json:[{id:'fixture/model',context_length:32768,size_bytes:2500000000,loaded:loadedInstances.length>0,loaded_instances:loadedInstances,capabilities:{vision:false,trained_for_tool_use:true}},...(compatibleEndpoint?[{id:'openai-compatible::remote-model',capabilities:{vision:false,trained_for_tool_use:false}}]:[])],headers});
+    if(path==='/models')return route.fulfill({json:[{id:'fixture/model',context_length:32768,size_bytes:2500000000,loaded:loadedInstances.length>0,loaded_instances:loadedInstances,capabilities:{vision:false,trained_for_tool_use:true}},...(compatibleEndpoint?[{id:'openai-compatible::remote-model',capabilities:{vision:false,trained_for_tool_use:false}}]:[]),...(namedProfileConfigured?[{id:'openai-compatible-profile::second-account::shared-model',capabilities:{vision:false,trained_for_tool_use:false}}]:[])],headers});
     if(path==='/models/load'&&req.method()==='POST'){
       const data=req.postDataJSON();modelLoads.push(data);loadedInstances=[{id:'fixture-instance-1',context_length:data.context_length??4096}];
       return route.fulfill({json:{instance_id:'fixture-instance-1',status:'loaded'},headers});
@@ -50,6 +52,19 @@ test('LM Studio address, discovered model and tool diagnostic are configured bef
     if(path==='/providers/openai-compatible/config'&&req.method()==='PUT'){
       compatibleEndpoint=req.postDataJSON().endpoint;compatibleSelectedModel=null;
       return route.fulfill({json:{endpoint:compatibleEndpoint,selected_model:null},headers});
+    }
+    if(path==='/providers/openai-compatible/profiles'&&req.method()==='GET')return route.fulfill({json:[],headers});
+    if(path==='/providers/openai-compatible/profiles'&&req.method()==='POST'){
+      expect(req.postDataJSON()).toEqual({id:'second-account',endpoint:'https://second.example.test'});namedProfileConfigured=true;
+      return route.fulfill({status:201,json:{id:'second-account',endpoint:'https://second.example.test',selected_model:null,credential_configured:false},headers});
+    }
+    if(path==='/providers/openai-compatible/profiles/second-account/credential'&&req.method()==='PUT'){
+      expect(req.postDataJSON().token).toBe('second-account-token');
+      return route.fulfill({json:{configured:true},headers});
+    }
+    if(path==='/providers/openai-compatible/profiles/second-account/selection'&&req.method()==='PUT'){
+      namedProfileSelectedModel=req.postDataJSON().model;selectedModel=null;compatibleSelectedModel=null;
+      return route.fulfill({json:{model:namedProfileSelectedModel},headers});
     }
     if(path==='/providers/openai-compatible/credential'&&req.method()==='GET')return route.fulfill({json:{configured:compatibleCredentialConfigured},headers});
     if(path==='/providers/openai-compatible/credential'&&req.method()==='PUT'){
@@ -169,4 +184,11 @@ test('LM Studio address, discovered model and tool diagnostic are configured bef
   await page.getByRole('button',{name:'Run harmless tool-use diagnostic'}).click();
   await expect(page.getByText('The selected model completed a validated harmless tool round trip.')).toBeVisible();
   expect(diagnostics).toBe(2);
+  await page.getByLabel('Profile ID').fill('second-account');
+  await page.getByLabel('Profile server address').fill('https://second.example.test');
+  await page.getByLabel('Optional profile API token').fill('second-account-token');
+  await page.getByRole('button',{name:'Add profile and discover models'}).click();
+  await expect(page.getByRole('option',{name:'openai-compatible-profile::second-account::shared-model',exact:true})).toHaveCount(1);
+  await page.getByLabel('Local model or compatible provider model').selectOption('openai-compatible-profile::second-account::shared-model');
+  await expect.poll(()=>namedProfileSelectedModel).toBe('openai-compatible-profile::second-account::shared-model');
 });

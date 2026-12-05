@@ -268,6 +268,22 @@ export class EngineClient {
     return this.#request('/providers/openai-compatible/selection', {method:'PUT',body:JSON.stringify({model})});
   }
 
+  createCompatibleProviderProfile(id: string, endpoint: string): Promise<components['schemas']['CompatibleProviderProfileRecord']> {
+    return this.#request('/providers/openai-compatible/profiles', {method:'POST',body:JSON.stringify({id,endpoint})});
+  }
+
+  compatibleProviderProfiles(): Promise<components['schemas']['CompatibleProviderProfileRecord'][]> {
+    return this.#request('/providers/openai-compatible/profiles');
+  }
+
+  setCompatibleProviderProfileCredential(id: string, token: string): Promise<components['schemas']['LMStudioCredentialStatus']> {
+    return this.#request(`/providers/openai-compatible/profiles/${encodeURIComponent(id)}/credential`, {method:'PUT',body:JSON.stringify({token})});
+  }
+
+  selectCompatibleProviderProfileModel(id: string, model: string | null): Promise<{model:string|null}> {
+    return this.#request(`/providers/openai-compatible/profiles/${encodeURIComponent(id)}/selection`, {method:'PUT',body:JSON.stringify({model})});
+  }
+
   diagnoseProviderModel(model: string): Promise<{model:string;tool_round_trip_verified:boolean}> {
     return this.#request('/providers/diagnostics', {method:'POST',body:JSON.stringify({model})});
   }

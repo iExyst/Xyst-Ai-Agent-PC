@@ -10,6 +10,8 @@ from xaa.providers.openai_compatible import OpenAICompatibleProvider
 
 OPENAI_MODEL_PREFIX = "openai-compatible::"
 OPENAI_INSTANCE_PREFIX = "openai-compatible::"
+OPENAI_PROFILE_MODEL_PREFIX = "openai-compatible-profile::"
+OPENAI_PROFILE_INSTANCE_PREFIX = "openai-compatible-profile::"
 
 
 class ProviderRouter:
@@ -25,9 +27,26 @@ class ProviderRouter:
         openai_compatible: OpenAICompatibleProvider | None = None,
     ) -> None:
         self.lm_studio = lm_studio
-        self.openai_compatible = openai_compatible
+        self.openai_compatible_profiles: dict[str, OpenAICompatibleProvider] = {}
+        self._openai_compatible = openai_compatible
+        if openai_compatible is not None:
+            self.openai_compatible_profiles["openai-compatible"] = openai_compatible
         self._retired: list[OpenAICompatibleProvider] = []
         self.exact_context = lm_studio.exact_context
+
+    @property
+    def openai_compatible(self) -> OpenAICompatibleProvider | None:
+        """Compatibility view of the default OpenAI-compatible profile."""
+        return self._openai_compatible
+
+    @openai_compatible.setter
+    def openai_compatible(self, provider: OpenAICompatibleProvider | None) -> None:
+        self._openai_compatible = provider
+        if hasattr(self, "openai_compatible_profiles"):
+            if provider is None:
+                self.openai_compatible_profiles.pop("openai-compatible", None)
+            else:
+                self.openai_compatible_profiles["openai-compatible"] = provider
 
     @staticmethod
     def validate_endpoint(endpoint: str) -> str:
@@ -40,12 +59,22 @@ class ProviderRouter:
         await self.lm_studio.configure_credential(token)
 
     async def configure_openai_compatible(self, endpoint: str | None, token: str | None) -> None:
+        await self.configure_openai_compatible_profile("openai-compatible", endpoint, token)
+
+    async def configure_openai_compatible_profile(
+        self, profile_id: str, endpoint: str | None, token: str | None
+    ) -> None:
         normalized = OpenAICompatibleProvider.validate_endpoint(endpoint) if endpoint else None
-        previous = self.openai_compatible
+        previous = self.openai_compatible_profiles.get(profile_id)
         replacement = (
             OpenAICompatibleProvider(normalized, token) if normalized is not None else None
         )
-        self.openai_compatible = replacement
+        if replacement is None:
+            self.openai_compatible_profiles.pop(profile_id, None)
+        else:
+            self.openai_compatible_profiles[profile_id] = replacement
+        if profile_id == "openai-compatible":
+            self._openai_compatible = replacement
         if previous is not None:
             # In-flight API requests may already hold this client reference. Keep
             # replaced clients alive until shutdown so settings changes cannot
@@ -53,6 +82,17 @@ class ProviderRouter:
             self._retired.append(previous)
 
     def _resolve(self, model: str) -> tuple[LMStudioProvider | OpenAICompatibleProvider, str]:
+        if model.startswith(OPENAI_PROFILE_MODEL_PREFIX):
+            profile_and_model = model.removeprefix(OPENAI_PROFILE_MODEL_PREFIX)
+            profile_id, separator, raw_model = profile_and_model.partition("::")
+            if not separator or not profile_id or not raw_model:
+                raise ProviderError("The selected provider profile model identifier is invalid.")
+            provider = self.openai_compatible_profiles.get(profile_id)
+            if provider is None:
+                raise ProviderError(
+                    "The selected OpenAI-compatible provider profile is not configured."
+                )
+            return provider, raw_model
         if model.startswith(OPENAI_MODEL_PREFIX):
             if self.openai_compatible is None:
                 raise ProviderError("The selected OpenAI-compatible provider is not configured.")
@@ -69,14 +109,16 @@ class ProviderRouter:
 
     async def models(self) -> list[ModelInfo]:
         models = await self.lm_studio.models()
-        if self.openai_compatible is not None:
+        for profile_id, compatible in self.openai_compatible_profiles.items():
             try:
-                optional = await self.openai_compatible.models()
+                optional = await compatible.models()
             except ProviderError:
                 optional = []
-            models.extend(
-                item.model_copy(update={"id": OPENAI_MODEL_PREFIX + item.id}) for item in optional
-            )
+            if profile_id == "openai-compatible":
+                namespace = OPENAI_MODEL_PREFIX
+            else:
+                namespace = f"{OPENAI_PROFILE_MODEL_PREFIX}{profile_id}::"
+            models.extend(item.model_copy(update={"id": namespace + item.id}) for item in optional)
         return models
 
     def output_options(self, limit: int | None) -> dict[str, int]:
@@ -127,11 +169,27 @@ class ProviderRouter:
     async def load_model(self, model: str, *, context_length: int | None = None) -> str:
         provider, raw_model = self._resolve(model)
         instance = await provider.load_model(raw_model, context_length=context_length)
-        if provider is self.openai_compatible:
+        profile_id = next(
+            (key for key, value in self.openai_compatible_profiles.items() if value is provider),
+            None,
+        )
+        if profile_id == "openai-compatible":
             return OPENAI_INSTANCE_PREFIX + instance
+        if profile_id is not None:
+            return f"{OPENAI_PROFILE_INSTANCE_PREFIX}{profile_id}::{instance}"
         return instance
 
     async def unload_model(self, instance_id: str) -> None:
+        if instance_id.startswith(OPENAI_PROFILE_INSTANCE_PREFIX):
+            profile_and_instance = instance_id.removeprefix(OPENAI_PROFILE_INSTANCE_PREFIX)
+            profile_id, separator, raw_instance = profile_and_instance.partition("::")
+            compatible = self.openai_compatible_profiles.get(profile_id)
+            if not separator or not raw_instance or compatible is None:
+                raise ProviderError(
+                    "The selected OpenAI-compatible model instance is not configured."
+                )
+            await compatible.unload_model(raw_instance)
+            return
         if instance_id.startswith(OPENAI_INSTANCE_PREFIX):
             if self.openai_compatible is None:
                 raise ProviderError("The selected OpenAI-compatible provider is not configured.")
@@ -151,7 +209,7 @@ class ProviderRouter:
 
     async def close(self) -> None:
         await self.lm_studio.close()
-        if self.openai_compatible is not None:
-            await self.openai_compatible.close()
+        for compatible in set(self.openai_compatible_profiles.values()):
+            await compatible.close()
         for provider in self._retired:
             await provider.close()

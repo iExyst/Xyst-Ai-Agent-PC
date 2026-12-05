@@ -12,7 +12,7 @@ from pydantic import SecretStr
 from xaa.api.app import create_app
 from xaa.providers.lm_studio import LMStudioProvider, ModelInfo, ProviderError
 from xaa.providers.openai_compatible import OpenAICompatibleProvider
-from xaa.providers.router import OPENAI_MODEL_PREFIX, ProviderRouter
+from xaa.providers.router import OPENAI_MODEL_PREFIX, OPENAI_PROFILE_MODEL_PREFIX, ProviderRouter
 from xaa.storage.runs import RunStore
 
 
@@ -72,6 +72,51 @@ async def test_router_refuses_unknown_or_unconfigured_adapter_ids() -> None:
             )
         with pytest.raises(ProviderError, match="not supported"):
             await router.chat(model="invented::model", messages=[])
+    finally:
+        await router.close()
+
+
+@pytest.mark.asyncio
+async def test_router_keeps_named_compatible_profiles_isolated() -> None:
+    observed: list[tuple[str, str]] = []
+
+    def handler(account: str):
+        async def respond(request: httpx.Request) -> httpx.Response:
+            if request.url.path == "/v1/models":
+                return httpx.Response(200, json={"data": [{"id": "shared-model"}]})
+            payload = json.loads(request.content)
+            observed.append((account, payload["model"]))
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [{"message": {"role": "assistant", "content": account}}],
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+                },
+            )
+
+        return respond
+
+    lm = OpenAICompatibleProvider(
+        "https://local.example.test", transport=httpx.MockTransport(handler("local"))
+    )
+    router = ProviderRouter(cast(LMStudioProvider, lm))
+    router.openai_compatible_profiles["account-one"] = OpenAICompatibleProvider(
+        "https://one.example.test", "secret-one", transport=httpx.MockTransport(handler("one"))
+    )
+    router.openai_compatible_profiles["account-two"] = OpenAICompatibleProvider(
+        "https://two.example.test", "secret-two", transport=httpx.MockTransport(handler("two"))
+    )
+    try:
+        models = await router.models()
+        ids = {item.id for item in models}
+        one = f"{OPENAI_PROFILE_MODEL_PREFIX}account-one::shared-model"
+        two = f"{OPENAI_PROFILE_MODEL_PREFIX}account-two::shared-model"
+        assert {one, two} <= ids
+        response_one = await router.chat(model=one, messages=[{"role": "user", "content": "hi"}])
+        response_two = await router.chat(model=two, messages=[{"role": "user", "content": "hi"}])
+        assert response_one["choices"][0]["message"]["content"] == "one"
+        assert response_two["choices"][0]["message"]["content"] == "two"
+        assert observed == [("one", "shared-model"), ("two", "shared-model")]
     finally:
         await router.close()
 

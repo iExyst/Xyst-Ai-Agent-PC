@@ -1623,6 +1623,76 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/providers/openai-compatible/profiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Compatible Provider Profiles */
+        get: operations["list_compatible_provider_profiles_providers_openai_compatible_profiles_get"];
+        put?: never;
+        /** Create Compatible Provider Profile */
+        post: operations["create_compatible_provider_profile_providers_openai_compatible_profiles_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/providers/openai-compatible/profiles/{profile_id}/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update Compatible Provider Profile */
+        put: operations["update_compatible_provider_profile_providers_openai_compatible_profiles__profile_id__config_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/providers/openai-compatible/profiles/{profile_id}/credential": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Compatible Profile Credential */
+        put: operations["set_compatible_profile_credential_providers_openai_compatible_profiles__profile_id__credential_put"];
+        post?: never;
+        /** Clear Compatible Profile Credential */
+        delete: operations["clear_compatible_profile_credential_providers_openai_compatible_profiles__profile_id__credential_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/providers/openai-compatible/profiles/{profile_id}/selection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Select Compatible Profile Model */
+        put: operations["select_compatible_profile_model_providers_openai_compatible_profiles__profile_id__selection_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/providers/openai-compatible/selection": {
         parameters: {
             query?: never;
@@ -3391,6 +3461,24 @@ export interface components {
              * @enum {string}
              */
             status: "reachable" | "rejected" | "unavailable";
+        };
+        /** CompatibleProviderProfileCreate */
+        CompatibleProviderProfileCreate: {
+            /** Endpoint */
+            endpoint: string;
+            /** Id */
+            id: string;
+        };
+        /** CompatibleProviderProfileRecord */
+        CompatibleProviderProfileRecord: {
+            /** Credential Configured */
+            credential_configured: boolean;
+            /** Endpoint */
+            endpoint: string;
+            /** Id */
+            id: string;
+            /** Selected Model */
+            selected_model: string | null;
         };
         /** CompatibleProviderSelectionRequest */
         CompatibleProviderSelectionRequest: {
@@ -9750,6 +9838,197 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CompatibleProviderCredentialDiagnostic"];
+                };
+            };
+        };
+    };
+    list_compatible_provider_profiles_providers_openai_compatible_profiles_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompatibleProviderProfileRecord"][];
+                };
+            };
+        };
+    };
+    create_compatible_provider_profile_providers_openai_compatible_profiles_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompatibleProviderProfileCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompatibleProviderProfileRecord"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_compatible_provider_profile_providers_openai_compatible_profiles__profile_id__config_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                profile_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompatibleProviderConfigRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompatibleProviderProfileRecord"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_compatible_profile_credential_providers_openai_compatible_profiles__profile_id__credential_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                profile_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LMStudioCredentialRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LMStudioCredentialStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_compatible_profile_credential_providers_openai_compatible_profiles__profile_id__credential_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                profile_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LMStudioCredentialStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    select_compatible_profile_model_providers_openai_compatible_profiles__profile_id__selection_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                profile_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompatibleProviderSelectionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string | null;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

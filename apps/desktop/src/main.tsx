@@ -259,7 +259,7 @@ function App() {
   }
   const updateDiscoveredModels=useCallback((next:string[])=>{
     setModels(next);
-    if(next.some(id=>!id.startsWith('openai-compatible::'))){
+    if(next.some(id=>!id.startsWith('openai-compatible::')&&!id.startsWith('openai-compatible-profile::'))){
       setError(current=>current.startsWith('The engine is connected, but LM Studio models are unavailable.')?'':current);
     }
   },[]);

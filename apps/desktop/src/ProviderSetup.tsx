@@ -4,6 +4,7 @@ import type {ModelResourceEstimate} from './api/client.ts';
 import type {components} from './generated/api.js';
 
 type ModelInfo = components['schemas']['ModelInfo'];
+const isCompatibleProviderModel=(id:string)=>id.startsWith('openai-compatible::')||id.startsWith('openai-compatible-profile::');
 
 type Props = {
   client: EngineClient;
@@ -31,6 +32,9 @@ export function ProviderSetup({client,models,model,onModelsChanged,onModelChange
   const [compatibleCredential,setCompatibleCredential]=useState('');
   const [compatibleCredentialConfigured,setCompatibleCredentialConfigured]=useState(false);
   const [compatibleCredentialDiagnostic,setCompatibleCredentialDiagnostic]=useState('');
+  const [namedProfileId,setNamedProfileId]=useState('openai-cloud');
+  const [namedProfileEndpoint,setNamedProfileEndpoint]=useState('https://api.openai.com');
+  const [namedProfileCredential,setNamedProfileCredential]=useState('');
   const selectedDetails=modelDetails.find(item=>item.id===model);
   const loadedInstances=selectedDetails?.loaded_instances??[];
   const reportedGpuFreeBytes=gpuResources&&gpuResources.length>0&&gpuResources.every(gpu=>gpu.memory_free_bytes!==null)
@@ -47,6 +51,7 @@ export function ProviderSetup({client,models,model,onModelsChanged,onModelChange
         const compatibleConfig=await client.compatibleProviderConfig();
         if(!live)return;
         if(compatibleConfig.endpoint)setCompatibleEndpoint(compatibleConfig.endpoint);
+        const namedProfiles=await client.compatibleProviderProfiles();
         const compatibleCredentialStatus=await client.compatibleProviderCredentialStatus();
         if(live)setCompatibleCredentialConfigured(compatibleCredentialStatus.configured);
         const credentialStatus=await client.lmStudioCredentialStatus();
@@ -61,7 +66,7 @@ export function ProviderSetup({client,models,model,onModelsChanged,onModelChange
           setModelDetails(available);
           const ids=available.map(item=>item.id);
           onModelsChanged(ids);
-          const saved=compatibleConfig.selected_model??config.selected_model;
+          const saved=namedProfiles.find(item=>item.selected_model)?.selected_model??compatibleConfig.selected_model??config.selected_model;
           if(typeof saved==='string'&&ids.includes(saved))onModelChanged(saved);
           else if(config.selected_model)await client.selectLMStudioModel(null);
           else if(compatibleConfig.selected_model)await client.selectCompatibleProviderModel(null);
@@ -143,7 +148,12 @@ export function ProviderSetup({client,models,model,onModelsChanged,onModelChange
     setResourceEstimate(null);
     setDiagnostic('unknown');setError('');
     try {
-      if(value.startsWith('openai-compatible::'))await client.selectCompatibleProviderModel(value||null);
+      if(value.startsWith('openai-compatible-profile::')) {
+        const remainder=value.slice('openai-compatible-profile::'.length);
+        const profileId=remainder.split('::',1)[0];
+        if(profileId)await client.selectCompatibleProviderProfileModel(profileId,value||null);
+      }
+      else if(value.startsWith('openai-compatible::'))await client.selectCompatibleProviderModel(value||null);
       else await client.selectLMStudioModel(value||null);
     }
     catch(failure) {setError(failure instanceof Error?failure.message:'Could not save the selected model.');}
@@ -173,7 +183,7 @@ export function ProviderSetup({client,models,model,onModelsChanged,onModelChange
   }
 
   async function loadSelectedModel() {
-    if(!model||model.startsWith('openai-compatible::'))return;
+    if(!model||isCompatibleProviderModel(model))return;
     const requested=contextLength.trim()?Number(contextLength):undefined;
     if(requested!==undefined&&(!Number.isInteger(requested)||requested<512||requested>10_000_000)){
       setError('Context length must be a whole number from 512 to 10,000,000 tokens.');return;
@@ -195,7 +205,7 @@ export function ProviderSetup({client,models,model,onModelsChanged,onModelChange
   }
 
   async function estimateSelectedModel() {
-    if(!model||model.startsWith('openai-compatible::'))return;
+    if(!model||isCompatibleProviderModel(model))return;
     const requested=contextLength.trim()?Number(contextLength):undefined;
     if(requested!==undefined&&(!Number.isInteger(requested)||requested<512||requested>10_000_000)){
       setError('Context length must be a whole number from 512 to 10,000,000 tokens.');return;
@@ -262,7 +272,7 @@ export function ProviderSetup({client,models,model,onModelsChanged,onModelChange
         </ul>
         <p>“Not reported” means this provider supplied no positive capability flag. It does not prove the feature is unsupported. Tool use still requires the harmless diagnostic below before workspace tools are enabled.</p>
       </section>
-      {model.startsWith('openai-compatible::')
+      {isCompatibleProviderModel(model)
         ? <p>Load and unload this model through its configured provider service.</p>
         : selectedDetails.loaded===null||selectedDetails.loaded===undefined
           ? <p>LM Studio did not report native model lifecycle support. Load or unload models in LM Studio.</p>
@@ -359,5 +369,25 @@ export function ProviderSetup({client,models,model,onModelsChanged,onModelChange
       catch(failure) {setError(failure instanceof Error?failure.message:'Could not clear the provider token.');}
       finally {setBusy(false);}
     })()}>Clear saved provider token</button>}
+    <h4>Add another compatible provider profile</h4>
+    <p>Each profile has a separate Windows Credential Manager entry. Its models appear in the model selector after setup.</p>
+    <label htmlFor="compatible-profile-id">Profile ID</label>
+    <input id="compatible-profile-id" value={namedProfileId} onChange={event=>setNamedProfileId(event.target.value)} disabled={busy} maxLength={48}/>
+    <label htmlFor="compatible-profile-endpoint">Profile server address</label>
+    <input id="compatible-profile-endpoint" type="url" value={namedProfileEndpoint} onChange={event=>setNamedProfileEndpoint(event.target.value)} disabled={busy}/>
+    <label htmlFor="compatible-profile-token">Optional profile API token</label>
+    <input id="compatible-profile-token" type="password" autoComplete="new-password" value={namedProfileCredential} onChange={event=>setNamedProfileCredential(event.target.value)} disabled={busy} maxLength={512}/>
+    <button type="button" disabled={busy||!namedProfileId.trim()||!namedProfileEndpoint.trim()} onClick={()=>void (async()=>{
+      setBusy(true);setError('');
+      try {
+        const profile=await client.createCompatibleProviderProfile(namedProfileId.trim(),namedProfileEndpoint.trim());
+        if(namedProfileCredential)await client.setCompatibleProviderProfileCredential(profile.id,namedProfileCredential);
+        setNamedProfileCredential('');
+        const found=await client.models();
+        setModelDetails(found);onModelsChanged(found.map(item=>item.id));
+        setStatus(`Added profile “${profile.id}”. Discovered ${found.filter(item=>item.id.startsWith(`openai-compatible-profile::${profile.id}::`)).length} model(s).`);
+      } catch(failure) {setError(failure instanceof Error?failure.message:'Could not add the provider profile.');}
+      finally {setBusy(false);}
+    })()}>Add profile and discover models</button>
   </section>;
 }

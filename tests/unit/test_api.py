@@ -1638,6 +1638,7 @@ def test_run_trajectory_export_is_authenticated_provenance_rich_and_redacted(wor
         "api-launch": "fixture-launch-secret-1234",
         "brave-search": "fixture-brave-secret-1234",
         "openai-compatible": "fixture-openai-secret-1234",
+        "xaa-provider-profile:provider-one": "fixture-profile-secret-1234",
         "discord-bot": "fixture-discord-secret-1234",
         "generic-webhook-hmac": "fixture-webhook-secret-1234",
         "email-mailbox-password": "fixture-mailbox-secret-1234",
@@ -1654,6 +1655,13 @@ def test_run_trajectory_export_is_authenticated_provenance_rich_and_redacted(wor
             return None
 
     store = RunStore(workspace_tmp_path / "trajectory.sqlite3")
+    with store.connection() as connection:
+        connection.execute(
+            "INSERT INTO provider_profiles "
+            "(id,adapter,endpoint,selected_model,secret_reference,capability_snapshot,created_at,updated_at) "
+            "VALUES ('provider-one','openai-compatible','https://provider.example.test',NULL,?,NULL,'now','now')",
+            ("xaa-provider-profile:provider-one",),
+        )
     mcp_server = MCPRegistry(store).create_server(
         MCPServerSpec(
             name="trajectory fixture",
