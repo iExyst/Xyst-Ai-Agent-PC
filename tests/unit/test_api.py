@@ -1984,6 +1984,7 @@ def test_token_settings_survive_public_create_read_and_control(workspace_tmp_pat
         "max_total_tokens": 5000,
         "max_output_tokens": 128,
         "top_k": None,
+        "seed": None,
         "temperature": None,
         "top_p": None,
         "presence_penalty": None,
