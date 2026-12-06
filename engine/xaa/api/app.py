@@ -214,7 +214,11 @@ from xaa.storage.backup_bundle import (
     restore_backup_bundle,
 )
 from xaa.storage.channel_identity import ChannelIdentityLinks
-from xaa.storage.cli_chat import MAX_SHARED_CHAT_MESSAGE_BYTES, CLIChatStore
+from xaa.storage.cli_chat import (
+    MAX_SHARED_CHAT_MESSAGE_BYTES,
+    ChatSessionActiveError,
+    CLIChatStore,
+)
 from xaa.storage.commands import CommandJournal
 from xaa.storage.history import latest_unfinished_run, list_runs
 from xaa.storage.mcp import MCPRegistry, MCPServerSpec
@@ -7858,6 +7862,8 @@ def create_app(
     def delete_cli_chat_session(session_id: str, _: None = Depends(authenticate)) -> Response:
         try:
             deleted = cli_chat_store.delete(session_id)
+        except ChatSessionActiveError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         if not deleted:
@@ -11152,6 +11158,8 @@ def create_app(
     ) -> dict[str, Any]:
         try:
             deleted = cli_chat_store.delete(session_id)
+        except ChatSessionActiveError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         if not deleted:

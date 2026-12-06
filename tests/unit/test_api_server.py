@@ -2587,6 +2587,28 @@ def test_hermes_session_list_get_and_delete_are_authenticated(workspace_tmp_path
         assert detail.json()["object"] == "hermes.session"
         assert detail.json()["session"]["title"] == "parity-session"
 
+        active_run = store.create_run(
+            objective="Protect active session from deletion",
+            acceptance_criteria=[],
+            workspace=None,
+            mode="observe",
+            model="fixture/model",
+        )
+        with store.connection() as connection:
+            RunStore.record_event(
+                connection,
+                str(active_run["id"]),
+                "run.queued",
+                {"hermes_session_id": "parity-session"},
+            )
+        blocked_delete = client.delete("/api/sessions/parity-session", headers=HEADERS)
+        assert blocked_delete.status_code == 409
+
+        with store.connection() as connection:
+            connection.execute(
+                "UPDATE runs SET state='completed' WHERE id=?", (str(active_run["id"]),)
+            )
+
         deleted = client.delete("/api/sessions/parity-session", headers=HEADERS)
         assert deleted.status_code == 200
         assert deleted.json() == {

@@ -18,6 +18,10 @@ MAX_SHARED_CHAT_MESSAGE_BYTES = 8192
 _MAX_CONTEXT_BYTES = 96 * 1024
 
 
+class ChatSessionActiveError(ValueError):
+    """Raised when an API session still has an unfinished native run."""
+
+
 def _clip_utf8(value: str, max_bytes: int) -> str:
     raw = value.encode("utf-8")
     if len(raw) <= max_bytes:
@@ -412,6 +416,17 @@ class CLIChatStore:
     def delete(self, session_id: str) -> bool:
         self.validate_id(session_id)
         with self.runs.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            active = connection.execute(
+                "SELECT 1 FROM runs AS r JOIN run_events AS e ON e.run_id=r.id "
+                "WHERE e.event_type='run.queued' "
+                "AND json_extract(e.payload,'$.hermes_session_id')=? "
+                "AND r.state NOT IN ('completed','failed','cancelled','blocked','paused') "
+                "LIMIT 1",
+                (session_id,),
+            ).fetchone()
+            if active is not None:
+                raise ChatSessionActiveError("Cannot delete a session while its run is active.")
             return (
                 connection.execute(
                     "DELETE FROM sessions WHERE id=? AND channel='cli' AND account_id='local-user'",
