@@ -368,6 +368,24 @@ class CreateRunRequest(BaseModel):
         return normalized
 
 
+class HermesRunSubmitRequest(BaseModel):
+    """Supported text-only subset of the pinned Hermes native run request."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    input: StrictStr = Field(min_length=1, max_length=10_000)
+    model: StrictStr = Field(min_length=1, max_length=256)
+    instructions: StrictStr | None = Field(default=None, max_length=10_000)
+
+
+class HermesRunSubmitResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    run_id: str
+    status: str
+    replayed: bool
+
+
 def validate_attachment_filenames(payload: CreateRunRequest) -> None:
     """Reject display names that are not tied to their uploaded payload."""
     if payload.image_filename is not None and payload.image is None:
@@ -7801,6 +7819,7 @@ def create_app(
         api_stream: bool = False,
         api_function_tools: list[dict[str, Any]] | None = None,
         api_function_transcript: list[dict[str, Any]] | None = None,
+        idempotency_replayed: list[bool] | None = None,
     ) -> dict[str, Any]:
         try:
             image_bytes: bytes | None = None
@@ -8108,6 +8127,7 @@ def create_app(
                     if payload.client_request_id is not None
                     else None
                 ),
+                idempotency_replayed=idempotency_replayed,
             )
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -10973,7 +10993,8 @@ def create_app(
                 "run_cancellation": True,
                 "run_stop": True,
                 "scheduled_jobs": True,
-                "native_run_submission": False,
+                "native_run_submission": True,
+                "native_run_submission_text_only": True,
                 "native_run_approval": False,
                 "native_run_steering": False,
                 "native_sessions": False,
@@ -10995,6 +11016,7 @@ def create_app(
                 "run_cancel": ApiCapabilityEndpoint(method="DELETE", path="/v1/runs/{run_id}"),
                 "run_stop": ApiCapabilityEndpoint(method="POST", path="/v1/runs/{run_id}/stop"),
                 "run_events": ApiCapabilityEndpoint(method="GET", path="/v1/runs/{run_id}/events"),
+                "run_create": ApiCapabilityEndpoint(method="POST", path="/v1/runs"),
                 "jobs_list": ApiCapabilityEndpoint(method="GET", path="/api/jobs"),
                 "jobs_create": ApiCapabilityEndpoint(method="POST", path="/api/jobs"),
             },
@@ -11016,5 +11038,95 @@ def create_app(
     async def stop_compat_run(run_id: str, _: None = Depends(authenticate)) -> dict[str, str]:
         record = await cancel_run(run_id, None)
         return {"run_id": run_id, "status": record["state"]}
+
+    @app.post(
+        "/v1/runs",
+        status_code=status.HTTP_202_ACCEPTED,
+        response_model=HermesRunSubmitResponse,
+    )
+    async def submit_compat_run(
+        payload: HermesRunSubmitRequest,
+        request: Request,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+        _: None = Depends(authenticate),
+    ) -> HermesRunSubmitResponse:
+        if not payload.input.strip():
+            raise HTTPException(status_code=422, detail="Run input must contain text.")
+        if payload.instructions is not None and not payload.instructions.strip():
+            raise HTTPException(status_code=422, detail="Instructions must contain text.")
+        if idempotency_key is not None and (
+            not 1 <= len(idempotency_key) <= 256
+            or any(ord(character) < 33 for character in idempotency_key)
+        ):
+            raise HTTPException(status_code=400, detail="Idempotency-Key is invalid.")
+        objective = (
+            f"Instructions:\n{payload.instructions.strip()}\n\nUser input:\n{payload.input}"
+            if payload.instructions is not None
+            else payload.input
+        )
+        if len(objective) > 10_000:
+            raise HTTPException(status_code=422, detail="Combined input exceeds 10,000 characters.")
+        client_request_id = (
+            "hermes:" + hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()
+            if idempotency_key is not None
+            else None
+        )
+        request_digest = hashlib.sha256(
+            json.dumps(
+                payload.model_dump(mode="json"),
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+        replayed = False
+        store_replay = [False]
+        record: dict[str, Any] | None = None
+        if client_request_id is not None:
+            try:
+                record = run_store.get_idempotent_run(client_request_id, request_digest)
+            except ValueError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+            replayed = record is not None
+        if record is None:
+            try:
+                models = await provider.models()
+            except ProviderError as exc:
+                raise HTTPException(status_code=503, detail=str(exc)) from exc
+            if payload.model not in {model.id for model in models}:
+                raise HTTPException(
+                    status_code=409, detail="Selected model is not currently available."
+                )
+            try:
+                run_payload = CreateRunRequest(
+                    objective=objective,
+                    model=payload.model,
+                    mode="observe",
+                    client_request_id=client_request_id,
+                )
+                record = await _create_run_impl(
+                    run_payload,
+                    request=request,
+                    request_digest_override=request_digest
+                    if client_request_id is not None
+                    else None,
+                    idempotency_replayed=store_replay,
+                )
+                replayed = replayed or store_replay[0]
+            except sqlite3.IntegrityError:
+                if client_request_id is None:
+                    raise
+                try:
+                    record = run_store.get_idempotent_run(client_request_id, request_digest)
+                except ValueError as exc:
+                    raise HTTPException(status_code=409, detail=str(exc)) from exc
+                if record is None:
+                    raise
+                replayed = True
+        if replayed and record["model"] and record["state"] == RunState.QUEUED.value:
+            supervisor.submit(record["id"])
+        return HermesRunSubmitResponse(
+            run_id=record["id"], status=record["state"], replayed=replayed
+        )
 
     return app

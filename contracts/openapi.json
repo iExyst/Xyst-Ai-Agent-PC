@@ -2905,6 +2905,66 @@
         "title": "HermesJobRunRequest",
         "type": "object"
       },
+      "HermesRunSubmitRequest": {
+        "additionalProperties": false,
+        "description": "Supported text-only subset of the pinned Hermes native run request.",
+        "properties": {
+          "input": {
+            "maxLength": 10000,
+            "minLength": 1,
+            "title": "Input",
+            "type": "string"
+          },
+          "instructions": {
+            "anyOf": [
+              {
+                "maxLength": 10000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instructions"
+          },
+          "model": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
+          }
+        },
+        "required": [
+          "input",
+          "model"
+        ],
+        "title": "HermesRunSubmitRequest",
+        "type": "object"
+      },
+      "HermesRunSubmitResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "replayed": {
+            "title": "Replayed",
+            "type": "boolean"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "status",
+          "replayed"
+        ],
+        "title": "HermesRunSubmitResponse",
+        "type": "object"
+      },
       "InstalledDistribution": {
         "properties": {
           "name": {
@@ -21687,6 +21747,67 @@
           }
         ],
         "summary": "Get Compat Response"
+      }
+    },
+    "/v1/runs": {
+      "post": {
+        "operationId": "submit_compat_run_v1_runs_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HermesRunSubmitRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HermesRunSubmitResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Submit Compat Run"
       }
     },
     "/v1/runs/{run_id}": {

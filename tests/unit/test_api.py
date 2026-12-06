@@ -2514,12 +2514,64 @@ def test_api_capabilities_reports_supported_and_deferred_routes(workspace_tmp_pa
         assert payload["auth"] == {"type": "bearer", "required": True}
         assert payload["features"]["run_events_sse"] is True
         assert payload["features"]["local_files"] is True
-        assert payload["features"]["native_run_submission"] is False
+        assert payload["features"]["native_run_submission"] is True
+        assert payload["features"]["native_run_submission_text_only"] is True
         assert payload["features"]["native_sessions"] is False
         openapi_paths = client.get("/openapi.json").json()["paths"]
         for endpoint in payload["endpoints"].values():
             assert endpoint["path"] in openapi_paths
             assert endpoint["method"].lower() in openapi_paths[endpoint["path"]]
+
+
+def test_hermes_native_run_submission_is_durable_text_only_and_idempotent(workspace_tmp_path):
+    store = RunStore(workspace_tmp_path / "hermes-run-submit.sqlite3")
+    headers = {"Authorization": f"Bearer {TOKEN}", "Idempotency-Key": "fixture-run-1"}
+    with TestClient(create_app(FakeProvider(), SecretStr(TOKEN), store=store)) as client:
+        assert client.post("/v1/runs", json={"input": "Inspect this"}).status_code == 401
+        first = client.post(
+            "/v1/runs",
+            headers=headers,
+            json={"input": "Inspect this", "model": "fixture/model", "instructions": "Be concise"},
+        )
+        assert first.status_code == 202
+        assert first.json()["status"] in {"queued", "running"}
+        assert first.json()["replayed"] is False
+        replay = client.post(
+            "/v1/runs",
+            headers=headers,
+            json={"input": "Inspect this", "model": "fixture/model", "instructions": "Be concise"},
+        )
+        assert replay.status_code == 202
+        assert replay.json()["run_id"] == first.json()["run_id"]
+        assert replay.json()["replayed"] is True
+        changed = client.post(
+            "/v1/runs",
+            headers=headers,
+            json={
+                "input": "Different input",
+                "model": "fixture/model",
+                "instructions": "Be concise",
+            },
+        )
+        assert changed.status_code == 409
+        assert (
+            client.post(
+                "/v1/runs",
+                headers={"Authorization": f"Bearer {TOKEN}"},
+                json={"input": "Text", "model": "fixture/model", "session_id": "unsupported"},
+            ).status_code
+            == 422
+        )
+        assert (
+            client.post(
+                "/v1/runs",
+                headers={"Authorization": f"Bearer {TOKEN}"},
+                json={"input": "Text", "model": "missing/model"},
+            ).status_code
+            == 409
+        )
+        with store.connection() as connection:
+            assert connection.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 1
 
 
 def test_hermes_run_stop_alias_cancels_durable_run(workspace_tmp_path):

@@ -1450,6 +1450,7 @@ class RunStore:
         document_ocr_usage: list[tuple[str, dict[str, int]]] | None = None,
         client_request_id: str | None = None,
         request_digest: str | None = None,
+        idempotency_replayed: list[bool] | None = None,
     ) -> dict[str, Any]:
         if approved_browser_submission and (not approved_browser or not approved_web_hosts):
             raise ValueError(
@@ -1510,6 +1511,8 @@ class RunStore:
                 record = self.get_run(existing["run_id"])
                 if record is None:
                     raise RuntimeError("Idempotent run request points to a missing run.")
+                if idempotency_replayed is not None:
+                    idempotency_replayed[:] = [True]
                 return record
         if (image_bytes is None) != (image_media_type is None):
             raise ValueError("Image bytes and media type must be supplied together.")
@@ -2641,6 +2644,24 @@ class RunStore:
         if self.task_scope is not None:
             record["mode"] = "observe"
             record["command_grant"] = None
+        return record
+
+    def get_idempotent_run(
+        self, client_request_id: str, request_digest: str
+    ) -> dict[str, Any] | None:
+        """Return the run for a matching request key, rejecting changed payloads."""
+        with self._connection() as connection:
+            existing = connection.execute(
+                "SELECT payload_digest,run_id FROM idempotent_run_requests WHERE request_id=?",
+                (client_request_id,),
+            ).fetchone()
+        if existing is None:
+            return None
+        if existing["payload_digest"] != request_digest:
+            raise ValueError("Client request ID was already used for a different run payload.")
+        record = self.get_run(existing["run_id"])
+        if record is None:
+            raise RuntimeError("Idempotent run request points to a missing run.")
         return record
 
     def append_api_function_proposal(
