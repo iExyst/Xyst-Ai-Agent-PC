@@ -2546,6 +2546,57 @@ def test_v1_run_status_and_delete_cancellation_are_authenticated(workspace_tmp_p
         assert cancelled.json()["status"] == "cancelled"
 
 
+def test_hermes_session_list_get_and_delete_are_authenticated(workspace_tmp_path: Path) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-hermes-sessions.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    with TestClient(app) as client:
+        assert client.get("/api/sessions").status_code == 401
+        assert client.get("/api/sessions/parity-session").status_code == 401
+        assert client.delete("/api/sessions/parity-session").status_code == 401
+        capabilities = client.get("/v1/capabilities", headers=HEADERS).json()
+        assert capabilities["features"]["native_session_list"] is True
+        assert capabilities["features"]["native_session_create"] is False
+        created = client.post(
+            "/chat/sessions/parity-session",
+            headers=HEADERS,
+            json={"model": "fixture/model", "workspace": None, "mode": "observe"},
+        )
+        assert created.status_code == 200
+        older = client.post(
+            "/chat/sessions/parity-session-older",
+            headers=HEADERS,
+            json={"model": "fixture/model", "workspace": None, "mode": "observe"},
+        )
+        assert older.status_code == 200
+
+        listed = client.get("/api/sessions?limit=1&offset=0", headers=HEADERS)
+        assert listed.status_code == 200
+        payload = listed.json()
+        assert payload["object"] == "list"
+        assert payload["data"][0]["id"] in {"parity-session", "parity-session-older"}
+        assert payload["data"][0]["model"] == "fixture/model"
+        assert payload["data"][0]["message_count"] == 0
+        assert payload["has_more"] is True
+        next_page = client.get("/api/sessions?limit=1&offset=1", headers=HEADERS).json()
+        assert next_page["data"][0]["id"] in {"parity-session", "parity-session-older"}
+        assert next_page["data"][0]["id"] != payload["data"][0]["id"]
+        assert next_page["has_more"] is False
+
+        detail = client.get("/api/sessions/parity-session", headers=HEADERS)
+        assert detail.status_code == 200
+        assert detail.json()["object"] == "hermes.session"
+        assert detail.json()["session"]["title"] == "parity-session"
+
+        deleted = client.delete("/api/sessions/parity-session", headers=HEADERS)
+        assert deleted.status_code == 200
+        assert deleted.json() == {
+            "id": "parity-session",
+            "object": "hermes.session",
+            "deleted": True,
+        }
+        assert client.get("/api/sessions/parity-session", headers=HEADERS).status_code == 404
+
+
 def test_v1_cors_allows_configured_desktop_origin_only(workspace_tmp_path: Path) -> None:
     app = create_app(
         FixtureProvider(),

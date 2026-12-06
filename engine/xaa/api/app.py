@@ -11057,6 +11057,12 @@ def create_app(
                 "native_run_approval": False,
                 "native_run_steering": False,
                 "native_sessions": True,
+                "native_session_list": True,
+                "native_session_get": True,
+                "native_session_delete": True,
+                "native_session_create": False,
+                "native_session_update": False,
+                "native_session_messages": False,
                 "provider_hosted_files": False,
                 "realtime_voice": False,
             },
@@ -11076,10 +11082,81 @@ def create_app(
                 "run_stop": ApiCapabilityEndpoint(method="POST", path="/v1/runs/{run_id}/stop"),
                 "run_events": ApiCapabilityEndpoint(method="GET", path="/v1/runs/{run_id}/events"),
                 "run_create": ApiCapabilityEndpoint(method="POST", path="/v1/runs"),
+                "sessions_list": ApiCapabilityEndpoint(method="GET", path="/api/sessions"),
+                "session_get": ApiCapabilityEndpoint(
+                    method="GET", path="/api/sessions/{session_id}"
+                ),
+                "session_delete": ApiCapabilityEndpoint(
+                    method="DELETE", path="/api/sessions/{session_id}"
+                ),
                 "jobs_list": ApiCapabilityEndpoint(method="GET", path="/api/jobs"),
                 "jobs_create": ApiCapabilityEndpoint(method="POST", path="/api/jobs"),
             },
         )
+
+    def hermes_session_summary(record: dict[str, Any]) -> dict[str, Any]:
+        preview = record.get("preview")
+        messages = record.get("messages")
+        if isinstance(messages, list):
+            messages = cast(list[dict[str, Any]], messages)
+            if not preview and messages:
+                preview = messages[-1].get("content")
+        message_count = record.get("message_count", 0)
+        last_active = record["updated_at"]
+        if isinstance(last_active, str):
+            try:
+                last_active = datetime.fromisoformat(last_active).timestamp()
+            except ValueError:
+                pass
+        return {
+            "id": record["session_id"],
+            "source": "xaa",
+            "model": record["model"],
+            "title": record["title"],
+            "last_active": last_active,
+            "message_count": message_count,
+            "preview": preview[:240] if isinstance(preview, str) else "",
+        }
+
+    @app.get("/api/sessions", response_model=dict[str, Any])
+    async def list_hermes_sessions(
+        limit: int = Query(default=50, ge=1, le=100),
+        offset: int = Query(default=0, ge=0, le=1_000_000),
+        _: None = Depends(authenticate),
+    ) -> dict[str, Any]:
+        sessions = cli_chat_store.list_sessions(limit=limit + 1, offset=offset)
+        return {
+            "object": "list",
+            "data": [hermes_session_summary(session) for session in sessions[:limit]],
+            "limit": limit,
+            "offset": offset,
+            "has_more": len(sessions) > limit,
+        }
+
+    @app.get("/api/sessions/{session_id}", response_model=dict[str, Any])
+    async def get_hermes_session(
+        session_id: str, _: None = Depends(authenticate)
+    ) -> dict[str, Any]:
+        try:
+            record = cli_chat_store.get(session_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if record is None:
+            raise HTTPException(status_code=404, detail="Session not found.")
+        summary = hermes_session_summary(record)
+        return {"object": "hermes.session", "session": summary}
+
+    @app.delete("/api/sessions/{session_id}", response_model=dict[str, Any])
+    async def delete_hermes_session(
+        session_id: str, _: None = Depends(authenticate)
+    ) -> dict[str, Any]:
+        try:
+            deleted = cli_chat_store.delete(session_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Session not found.")
+        return {"id": session_id, "object": "hermes.session", "deleted": True}
 
     @app.get("/v1/runs/{run_id}", response_model=HermesRunStatusResponse)
     async def get_compat_run(
