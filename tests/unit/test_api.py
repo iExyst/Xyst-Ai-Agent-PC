@@ -2552,6 +2552,13 @@ def test_hermes_native_run_submission_is_durable_text_only_and_idempotent(worksp
         }
         assert polled.json()["created_at"]
         assert polled.json()["updated_at"]
+        assert polled.json()["output"] is None or isinstance(polled.json()["output"], str)
+        assert set(polled.json()["usage"]) == {
+            "prompt_tokens",
+            "completion_tokens",
+            "total_tokens",
+            "unmeasured_calls",
+        }
         replay = client.post(
             "/v1/runs",
             headers=headers,
@@ -2588,6 +2595,42 @@ def test_hermes_native_run_submission_is_durable_text_only_and_idempotent(worksp
         )
         with store.connection() as connection:
             assert connection.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 1
+
+
+def test_hermes_run_status_exposes_completed_output_and_usage(workspace_tmp_path):
+    store = RunStore(workspace_tmp_path / "hermes-run-status-output.sqlite3")
+    headers = {"Authorization": f"Bearer {TOKEN}"}
+    with TestClient(create_app(FakeProvider(), SecretStr(TOKEN), store=store)) as client:
+        created = client.post(
+            "/runs", headers=headers, json={"objective": "Store a fixture result"}
+        )
+        assert created.status_code == 201
+        run_id = created.json()["id"]
+        with store.atomic_connection() as connection:
+            connection.execute(
+                "UPDATE runs SET state='completed',updated_at=? WHERE id=?",
+                (utc_now(), run_id),
+            )
+            RunStore.record_event(
+                connection,
+                run_id,
+                "model.message",
+                {
+                    "inference_id": "fixture-inference",
+                    "message": {"role": "assistant", "content": "Verified fixture answer"},
+                    "usage": {"prompt_tokens": 12, "completion_tokens": 4, "total_tokens": 16},
+                },
+            )
+        status = client.get(f"/v1/runs/{run_id}", headers=headers)
+        assert status.status_code == 200
+        assert status.json()["status"] == "completed"
+        assert status.json()["output"] == "Verified fixture answer"
+        assert status.json()["usage"] == {
+            "prompt_tokens": 12,
+            "completion_tokens": 4,
+            "total_tokens": 16,
+            "unmeasured_calls": 0,
+        }
 
 
 def test_hermes_run_stop_alias_cancels_durable_run(workspace_tmp_path):

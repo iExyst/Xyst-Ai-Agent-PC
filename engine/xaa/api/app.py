@@ -395,6 +395,8 @@ class HermesRunStatusResponse(BaseModel):
     model: str | None
     created_at: str
     updated_at: str
+    output: str | None = None
+    usage: dict[str, int] = Field(default_factory=dict)
 
 
 def hermes_run_status(state: str) -> str:
@@ -11045,12 +11047,17 @@ def create_app(
         record = run_store.get_run(run_id)
         if record is None:
             raise HTTPException(status_code=404, detail="Run not found.")
+        output: str | None = None
+        if record["state"] == RunState.COMPLETED.value:
+            output, _inference_id = final_assistant_text(run_store.public_events(run_id, 0))
         return HermesRunStatusResponse(
             run_id=run_id,
             status=hermes_run_status(record["state"]),
             model=record["model"],
             created_at=record["created_at"],
             updated_at=record["updated_at"],
+            output=output,
+            usage=run_store.token_usage(run_id),
         )
 
     @app.delete("/v1/runs/{run_id}")

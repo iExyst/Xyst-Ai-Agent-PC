@@ -2929,6 +2929,17 @@
             "title": "Object",
             "type": "string"
           },
+          "output": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output"
+          },
           "run_id": {
             "title": "Run Id",
             "type": "string"
@@ -2940,6 +2951,13 @@
           "updated_at": {
             "title": "Updated At",
             "type": "string"
+          },
+          "usage": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Usage",
+            "type": "object"
           }
         },
         "required": [

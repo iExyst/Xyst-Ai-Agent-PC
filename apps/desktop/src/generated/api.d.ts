@@ -4306,12 +4306,18 @@ export interface components {
              * @constant
              */
             object: "hermes.run";
+            /** Output */
+            output?: string | null;
             /** Run Id */
             run_id: string;
             /** Status */
             status: string;
             /** Updated At */
             updated_at: string;
+            /** Usage */
+            usage?: {
+                [key: string]: number;
+            };
         };
         /**
          * HermesRunSubmitRequest
