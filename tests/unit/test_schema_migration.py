@@ -131,14 +131,17 @@ def test_schema_fifty_seven_adds_session_parent_link_without_losing_sessions(wor
             (now, now),
         )
         connection.execute("ALTER TABLE sessions DROP COLUMN parent_session_id")
+        connection.execute("ALTER TABLE sessions DROP COLUMN ended_at")
+        connection.execute("ALTER TABLE sessions DROP COLUMN end_reason")
         connection.execute("PRAGMA user_version=57")
 
     migrated = RunStore(database)
     with migrated.connection() as connection:
         session = connection.execute(
-            "SELECT id,title,parent_session_id FROM sessions WHERE id='legacy-session'"
+            "SELECT id,title,parent_session_id,ended_at,end_reason "
+            "FROM sessions WHERE id='legacy-session'"
         ).fetchone()
-        assert tuple(session) == ("legacy-session", "Legacy", None)
+        assert tuple(session) == ("legacy-session", "Legacy", None, None, None)
         assert connection.execute("PRAGMA user_version").fetchone()[0] == DATABASE_SCHEMA_VERSION
         assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []

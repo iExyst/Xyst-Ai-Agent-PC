@@ -22,6 +22,10 @@ class ChatSessionActiveError(ValueError):
     """Raised when an API session still has an unfinished native run."""
 
 
+class ChatSessionBranchedError(ValueError):
+    """Raised when an ended local session is used as a fork source again."""
+
+
 def _clip_utf8(value: str, max_bytes: int) -> str:
     raw = value.encode("utf-8")
     if len(raw) <= max_bytes:
@@ -121,7 +125,8 @@ class CLIChatStore:
             raise ValueError("Session page size must be 1–100 and offset 0–1,000,000.")
         with self.runs.connection() as connection:
             rows = connection.execute(
-                "SELECT s.id AS session_id,s.parent_session_id,s.title,c.model,s.updated_at, "
+                "SELECT s.id AS session_id,s.parent_session_id,s.ended_at,s.end_reason,"
+                "s.title,c.model,s.updated_at, "
                 "(SELECT COUNT(*) FROM messages AS m WHERE m.session_id=s.id) AS message_count, "
                 "(SELECT content FROM messages AS m WHERE m.session_id=s.id "
                 "ORDER BY sequence DESC LIMIT 1) AS preview "
@@ -137,7 +142,8 @@ class CLIChatStore:
         self.validate_id(session_id)
         with self.runs.connection() as connection:
             row = connection.execute(
-                "SELECT s.id AS session_id,s.parent_session_id,s.title,c.model,s.updated_at, "
+                "SELECT s.id AS session_id,s.parent_session_id,s.ended_at,s.end_reason,"
+                "s.title,c.model,s.updated_at, "
                 "(SELECT COUNT(*) FROM messages AS m WHERE m.session_id=s.id) AS message_count, "
                 "(SELECT content FROM messages AS m WHERE m.session_id=s.id "
                 "ORDER BY sequence DESC LIMIT 1) AS preview "
@@ -293,13 +299,15 @@ class CLIChatStore:
             if active is not None:
                 raise ChatSessionActiveError("Cannot fork a session while its run is active.")
             source = connection.execute(
-                "SELECT s.title,c.model,c.workspace,c.mode FROM sessions AS s "
+                "SELECT s.title,s.end_reason,c.model,c.workspace,c.mode FROM sessions AS s "
                 "JOIN cli_chat_config AS c ON c.session_id=s.id "
                 "WHERE s.id=? AND s.channel='cli' AND s.account_id='local-user'",
                 (session_id,),
             ).fetchone()
             if source is None:
                 return None
+            if source["end_reason"] is not None:
+                raise ChatSessionBranchedError("This session has already ended.")
             if connection.execute("SELECT 1 FROM sessions WHERE id=?", (fork_id,)).fetchone():
                 raise ValueError("Session already exists.")
             if title is None:
@@ -332,6 +340,10 @@ class CLIChatStore:
                 "SELECT lower(hex(randomblob(16))),?,NULL,sequence,role,content,created_at "
                 "FROM messages WHERE session_id=? ORDER BY sequence",
                 (fork_id, session_id),
+            )
+            connection.execute(
+                "UPDATE sessions SET ended_at=?,end_reason='branched',updated_at=? WHERE id=?",
+                (now, now, session_id),
             )
         record = self.get_session_summary(fork_id)
         if record is None:

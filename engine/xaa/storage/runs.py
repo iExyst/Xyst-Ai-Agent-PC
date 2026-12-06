@@ -24,7 +24,7 @@ from xaa.runtime.states import ALLOWED_TRANSITIONS, RunState
 from xaa.storage.artifact_names import safe_upload_filename
 from xaa.storage.conversation_index import install_index
 
-DATABASE_SCHEMA_VERSION = 58
+DATABASE_SCHEMA_VERSION = 59
 
 
 def _is_normalized_relative_workspace_path(path: str) -> bool:
@@ -427,6 +427,8 @@ class RunStore:
                 CREATE TABLE IF NOT EXISTS sessions (
                     id TEXT PRIMARY KEY,
                     parent_session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+                    ended_at TEXT,
+                    end_reason TEXT,
                     channel TEXT NOT NULL,
                     account_id TEXT,
                     title TEXT,
@@ -1302,6 +1304,10 @@ class RunStore:
                     "ALTER TABLE sessions ADD COLUMN parent_session_id TEXT "
                     "REFERENCES sessions(id) ON DELETE SET NULL"
                 )
+            if "ended_at" not in session_columns:
+                connection.execute("ALTER TABLE sessions ADD COLUMN ended_at TEXT")
+            if "end_reason" not in session_columns:
+                connection.execute("ALTER TABLE sessions ADD COLUMN end_reason TEXT")
             connection.execute(f"PRAGMA user_version={DATABASE_SCHEMA_VERSION}")
 
     @contextmanager
@@ -1926,6 +1932,13 @@ class RunStore:
                 if latest != selected_trial.version:
                     raise ValueError("Model procedure edit requires the selected latest version.")
             if hermes_session_id is not None:
+                session = connection.execute(
+                    "SELECT end_reason FROM sessions WHERE id=? AND channel='cli' "
+                    "AND account_id='local-user'",
+                    (hermes_session_id,),
+                ).fetchone()
+                if session is not None and session["end_reason"] == "branched":
+                    raise ValueError("This Hermes session has ended because it was branched.")
                 active_session_run = connection.execute(
                     "SELECT 1 FROM runs AS r JOIN run_events AS e ON e.run_id=r.id "
                     "WHERE e.event_type='run.queued' "

@@ -217,6 +217,7 @@ from xaa.storage.channel_identity import ChannelIdentityLinks
 from xaa.storage.cli_chat import (
     MAX_SHARED_CHAT_MESSAGE_BYTES,
     ChatSessionActiveError,
+    ChatSessionBranchedError,
     CLIChatStore,
 )
 from xaa.storage.commands import CommandJournal
@@ -11166,6 +11167,12 @@ def create_app(
         parent_session_id = record.get("parent_session_id")
         if isinstance(parent_session_id, str):
             summary["parent_session_id"] = parent_session_id
+        ended_at = record.get("ended_at")
+        if isinstance(ended_at, str):
+            summary["ended_at"] = ended_at
+        end_reason = record.get("end_reason")
+        if isinstance(end_reason, str):
+            summary["end_reason"] = end_reason
         return summary
 
     @app.post("/api/sessions", response_model=dict[str, Any], status_code=201)
@@ -11219,6 +11226,8 @@ def create_app(
         try:
             record = cli_chat_store.fork_session(session_id, fork_id, title=payload.title)
         except ChatSessionActiveError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ChatSessionBranchedError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ValueError as exc:
             status_code = 409 if str(exc) == "Session already exists." else 422

@@ -2801,6 +2801,29 @@ def test_hermes_session_fork_copies_a_local_transcript_independently(
         assert fork.json()["session"]["model"] == "fixture/model"
         assert fork.json()["session"]["title"] == "Independent branch"
         assert fork.json()["session"]["message_count"] == 2
+        source_session = client.get("/api/sessions/source-session", headers=HEADERS).json()[
+            "session"
+        ]
+        assert source_session["end_reason"] == "branched"
+        assert isinstance(source_session["ended_at"], str)
+        assert (
+            client.post(
+                fork_path,
+                headers=HEADERS,
+                json={"id": "second-child"},
+            ).status_code
+            == 409
+        )
+        with pytest.raises(ValueError, match="ended because it was branched"):
+            store.create_run(
+                objective="A branched session cannot accept another turn.",
+                acceptance_criteria=["The ended session is rejected."],
+                workspace=None,
+                mode="observe",
+                model="fixture/model",
+                hermes_session_id="source-session",
+                hermes_session_input="Try another turn",
+            )
         source_messages = client.get(
             "/api/sessions/source-session/messages", headers=HEADERS
         ).json()["data"]
