@@ -420,21 +420,27 @@ class HermesSessionForkRequest(BaseModel):
 
 
 class HermesSessionMetadataUpdateRequest(BaseModel):
-    """Supported title and end-reason fields from Hermes session metadata updates."""
+    """Supported title, end-reason, and sidebar fields from Hermes metadata updates."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
     title: StrictStr | None = Field(default=None, max_length=80)
     end_reason: StrictStr | None = Field(default=None, max_length=160)
+    pinned: StrictBool | None = None
+    archived: StrictBool | None = None
+    hidden: StrictBool | None = None
 
     @model_validator(mode="after")
     def validate_metadata_fields(self) -> HermesSessionMetadataUpdateRequest:
         if not self.model_fields_set:
-            raise ValueError("Provide title or end_reason.")
+            raise ValueError("Provide at least one supported session metadata field.")
         if "title" in self.model_fields_set and self.title is None:
             raise ValueError("Session title cannot be cleared.")
         if "end_reason" in self.model_fields_set and self.end_reason is None:
             raise ValueError("Session end_reason cannot be cleared.")
+        for field_name in ("pinned", "archived", "hidden"):
+            if field_name in self.model_fields_set and getattr(self, field_name) is None:
+                raise ValueError(f"Session {field_name} cannot be null.")
         return self
 
 
@@ -11213,6 +11219,7 @@ def create_app(
                 "native_session_update": False,
                 "native_session_title_update": True,
                 "native_session_end_reason_update": True,
+                "native_session_sidebar_metadata_update": True,
                 "native_session_messages": True,
                 "provider_hosted_files": False,
                 "realtime_voice": False,
@@ -11256,6 +11263,9 @@ def create_app(
                 "session_end_reason_update": ApiCapabilityEndpoint(
                     method="PATCH", path="/api/sessions/{session_id}"
                 ),
+                "session_sidebar_metadata_update": ApiCapabilityEndpoint(
+                    method="PATCH", path="/api/sessions/{session_id}"
+                ),
                 "session_messages": ApiCapabilityEndpoint(
                     method="GET", path="/api/sessions/{session_id}/messages"
                 ),
@@ -11278,6 +11288,9 @@ def create_app(
             "source": "xaa",
             "model": record["model"],
             "title": record["title"],
+            "pinned": bool(record.get("pinned", False)),
+            "archived": bool(record.get("archived", False)),
+            "hidden": bool(record.get("hidden", False)),
             "last_active": last_active,
             "message_count": message_count,
             "preview": preview[:240] if isinstance(preview, str) else "",
@@ -11390,7 +11403,12 @@ def create_app(
     ) -> dict[str, Any]:
         try:
             record = cli_chat_store.update_hermes_metadata(
-                session_id, title=payload.title, end_reason=payload.end_reason
+                session_id,
+                title=payload.title,
+                end_reason=payload.end_reason,
+                pinned=payload.pinned,
+                archived=payload.archived,
+                hidden=payload.hidden,
             )
         except ChatSessionActiveError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc

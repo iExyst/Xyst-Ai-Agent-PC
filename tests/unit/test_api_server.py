@@ -2597,14 +2597,15 @@ def test_hermes_session_list_get_and_delete_are_authenticated(workspace_tmp_path
         )
         assert renamed.status_code == 200
         assert renamed.json()["session"]["title"] == "A better title"
-        assert (
-            client.patch(
-                "/api/sessions/parity-session",
-                headers=HEADERS,
-                json={"title": "invalid", "pinned": True},
-            ).status_code
-            == 422
+        sidebar_update = client.patch(
+            "/api/sessions/parity-session",
+            headers=HEADERS,
+            json={"pinned": True, "hidden": True, "archived": True},
         )
+        assert sidebar_update.status_code == 200
+        assert sidebar_update.json()["session"]["pinned"] is True
+        assert sidebar_update.json()["session"]["archived"] is True
+        assert sidebar_update.json()["session"]["hidden"] is False
 
         active_run = store.create_run(
             objective="Protect active session from deletion",
@@ -2665,6 +2666,9 @@ def test_hermes_session_create_is_authenticated_and_model_scoped(workspace_tmp_p
                 "model": "fixture/model",
                 "title": "A saved chat",
                 "last_active": created.json()["session"]["last_active"],
+                "pinned": False,
+                "archived": False,
+                "hidden": False,
                 "message_count": 0,
                 "preview": "",
             },
@@ -3108,7 +3112,12 @@ def test_hermes_session_metadata_can_close_an_idle_session_atomically(
         assert client.patch(path, json={"end_reason": "finished"}).status_code == 401
         capabilities = client.get("/v1/capabilities", headers=HEADERS).json()
         assert capabilities["features"]["native_session_end_reason_update"] is True
+        assert capabilities["features"]["native_session_sidebar_metadata_update"] is True
         assert capabilities["endpoints"]["session_end_reason_update"] == {
+            "method": "PATCH",
+            "path": "/api/sessions/{session_id}",
+        }
+        assert capabilities["endpoints"]["session_sidebar_metadata_update"] == {
             "method": "PATCH",
             "path": "/api/sessions/{session_id}",
         }
@@ -3121,12 +3130,23 @@ def test_hermes_session_metadata_can_close_an_idle_session_atomically(
         updated = client.patch(
             path,
             headers=HEADERS,
-            json={"title": "Finished", "end_reason": "owner_finished"},
+            json={
+                "title": "Finished",
+                "end_reason": "owner_finished",
+                "archived": True,
+                "hidden": True,
+            },
         )
         assert updated.status_code == 200
         assert updated.json()["session"]["title"] == "Finished"
         assert updated.json()["session"]["end_reason"] == "owner_finished"
         assert updated.json()["session"]["ended_at"]
+        assert updated.json()["session"]["archived"] is True
+        assert updated.json()["session"]["hidden"] is True
+        pinned = client.patch(path, headers=HEADERS, json={"pinned": True})
+        assert pinned.status_code == 200
+        assert pinned.json()["session"]["pinned"] is True
+        assert pinned.json()["session"]["hidden"] is False
         same_reason = client.patch(path, headers=HEADERS, json={"end_reason": "owner_finished"})
         assert same_reason.status_code == 200
         assert (
@@ -3138,7 +3158,7 @@ def test_hermes_session_metadata_can_close_an_idle_session_atomically(
         )
         assert client.patch(path, headers=HEADERS, json={}).status_code == 422
         assert client.patch(path, headers=HEADERS, json={"title": None}).status_code == 422
-        assert client.patch(path, headers=HEADERS, json={"archived": True}).status_code == 422
+        assert client.patch(path, headers=HEADERS, json={"unread": True}).status_code == 422
 
         active_created = client.post(
             "/api/sessions",
@@ -3158,13 +3178,21 @@ def test_hermes_session_metadata_can_close_an_idle_session_atomically(
         blocked = client.patch(
             "/api/sessions/active-metadata",
             headers=HEADERS,
-            json={"title": "Must roll back", "end_reason": "owner_finished"},
+            json={
+                "title": "Must roll back",
+                "end_reason": "owner_finished",
+                "hidden": True,
+            },
         )
         assert blocked.status_code == 409
         assert (
             client.get("/api/sessions/active-metadata", headers=HEADERS).json()["session"]["title"]
             == "Keep"
         )
+        active_summary = client.get("/api/sessions/active-metadata", headers=HEADERS).json()[
+            "session"
+        ]
+        assert active_summary["hidden"] is False
 
 
 def test_v1_cors_allows_configured_desktop_origin_only(workspace_tmp_path: Path) -> None:

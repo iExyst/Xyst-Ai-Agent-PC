@@ -130,6 +130,7 @@ class CLIChatStore:
         with self.runs.connection() as connection:
             rows = connection.execute(
                 "SELECT s.id AS session_id,s.parent_session_id,s.ended_at,s.end_reason,"
+                "s.pinned,s.archived,s.hidden,"
                 "s.title,c.model,s.updated_at, "
                 "(SELECT COUNT(*) FROM messages AS m WHERE m.session_id=s.id) AS message_count, "
                 "(SELECT content FROM messages AS m WHERE m.session_id=s.id "
@@ -147,6 +148,7 @@ class CLIChatStore:
         with self.runs.connection() as connection:
             row = connection.execute(
                 "SELECT s.id AS session_id,s.parent_session_id,s.ended_at,s.end_reason,"
+                "s.pinned,s.archived,s.hidden,"
                 "s.title,c.model,s.updated_at, "
                 "(SELECT COUNT(*) FROM messages AS m WHERE m.session_id=s.id) AS message_count, "
                 "(SELECT content FROM messages AS m WHERE m.session_id=s.id "
@@ -374,9 +376,16 @@ class CLIChatStore:
             return result.rowcount == 1
 
     def update_hermes_metadata(
-        self, session_id: str, *, title: str | None, end_reason: str | None
+        self,
+        session_id: str,
+        *,
+        title: str | None,
+        end_reason: str | None,
+        pinned: bool | None = None,
+        archived: bool | None = None,
+        hidden: bool | None = None,
     ) -> dict[str, Any] | None:
-        """Update local Hermes session title and/or close reason atomically."""
+        """Update supported local Hermes metadata atomically."""
         self.validate_id(session_id)
         normalized_title: str | None = None
         if title is not None:
@@ -408,7 +417,7 @@ class CLIChatStore:
         with self.runs.connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             session = connection.execute(
-                "SELECT end_reason FROM sessions WHERE id=? AND channel='cli' "
+                "SELECT end_reason,pinned,archived,hidden FROM sessions WHERE id=? AND channel='cli' "
                 "AND account_id='local-user' AND EXISTS ("
                 "SELECT 1 FROM cli_chat_config WHERE session_id=sessions.id)",
                 (session_id,),
@@ -434,19 +443,27 @@ class CLIChatStore:
                         raise ChatSessionActiveError(
                             "Cannot end a session while its run is active."
                         )
-            if normalized_title is not None:
-                connection.execute(
-                    "UPDATE sessions SET title=?,updated_at=? WHERE id=?",
-                    (normalized_title, now, session_id),
-                )
-            if normalized_reason is not None and session["end_reason"] is None:
-                connection.execute(
-                    "UPDATE sessions SET ended_at=?,end_reason=?,updated_at=? "
-                    "WHERE id=? AND end_reason IS NULL",
-                    (now, normalized_reason, now, session_id),
-                )
-            elif normalized_title is not None:
-                connection.execute("UPDATE sessions SET updated_at=? WHERE id=?", (now, session_id))
+            pinned_value = int(session["pinned"]) if pinned is None else int(pinned)
+            archived_value = int(session["archived"]) if archived is None else int(archived)
+            hidden_value = int(session["hidden"]) if hidden is None else int(hidden)
+            if pinned is True:
+                hidden_value = 0
+            connection.execute(
+                "UPDATE sessions SET title=COALESCE(?,title),pinned=?,archived=?,hidden=?,"
+                "ended_at=CASE WHEN ? IS NULL THEN ended_at ELSE COALESCE(ended_at,?) END,"
+                "end_reason=COALESCE(end_reason,?),updated_at=? WHERE id=?",
+                (
+                    normalized_title,
+                    pinned_value,
+                    archived_value,
+                    hidden_value,
+                    normalized_reason,
+                    now,
+                    normalized_reason,
+                    now,
+                    session_id,
+                ),
+            )
         return self.get_session_summary(session_id)
 
     def lock_model(self, session_id: str, model: str) -> dict[str, Any] | None:

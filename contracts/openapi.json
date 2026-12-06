@@ -3250,8 +3250,19 @@
       },
       "HermesSessionMetadataUpdateRequest": {
         "additionalProperties": false,
-        "description": "Supported title and end-reason fields from Hermes session metadata updates.",
+        "description": "Supported title, end-reason, and sidebar fields from Hermes metadata updates.",
         "properties": {
+          "archived": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archived"
+          },
           "end_reason": {
             "anyOf": [
               {
@@ -3263,6 +3274,28 @@
               }
             ],
             "title": "End Reason"
+          },
+          "hidden": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hidden"
+          },
+          "pinned": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pinned"
           },
           "title": {
             "anyOf": [

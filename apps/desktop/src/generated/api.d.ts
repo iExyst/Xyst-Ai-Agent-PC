@@ -4512,11 +4512,17 @@ export interface components {
         };
         /**
          * HermesSessionMetadataUpdateRequest
-         * @description Supported title and end-reason fields from Hermes session metadata updates.
+         * @description Supported title, end-reason, and sidebar fields from Hermes metadata updates.
          */
         HermesSessionMetadataUpdateRequest: {
+            /** Archived */
+            archived?: boolean | null;
             /** End Reason */
             end_reason?: string | null;
+            /** Hidden */
+            hidden?: boolean | null;
+            /** Pinned */
+            pinned?: boolean | null;
             /** Title */
             title?: string | null;
         };
