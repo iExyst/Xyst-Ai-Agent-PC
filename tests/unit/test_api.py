@@ -2499,6 +2499,29 @@ def test_durable_event_stream_reconnects_from_last_event_id(workspace_tmp_path):
         }
 
 
+def test_api_capabilities_reports_supported_and_deferred_routes(workspace_tmp_path):
+    headers = {"Authorization": f"Bearer {TOKEN}"}
+    with TestClient(
+        create_app(
+            FakeProvider(), SecretStr(TOKEN), store=RunStore(workspace_tmp_path / "api.sqlite3")
+        )
+    ) as client:
+        assert client.get("/v1/capabilities").status_code == 401
+        response = client.get("/v1/capabilities", headers=headers)
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["object"] == "xaa.api_server.capabilities"
+        assert payload["auth"] == {"type": "bearer", "required": True}
+        assert payload["features"]["run_events_sse"] is True
+        assert payload["features"]["local_files"] is True
+        assert payload["features"]["native_run_submission"] is False
+        assert payload["features"]["native_sessions"] is False
+        openapi_paths = client.get("/openapi.json").json()["paths"]
+        for endpoint in payload["endpoints"].values():
+            assert endpoint["path"] in openapi_paths
+            assert endpoint["method"].lower() in openapi_paths[endpoint["path"]]
+
+
 def test_run_api_replays_durable_events_after_restart(workspace_tmp_path) -> None:
     database = workspace_tmp_path / "api.sqlite3"
     headers = {"Authorization": f"Bearer {TOKEN}"}

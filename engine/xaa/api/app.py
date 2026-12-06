@@ -58,6 +58,10 @@ from xaa.api.contracts import (
     A2AOutboundPeerRecord,
     A2AOutboundTaskCreate,
     A2AOutboundTaskRecord,
+    ApiCapabilities,
+    ApiCapabilitiesAuth,
+    ApiCapabilitiesRuntime,
+    ApiCapabilityEndpoint,
     ArtifactRecord,
     CLIChatSessionRecord,
     CLIChatSessionSettings,
@@ -10947,6 +10951,52 @@ def create_app(
                 (response_id, run_id, utc_now()),
             )
         return JSONResponse({"id": response_id, "object": "response.deleted", "deleted": True})
+
+    @app.get("/v1/capabilities", response_model=ApiCapabilities)
+    async def api_capabilities(_: None = Depends(authenticate)) -> ApiCapabilities:
+        return ApiCapabilities(
+            auth=ApiCapabilitiesAuth(type="bearer", required=True),
+            runtime=ApiCapabilitiesRuntime(
+                mode="local_first",
+                tool_execution="coordinator",
+                split_runtime=False,
+            ),
+            features={
+                "chat_completions": True,
+                "chat_completions_streaming": True,
+                "responses_api": True,
+                "responses_streaming": True,
+                "local_files": True,
+                "audio_transcription": True,
+                "run_status": True,
+                "run_events_sse": True,
+                "run_cancellation": True,
+                "scheduled_jobs": True,
+                "native_run_submission": False,
+                "native_run_approval": False,
+                "native_run_steering": False,
+                "native_sessions": False,
+                "provider_hosted_files": False,
+                "realtime_voice": False,
+            },
+            endpoints={
+                "models": ApiCapabilityEndpoint(method="GET", path="/v1/models"),
+                "chat_completions": ApiCapabilityEndpoint(
+                    method="POST", path="/v1/chat/completions"
+                ),
+                "responses": ApiCapabilityEndpoint(method="POST", path="/v1/responses"),
+                "files_list": ApiCapabilityEndpoint(method="GET", path="/v1/files"),
+                "files_create": ApiCapabilityEndpoint(method="POST", path="/v1/files"),
+                "audio_transcriptions": ApiCapabilityEndpoint(
+                    method="POST", path="/v1/audio/transcriptions"
+                ),
+                "run_status": ApiCapabilityEndpoint(method="GET", path="/v1/runs/{run_id}"),
+                "run_cancel": ApiCapabilityEndpoint(method="DELETE", path="/v1/runs/{run_id}"),
+                "run_events": ApiCapabilityEndpoint(method="GET", path="/v1/runs/{run_id}/events"),
+                "jobs_list": ApiCapabilityEndpoint(method="GET", path="/api/jobs"),
+                "jobs_create": ApiCapabilityEndpoint(method="POST", path="/api/jobs"),
+            },
+        )
 
     @app.get("/v1/runs/{run_id}")
     async def get_compat_run(run_id: str, _: None = Depends(authenticate)) -> dict[str, Any]:

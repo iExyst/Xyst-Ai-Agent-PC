@@ -3034,6 +3034,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/capabilities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Api Capabilities */
+        get: operations["api_capabilities_v1_capabilities_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/chat/completions": {
         parameters: {
             query?: never;
@@ -3374,6 +3391,77 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /** ApiCapabilities */
+        ApiCapabilities: {
+            auth: components["schemas"]["ApiCapabilitiesAuth"];
+            /** Endpoints */
+            endpoints: {
+                [key: string]: components["schemas"]["ApiCapabilityEndpoint"];
+            };
+            /** Features */
+            features: {
+                [key: string]: boolean;
+            };
+            /**
+             * Object
+             * @default xaa.api_server.capabilities
+             * @constant
+             */
+            object: "xaa.api_server.capabilities";
+            /**
+             * Platform
+             * @default xaa
+             * @constant
+             */
+            platform: "xaa";
+            runtime: components["schemas"]["ApiCapabilitiesRuntime"];
+        };
+        /** ApiCapabilitiesAuth */
+        ApiCapabilitiesAuth: {
+            /**
+             * Required
+             * @default true
+             * @constant
+             */
+            required: true;
+            /**
+             * Type
+             * @default bearer
+             * @constant
+             */
+            type: "bearer";
+        };
+        /** ApiCapabilitiesRuntime */
+        ApiCapabilitiesRuntime: {
+            /**
+             * Mode
+             * @default local_first
+             * @constant
+             */
+            mode: "local_first";
+            /**
+             * Split Runtime
+             * @default false
+             * @constant
+             */
+            split_runtime: false;
+            /**
+             * Tool Execution
+             * @default coordinator
+             * @constant
+             */
+            tool_execution: "coordinator";
+        };
+        /** ApiCapabilityEndpoint */
+        ApiCapabilityEndpoint: {
+            /**
+             * Method
+             * @enum {string}
+             */
+            method: "GET" | "POST" | "PATCH" | "DELETE";
+            /** Path */
+            path: string;
         };
         /** ArtifactRecord */
         ArtifactRecord: {
@@ -13274,6 +13362,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+        };
+    };
+    api_capabilities_v1_capabilities_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiCapabilities"];
                 };
             };
         };

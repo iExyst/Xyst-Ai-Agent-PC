@@ -428,6 +428,122 @@
         "title": "A2AOutboundTaskRecord",
         "type": "object"
       },
+      "ApiCapabilities": {
+        "additionalProperties": false,
+        "properties": {
+          "auth": {
+            "$ref": "#/components/schemas/ApiCapabilitiesAuth"
+          },
+          "endpoints": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ApiCapabilityEndpoint"
+            },
+            "title": "Endpoints",
+            "type": "object"
+          },
+          "features": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "title": "Features",
+            "type": "object"
+          },
+          "object": {
+            "const": "xaa.api_server.capabilities",
+            "default": "xaa.api_server.capabilities",
+            "title": "Object",
+            "type": "string"
+          },
+          "platform": {
+            "const": "xaa",
+            "default": "xaa",
+            "title": "Platform",
+            "type": "string"
+          },
+          "runtime": {
+            "$ref": "#/components/schemas/ApiCapabilitiesRuntime"
+          }
+        },
+        "required": [
+          "auth",
+          "runtime",
+          "features",
+          "endpoints"
+        ],
+        "title": "ApiCapabilities",
+        "type": "object"
+      },
+      "ApiCapabilitiesAuth": {
+        "additionalProperties": false,
+        "properties": {
+          "required": {
+            "const": true,
+            "default": true,
+            "title": "Required",
+            "type": "boolean"
+          },
+          "type": {
+            "const": "bearer",
+            "default": "bearer",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "title": "ApiCapabilitiesAuth",
+        "type": "object"
+      },
+      "ApiCapabilitiesRuntime": {
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "const": "local_first",
+            "default": "local_first",
+            "title": "Mode",
+            "type": "string"
+          },
+          "split_runtime": {
+            "const": false,
+            "default": false,
+            "title": "Split Runtime",
+            "type": "boolean"
+          },
+          "tool_execution": {
+            "const": "coordinator",
+            "default": "coordinator",
+            "title": "Tool Execution",
+            "type": "string"
+          }
+        },
+        "title": "ApiCapabilitiesRuntime",
+        "type": "object"
+      },
+      "ApiCapabilityEndpoint": {
+        "additionalProperties": false,
+        "properties": {
+          "method": {
+            "enum": [
+              "GET",
+              "POST",
+              "PATCH",
+              "DELETE"
+            ],
+            "title": "Method",
+            "type": "string"
+          },
+          "path": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "method",
+          "path"
+        ],
+        "title": "ApiCapabilityEndpoint",
+        "type": "object"
+      },
       "ArtifactRecord": {
         "properties": {
           "created_at": {
@@ -20285,6 +20401,29 @@
           }
         ],
         "summary": "Openai Compatible Audio Transcription"
+      }
+    },
+    "/v1/capabilities": {
+      "get": {
+        "operationId": "api_capabilities_v1_capabilities_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiCapabilities"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Api Capabilities"
       }
     },
     "/v1/chat/completions": {

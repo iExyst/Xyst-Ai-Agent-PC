@@ -27,6 +27,39 @@ class TaskBudgets(BaseModel):
     stop_sequences: list[str] | None = Field(default=None, max_length=4)
 
 
+class ApiCapabilityEndpoint(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    method: Literal["GET", "POST", "PATCH", "DELETE"]
+    path: str = Field(min_length=1, max_length=256)
+
+
+class ApiCapabilitiesAuth(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    type: Literal["bearer"] = "bearer"
+    required: Literal[True] = True
+
+
+class ApiCapabilitiesRuntime(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    mode: Literal["local_first"] = "local_first"
+    tool_execution: Literal["coordinator"] = "coordinator"
+    split_runtime: Literal[False] = False
+
+
+class ApiCapabilities(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    object: Literal["xaa.api_server.capabilities"] = "xaa.api_server.capabilities"
+    platform: Literal["xaa"] = "xaa"
+    auth: ApiCapabilitiesAuth
+    runtime: ApiCapabilitiesRuntime
+    features: dict[str, bool]
+    endpoints: dict[str, ApiCapabilityEndpoint]
+
+
 class RunLimits(TaskBudgets):
     pre_inference_token_reservations: bool = False
 
