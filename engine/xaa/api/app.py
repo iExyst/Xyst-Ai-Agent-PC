@@ -977,6 +977,34 @@ def parse_hermes_repeat_limit(value: int | str | None) -> int | None:
     return value if value > 0 else None
 
 
+def hermes_job_state(schedule: dict[str, Any]) -> str:
+    """Derive the operator-facing Hermes state from durable schedule lifecycle data."""
+    recurrence_value = schedule.get("recurrence")
+    recurrence = (
+        cast(dict[str, Any], recurrence_value) if isinstance(recurrence_value, dict) else {}
+    )
+    if schedule.get("enabled", True):
+        return "scheduled"
+    repeat_value = recurrence.get("repeat")
+    repeat = cast(dict[str, Any], repeat_value) if isinstance(repeat_value, dict) else {}
+    times = repeat.get("times")
+    completed = repeat.get("completed", 0)
+    if (
+        isinstance(times, int)
+        and not isinstance(times, bool)
+        and isinstance(completed, int)
+        and not isinstance(completed, bool)
+        and completed >= times
+    ):
+        return "completed"
+    frequency = recurrence.get("frequency")
+    executions_value = schedule.get("executions")
+    executions = cast(list[Any], executions_value) if isinstance(executions_value, list) else []
+    if isinstance(frequency, str) and frequency in ("once", "once_utc") and len(executions) > 0:
+        return "completed"
+    return "paused"
+
+
 class HermesJobCreateRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
     name: str = Field(min_length=1, max_length=200)
@@ -6245,7 +6273,7 @@ def create_app(
             "timezone": schedule["timezone"],
             "deliver": deliver,
             "enabled": schedule["enabled"],
-            "state": "scheduled" if schedule["enabled"] else "paused",
+            "state": hermes_job_state(schedule),
             "paused_at": recurrence.get("paused_at"),
             "paused_reason": recurrence.get("paused_reason"),
             "repeat": {"times": repeat.get("times"), "completed": int(repeat.get("completed", 0))},

@@ -8,7 +8,7 @@ from typing import Any, Literal
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
-from xaa.api.app import create_app, parse_hermes_job_schedule
+from xaa.api.app import create_app, hermes_job_state, parse_hermes_job_schedule
 from xaa.channels.telegram import TelegramIdentity, TelegramStore
 from xaa.providers.lm_studio import LMStudioProvider, ModelInfo
 from xaa.runtime.coordinator import Coordinator
@@ -26,6 +26,37 @@ from xaa.storage.skills import SkillDraft, SkillStore
 
 TOKEN = "a-test-token-that-is-long-enough-to-pass-validation"
 HEADERS = {"Authorization": f"Bearer {TOKEN}"}
+
+
+@pytest.mark.parametrize(
+    ("schedule", "expected"),
+    [
+        (
+            {"enabled": True, "recurrence": {"paused_at": "2026-01-01T00:00:00+00:00"}},
+            "scheduled",
+        ),
+        (
+            {"enabled": False, "recurrence": {"paused_at": "2026-01-01T00:00:00+00:00"}},
+            "paused",
+        ),
+        (
+            {"enabled": False, "recurrence": {"repeat": {"times": 2, "completed": 2}}},
+            "completed",
+        ),
+        (
+            {
+                "enabled": False,
+                "recurrence": {"frequency": "once"},
+                "executions": [{"state": "queued"}],
+            },
+            "completed",
+        ),
+    ],
+)
+def test_hermes_job_state_preserves_paused_and_terminal_meanings(
+    schedule: dict[str, Any], expected: str
+) -> None:
+    assert hermes_job_state(schedule) == expected
 
 
 class ScheduleProvider(LMStudioProvider):
