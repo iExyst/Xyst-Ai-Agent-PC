@@ -108,6 +108,33 @@ def test_hermes_job_exposes_latest_and_live_executions_separately(
     assert summaries["latest_execution"]["status"] == "overlap_skipped"
     assert summaries["live_execution"] is None
 
+    failed_job = schedules.create(
+        name="Failed execution summary",
+        job_id="f1e2d3c4b5a6",
+        objective="Preserve execution failure details.",
+        acceptance_criteria=[],
+        workspace=None,
+        model="fixture/model",
+        start_at=datetime(2030, 1, 1, 12),
+        frequency="daily",
+        schedule_display="daily at 12:00",
+        timezone="UTC",
+        missed_run_policy="skip",
+        max_iterations=2,
+        max_seconds=60,
+    )
+    failed_run, failed_state = schedules.trigger_now(failed_job["id"], "failed-run")
+    assert failed_run is not None and failed_state == "queued"
+    failure_lease = store.acquire_lease(failed_run, "schedule-summary-failure-test", seconds=120)
+    assert failure_lease is not None
+    store.transition(failed_run, RunState.PLANNING, owner=failure_lease)
+    store.transition(failed_run, RunState.FAILED, reason="synthetic_failure", owner=failure_lease)
+    schedules.update_execution_states()
+    summaries = schedules.get_hermes_execution_summaries(failed_job["id"])
+    assert summaries["latest_execution"] is not None
+    assert summaries["latest_execution"]["status"] == "failed"
+    assert summaries["latest_execution"]["error"] == "synthetic_failure"
+
 
 class ScheduleProvider(LMStudioProvider):
     async def models(self) -> list[ModelInfo]:

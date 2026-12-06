@@ -494,7 +494,11 @@ class ScheduleStore:
                           (SELECT created_at FROM run_events re WHERE re.run_id=r.id
                            AND re.event_type='run.state_changed'
                            AND json_extract(re.payload,'$.to')='planning'
-                           ORDER BY re.sequence LIMIT 1) AS started_at
+                           ORDER BY re.sequence LIMIT 1) AS started_at,
+                          (SELECT json_extract(re.payload,'$.reason') FROM run_events re
+                           WHERE re.run_id=r.id AND re.event_type='run.state_changed'
+                           AND json_extract(re.payload,'$.to')=r.state
+                           ORDER BY re.sequence DESC LIMIT 1) AS error
                    FROM schedule_executions e LEFT JOIN runs r ON r.id=e.run_id
                    WHERE e.schedule_id=? AND (
                        e.id=(SELECT id FROM schedule_executions WHERE schedule_id=?
@@ -512,6 +516,9 @@ class ScheduleStore:
             finished_at = row["completed_at"]
             if finished_at is None and status in {"completed", "failed", "cancelled"}:
                 finished_at = row["updated_at"]
+            error = row["error"]
+            if status not in {"failed", "cancelled", "blocked"} or not isinstance(error, str):
+                error = None
             occurrence_id = str(row["occurrence_id"])
             return {
                 "id": row["id"],
@@ -521,6 +528,7 @@ class ScheduleStore:
                 "claimed_at": row["created_at"],
                 "started_at": row["started_at"],
                 "finished_at": finished_at,
+                "error": error,
             }
 
         latest: dict[str, Any] | None = None
