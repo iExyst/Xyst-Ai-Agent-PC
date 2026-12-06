@@ -11371,9 +11371,16 @@ def create_app(
     async def list_hermes_sessions(
         limit: int = Query(default=50, ge=1, le=100),
         offset: int = Query(default=0, ge=0, le=1_000_000),
+        title: str | None = Query(default=None, min_length=1, max_length=80),
+        include_hidden: bool = False,
         _: None = Depends(authenticate),
     ) -> dict[str, Any]:
-        sessions = cli_chat_store.list_session_summaries(limit=limit + 1, offset=offset)
+        sessions = cli_chat_store.list_session_summaries(
+            limit=limit + 1,
+            offset=offset,
+            title=title.strip() if title is not None else None,
+            include_hidden=include_hidden,
+        )
         return {
             "object": "list",
             "data": [hermes_session_summary(session) for session in sessions[:limit]],

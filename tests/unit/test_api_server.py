@@ -3147,6 +3147,19 @@ def test_hermes_session_metadata_can_close_an_idle_session_atomically(
         assert pinned.status_code == 200
         assert pinned.json()["session"]["pinned"] is True
         assert pinned.json()["session"]["hidden"] is False
+        assert client.get("/api/sessions", headers=HEADERS).json()["data"] == []
+        unpinned = client.patch(
+            path,
+            headers=HEADERS,
+            json={"pinned": False, "archived": False, "hidden": True},
+        )
+        assert unpinned.status_code == 200
+        assert client.get("/api/sessions", headers=HEADERS).json()["data"] == []
+        assert client.get("/api/sessions?include_hidden=true", headers=HEADERS).json()["data"] == []
+        hidden_title = client.get(
+            "/api/sessions?title=Finished&include_hidden=true", headers=HEADERS
+        )
+        assert [session["id"] for session in hidden_title.json()["data"]] == ["metadata-session"]
         same_reason = client.patch(path, headers=HEADERS, json={"end_reason": "owner_finished"})
         assert same_reason.status_code == 200
         assert (

@@ -7338,6 +7338,8 @@ export interface operations {
             query?: {
                 limit?: number;
                 offset?: number;
+                title?: string | null;
+                include_hidden?: boolean;
             };
             header?: never;
             path?: never;

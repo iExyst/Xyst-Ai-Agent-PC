@@ -123,10 +123,29 @@ class CLIChatStore:
             ).fetchall()
         return [dict(row) for row in rows]
 
-    def list_session_summaries(self, *, limit: int = 50, offset: int = 0) -> list[dict[str, Any]]:
+    def list_session_summaries(
+        self,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+        title: str | None = None,
+        include_hidden: bool = False,
+    ) -> list[dict[str, Any]]:
         """List bounded Hermes-facing summaries without changing the CLI record contract."""
         if not 1 <= limit <= 101 or not 0 <= offset <= 1_000_000:
             raise ValueError("Session page size must be 1–100 and offset 0–1,000,000.")
+        filters = [
+            "s.channel='cli'",
+            "s.account_id='local-user'",
+            "s.archived=0",
+        ]
+        parameters: list[Any] = []
+        if title is not None:
+            filters.append("s.title=?")
+            parameters.append(title)
+        if title is None or not include_hidden:
+            filters.append("s.hidden=0")
+        parameters.extend((limit, offset))
         with self.runs.connection() as connection:
             rows = connection.execute(
                 "SELECT s.id AS session_id,s.parent_session_id,s.ended_at,s.end_reason,"
@@ -136,9 +155,10 @@ class CLIChatStore:
                 "(SELECT content FROM messages AS m WHERE m.session_id=s.id "
                 "ORDER BY sequence DESC LIMIT 1) AS preview "
                 "FROM sessions AS s JOIN cli_chat_config AS c ON c.session_id=s.id "
-                "WHERE s.channel='cli' AND s.account_id='local-user' "
-                "ORDER BY s.updated_at DESC,s.id LIMIT ? OFFSET ?",
-                (limit, offset),
+                "WHERE "
+                + " AND ".join(filters)
+                + " ORDER BY s.updated_at DESC,s.id LIMIT ? OFFSET ?",
+                parameters,
             ).fetchall()
         return [dict(row) for row in rows]
 
