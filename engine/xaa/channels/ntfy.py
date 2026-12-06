@@ -457,18 +457,20 @@ class NtfyStore:
         state: str,
         delivery_message_id: str | None = None,
         delivery_error: str | None = None,
+        delivery_verified: bool | None = None,
     ) -> None:
         if state not in {"sent", "unknown", "failed"}:
             raise ValueError("Invalid ntfy schedule delivery state.")
         with self.runs.connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             changed = connection.execute(
-                "UPDATE schedule_deliveries SET state=?,message_id=?,delivery_error=?,updated_at=? "
+                "UPDATE schedule_deliveries SET state=?,message_id=?,delivery_error=?,delivery_verified=?,updated_at=? "
                 "WHERE execution_id=? AND state='sending' AND account_id GLOB 'ntfy:*'",
                 (
                     state,
                     delivery_message_id,
                     delivery_error[:500] if delivery_error else None,
+                    int(delivery_verified) if delivery_verified is not None else None,
                     utc_now(),
                     execution_id,
                 ),
@@ -669,6 +671,7 @@ class NtfyService:
             if scheduled is None:
                 return False
             execution_id = scheduled["execution_id"]
+            response_body = bytearray()
             try:
                 async with client.stream(
                     "POST",
@@ -682,18 +685,18 @@ class NtfyService:
                 ) as response:
                     sent_id = None
                     if 200 <= response.status_code < 300:
-                        body = bytearray()
                         async for chunk in response.aiter_bytes(chunk_size=4096):
-                            if len(body) + len(chunk) > MAX_EVENT_BYTES:
-                                body.clear()
+                            if len(response_body) + len(chunk) > MAX_EVENT_BYTES:
+                                response_body.clear()
                                 break
-                            body.extend(chunk)
-                        sent_id = self._response_message_id(bytes(body))
+                            response_body.extend(chunk)
+                        sent_id = self._response_message_id(bytes(response_body))
             except asyncio.CancelledError:
                 self.store.finish_schedule_delivery(
                     execution_id,
                     "unknown",
                     delivery_error="ntfy delivery outcome is unknown after cancellation.",
+                    delivery_verified=False,
                 )
                 raise
             except httpx.HTTPError:
@@ -701,10 +704,16 @@ class NtfyService:
                     execution_id,
                     "unknown",
                     delivery_error="ntfy delivery outcome is unknown after a network error.",
+                    delivery_verified=False,
                 )
                 raise
             if 200 <= response.status_code < 300:
-                self.store.finish_schedule_delivery(execution_id, "sent", sent_id)
+                self.store.finish_schedule_delivery(
+                    execution_id,
+                    "sent",
+                    sent_id,
+                    delivery_verified=bool(sent_id or response_body),
+                )
             elif 400 <= response.status_code < 500:
                 self.store.finish_schedule_delivery(
                     execution_id,
@@ -713,6 +722,7 @@ class NtfyService:
                         "ntfy rejected the scheduled publish request "
                         f"(HTTP {response.status_code})."
                     ),
+                    delivery_verified=False,
                 )
             else:
                 self.store.finish_schedule_delivery(
@@ -722,6 +732,7 @@ class NtfyService:
                         "ntfy delivery outcome is unknown after an HTTP "
                         f"{response.status_code} response."
                     ),
+                    delivery_verified=False,
                 )
                 raise httpx.HTTPStatusError(
                     "ntfy scheduled publish outcome is unknown",

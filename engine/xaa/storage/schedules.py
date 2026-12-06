@@ -443,8 +443,8 @@ class ScheduleStore:
                     if linked is None:
                         return "destination_revoked"
             changed = connection.execute(
-                "UPDATE schedule_deliveries SET state=?,delivery_error=CASE WHEN ?='sent' THEN NULL ELSE delivery_error END,next_attempt_at=NULL,updated_at=? WHERE execution_id=? AND account_id=? AND state='unknown'",
-                (state, state, now, execution_id, account_id),
+                "UPDATE schedule_deliveries SET state=?,delivery_error=CASE WHEN ?='sent' THEN NULL ELSE delivery_error END,delivery_verified=CASE WHEN ?='sent' THEN 1 ELSE NULL END,next_attempt_at=NULL,updated_at=? WHERE execution_id=? AND account_id=? AND state='unknown'",
+                (state, state, state, now, execution_id, account_id),
             ).rowcount
             if changed != 1:
                 return "not_unknown"
@@ -523,6 +523,17 @@ class ScheduleStore:
                    ORDER BY e.completed_at DESC,e.id DESC LIMIT 1""",
                 (schedule_id,),
             ).fetchone()
+            last_delivery = connection.execute(
+                """SELECT d.chat_id,d.delivery_verified,
+                          CASE WHEN d.account_id GLOB 'ntfy:*' THEN 'ntfy'
+                               WHEN d.account_id IN (SELECT id FROM email_mailboxes) THEN 'email'
+                               ELSE 'telegram' END AS platform
+                   FROM schedule_executions e JOIN schedule_deliveries d ON d.execution_id=e.id
+                   WHERE e.schedule_id=? AND e.completed_at IS NOT NULL AND d.state='sent'
+                     AND d.delivery_verified IS NOT NULL
+                   ORDER BY e.completed_at DESC,e.id DESC LIMIT 1""",
+                (schedule_id,),
+            ).fetchone()
             failure_stats = connection.execute(
                 """WITH completed_runs AS (
                        SELECT e.id,e.completed_at,r.state,
@@ -596,6 +607,7 @@ class ScheduleStore:
         last_status: str | None = None
         last_error: str | None = None
         last_delivery_error: str | None = None
+        last_delivery_unverified: list[str] | None = None
         failure_streak = int(failure_stats["failure_streak"] or 0)
         last_failure: dict[str, str] | None = None
         if failure_stats["last_failure_at"] is not None:
@@ -627,6 +639,8 @@ class ScheduleStore:
             if run_state in {RunState.FAILED.value, RunState.BLOCKED.value}:
                 error_value = last_run["error"]
                 last_error = error_value if isinstance(error_value, str) else None
+        if last_delivery is not None and not bool(last_delivery["delivery_verified"]):
+            last_delivery_unverified = [f"{last_delivery['platform']}:{last_delivery['chat_id']}"]
         return {
             "latest_execution": latest,
             "live_execution": live,
@@ -634,6 +648,7 @@ class ScheduleStore:
             "last_status": last_status,
             "last_error": last_error,
             "last_delivery_error": last_delivery_error,
+            "last_delivery_unverified": last_delivery_unverified,
             "failure_streak": failure_streak,
             "last_failure": last_failure,
         }

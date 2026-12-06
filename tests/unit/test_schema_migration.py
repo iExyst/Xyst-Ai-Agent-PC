@@ -107,6 +107,71 @@ def test_schema_adds_schedule_delivery_error_without_losing_outbox(workspace_tmp
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
 
 
+def test_schema_fifty_four_adds_delivery_verification_without_guessing_history(
+    workspace_tmp_path,
+):
+    database = workspace_tmp_path / "schedule-delivery-verification.sqlite3"
+    store = RunStore(database)
+    schedule = ScheduleStore(store).create(
+        name="Delivery verification migration",
+        job_id="d1e2f3a4b5c7",
+        objective="Keep delivery evidence without guessing old outcomes.",
+        acceptance_criteria=[],
+        workspace=None,
+        model=None,
+        start_at=parse_local_time("2030-01-01T12:00:00"),
+        frequency="daily",
+        schedule_display="daily at 12:00",
+        timezone="UTC",
+        missed_run_policy="skip",
+        max_iterations=2,
+        max_seconds=60,
+    )
+    now = utc_now()
+    with store.connection() as connection:
+        for execution_id, occurrence_id in (
+            ("verified-history", "verified-occurrence"),
+            ("ambiguous-history", "ambiguous-occurrence"),
+        ):
+            connection.execute(
+                "INSERT INTO schedule_executions "
+                "(id,schedule_id,occurrence_id,run_id,state,delivery_evidence,created_at,completed_at) "
+                "VALUES (?,?,?,NULL,'completed','delivered',?,?)",
+                (execution_id, schedule["id"], occurrence_id, now, now),
+            )
+        connection.execute(
+            "INSERT INTO schedule_deliveries "
+            "(execution_id,account_id,external_identity,chat_id,state,message_id,created_at,updated_at) "
+            "VALUES ('verified-history','ntfy:fixture','fixture-topic','fixture-topic','sent','ntfy-id',?,?)",
+            (now, now),
+        )
+        connection.execute(
+            "INSERT INTO schedule_deliveries "
+            "(execution_id,account_id,external_identity,chat_id,state,message_id,created_at,updated_at) "
+            "VALUES ('ambiguous-history','ntfy:fixture','fixture-topic','fixture-topic','sent',NULL,?,?)",
+            (now, now),
+        )
+        connection.execute("ALTER TABLE schedule_deliveries DROP COLUMN delivery_verified")
+        connection.execute("PRAGMA user_version=54")
+
+    migrated = RunStore(database)
+    with migrated.connection() as connection:
+        columns = {
+            row["name"] for row in connection.execute("PRAGMA table_info(schedule_deliveries)")
+        }
+        deliveries = {
+            row["execution_id"]: row["delivery_verified"]
+            for row in connection.execute(
+                "SELECT execution_id,delivery_verified FROM schedule_deliveries"
+            )
+        }
+        assert "delivery_verified" in columns
+        assert deliveries == {"verified-history": 1, "ambiguous-history": None}
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == DATABASE_SCHEMA_VERSION
+        assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
 def test_schema_forty_eight_adds_ntfy_delivery_journal_without_data_loss(workspace_tmp_path):
     database = workspace_tmp_path / "schema-forty-eight-ntfy.sqlite3"
     store = RunStore(database)

@@ -219,6 +219,92 @@ def test_hermes_job_exposes_latest_and_live_executions_separately(
     assert summaries["last_failure"]["detail"] == "synthetic_failure"
 
 
+def test_hermes_job_reports_sticky_unverified_delivery_until_receipt(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "hermes-job-delivery-verification.sqlite3")
+    app = create_app(
+        ScheduleProvider(), SecretStr(TOKEN), store=store, shutdown_callback=lambda: None
+    )
+    schedules = ScheduleStore(store)
+    job = schedules.create(
+        name="Delivery verification",
+        job_id="d1e2f3a4b5c8",
+        objective="Report whether a sent notification has a receipt.",
+        acceptance_criteria=[],
+        workspace=None,
+        model="fixture/model",
+        start_at=datetime(2030, 1, 1, 12),
+        frequency="daily",
+        schedule_display="daily at 12:00",
+        timezone="UTC",
+        missed_run_policy="skip",
+        max_iterations=2,
+        max_seconds=60,
+    )
+
+    def finish_run(key: str, *, failed: bool = False) -> str:
+        run_id, state = schedules.trigger_now(job["id"], key)
+        assert run_id is not None and state == "queued"
+        lease = store.acquire_lease(run_id, f"delivery-verification-{key}", seconds=120)
+        assert lease is not None
+        store.transition(run_id, RunState.PLANNING, owner=lease)
+        if failed:
+            store.transition(run_id, RunState.FAILED, reason="synthetic_failure", owner=lease)
+        else:
+            store.transition(run_id, RunState.RUNNING, owner=lease)
+            store.transition(run_id, RunState.VERIFYING, owner=lease)
+            store.transition(run_id, RunState.COMPLETED, owner=lease)
+        schedules.update_execution_states()
+        with store.connection() as connection:
+            execution = connection.execute(
+                "SELECT id FROM schedule_executions WHERE run_id=?", (run_id,)
+            ).fetchone()
+        assert execution is not None
+        return str(execution["id"])
+
+    def record_ntfy_send(execution_id: str, *, message_id: str | None) -> None:
+        now = datetime.now(UTC).isoformat()
+        with store.connection() as connection:
+            connection.execute(
+                "INSERT INTO schedule_deliveries "
+                "(execution_id,account_id,external_identity,chat_id,state,message_id,"
+                "delivery_verified,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                (
+                    execution_id,
+                    "ntfy:" + "a" * 64,
+                    "fixture-topic",
+                    "fixture-topic",
+                    "sent",
+                    message_id,
+                    int(message_id is not None),
+                    now,
+                    now,
+                ),
+            )
+            connection.execute(
+                "UPDATE schedule_executions SET delivery_evidence='delivered' WHERE id=?",
+                (execution_id,),
+            )
+
+    unverified_execution = finish_run("unverified-send")
+    record_ntfy_send(unverified_execution, message_id=None)
+    summaries = schedules.get_hermes_execution_summaries(job["id"])
+    assert summaries["last_delivery_unverified"] == ["ntfy:fixture-topic"]
+    with TestClient(app) as client:
+        record = client.get(f"/api/jobs/{job['job_id']}", headers=HEADERS).json()["job"]
+        assert record["last_delivery_unverified"] == ["ntfy:fixture-topic"]
+
+    finish_run("failed-after-unverified", failed=True)
+    assert schedules.get_hermes_execution_summaries(job["id"])["last_delivery_unverified"] == [
+        "ntfy:fixture-topic"
+    ]
+
+    verified_execution = finish_run("verified-send")
+    record_ntfy_send(verified_execution, message_id="ntfy-fixture-receipt")
+    assert schedules.get_hermes_execution_summaries(job["id"])["last_delivery_unverified"] is None
+
+
 class ScheduleProvider(LMStudioProvider):
     async def models(self) -> list[ModelInfo]:
         return [ModelInfo(id="fixture/model")]

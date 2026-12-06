@@ -1021,6 +1021,7 @@ class TelegramStore:
         message_id: int | None = None,
         retry_after_seconds: int | None = None,
         delivery_error: str | None = None,
+        delivery_verified: bool | None = None,
         now: datetime | None = None,
     ) -> None:
         if state not in {"sent", "failed", "unknown"}:
@@ -1057,11 +1058,12 @@ class TelegramStore:
                 )
                 return
             changed = connection.execute(
-                "UPDATE schedule_deliveries SET state=?,message_id=?,delivery_error=?,next_attempt_at=NULL,updated_at=? WHERE execution_id=? AND state='sending'",
+                "UPDATE schedule_deliveries SET state=?,message_id=?,delivery_error=?,delivery_verified=?,next_attempt_at=NULL,updated_at=? WHERE execution_id=? AND state='sending'",
                 (
                     state,
                     message_id,
                     delivery_error[:500] if delivery_error else None,
+                    int(delivery_verified) if delivery_verified is not None else None,
                     utc_now(),
                     execution_id,
                 ),
@@ -1362,5 +1364,8 @@ class TelegramService:
                     )
                 else:
                     self.store.finish_schedule_delivery(
-                        delivery["execution_id"], state="sent", message_id=message_id
+                        delivery["execution_id"],
+                        state="sent",
+                        message_id=message_id,
+                        delivery_verified=True,
                     )

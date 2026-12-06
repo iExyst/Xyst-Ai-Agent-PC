@@ -24,7 +24,7 @@ from xaa.runtime.states import ALLOWED_TRANSITIONS, RunState
 from xaa.storage.artifact_names import safe_upload_filename
 from xaa.storage.conversation_index import install_index
 
-DATABASE_SCHEMA_VERSION = 54
+DATABASE_SCHEMA_VERSION = 55
 
 
 def _is_normalized_relative_workspace_path(path: str) -> bool:
@@ -701,6 +701,7 @@ class RunStore:
                     state TEXT NOT NULL,
                     message_id INTEGER,
                     delivery_error TEXT,
+                    delivery_verified INTEGER CHECK(delivery_verified IN (0,1)),
                     attempt_count INTEGER NOT NULL DEFAULT 0,
                     next_attempt_at TEXT,
                     created_at TEXT NOT NULL,
@@ -1128,6 +1129,15 @@ class RunStore:
                 )
             if "delivery_error" not in delivery_columns:
                 connection.execute("ALTER TABLE schedule_deliveries ADD COLUMN delivery_error TEXT")
+            if "delivery_verified" not in delivery_columns:
+                connection.execute(
+                    "ALTER TABLE schedule_deliveries ADD COLUMN delivery_verified INTEGER "
+                    "CHECK(delivery_verified IN (0,1))"
+                )
+                connection.execute(
+                    "UPDATE schedule_deliveries SET delivery_verified=1 "
+                    "WHERE state='sent' AND message_id IS NOT NULL"
+                )
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS schedule_deliveries_retry ON schedule_deliveries(account_id,state,next_attempt_at,created_at)"
             )

@@ -364,8 +364,19 @@ async def test_ntfy_publisher_uses_separate_topic_and_records_one_successful_sen
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("response_body", "expected_message_id", "expected_verified"),
+    [
+        (b'{"id":"Sched1234"}', "Sched1234", True),
+        (b'{"accepted":true}', None, True),
+        (b"", None, False),
+    ],
+)
 async def test_ntfy_publisher_sends_scheduled_outbox_once_to_saved_topic(
     workspace_tmp_path: Path,
+    response_body: bytes,
+    expected_message_id: str | None,
+    expected_verified: bool,
 ):
     runs = RunStore(workspace_tmp_path / "ntfy-scheduled-publish.sqlite3")
     config = NtfyConfig.parse("https://ntfy.example", "private-topic", "scheduled-results")
@@ -379,7 +390,12 @@ async def test_ntfy_publisher_sends_scheduled_outbox_once_to_saved_topic(
         assert request.headers["Authorization"] == "Bearer publish-token"
         assert request.headers["X-Tags"] == "xaa-agent"
         assert request.content == b"Scheduled result."
-        return httpx.Response(200, json={"id": "Sched1234"}, request=request)
+        return httpx.Response(
+            200,
+            content=response_body,
+            headers={"content-type": "application/json"},
+            request=request,
+        )
 
     service = NtfyService(runs, NtfyTestCredentials({}), lambda _: None)
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler), trust_env=False) as client:
@@ -394,11 +410,12 @@ async def test_ntfy_publisher_sends_scheduled_outbox_once_to_saved_topic(
     )
     with runs.connection() as connection:
         delivery = connection.execute(
-            "SELECT state,message_id FROM schedule_deliveries WHERE execution_id=?",
+            "SELECT state,message_id,delivery_verified FROM schedule_deliveries WHERE execution_id=?",
             (execution_id,),
         ).fetchone()
     assert delivery["state"] == "sent"
-    assert delivery["message_id"] == "Sched1234"
+    assert delivery["message_id"] == expected_message_id
+    assert delivery["delivery_verified"] == int(expected_verified)
 
 
 def test_ntfy_schedule_delivery_revokes_changed_destination_and_reconciles_unknown(
@@ -443,6 +460,14 @@ def test_ntfy_schedule_delivery_revokes_changed_destination_and_reconciles_unkno
     current = ScheduleStore(runs).get(second_schedule)
     assert current is not None
     assert current["executions"][0]["delivery_evidence"] == "sent"
+    with runs.connection() as connection:
+        assert (
+            connection.execute(
+                "SELECT delivery_verified FROM schedule_deliveries WHERE execution_id=?",
+                (second_execution,),
+            ).fetchone()["delivery_verified"]
+            == 1
+        )
 
 
 def test_ntfy_abandoned_schedule_send_is_unknown_and_can_be_reconciled(

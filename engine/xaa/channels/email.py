@@ -803,18 +803,20 @@ class EmailStore:
         state: str,
         delivery_message_id: str | None = None,
         delivery_error: str | None = None,
+        delivery_verified: bool | None = None,
     ) -> None:
         if state not in {"sent", "failed", "unknown"}:
             raise ValueError("Invalid email schedule delivery state.")
         with self.runs.connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             changed = connection.execute(
-                "UPDATE schedule_deliveries SET state=?,message_id=?,delivery_error=?,next_attempt_at=NULL,updated_at=? "
+                "UPDATE schedule_deliveries SET state=?,message_id=?,delivery_error=?,delivery_verified=?,next_attempt_at=NULL,updated_at=? "
                 "WHERE execution_id=? AND state='sending'",
                 (
                     state,
                     delivery_message_id,
                     delivery_error[:500] if delivery_error else None,
+                    int(delivery_verified) if delivery_verified is not None else None,
                     utc_now(),
                     execution_id,
                 ),
@@ -996,7 +998,9 @@ class EmailService:
                     delivery_error="Email delivery outcome is unknown after a transport error.",
                 )
             else:
-                self.store.finish_schedule_delivery(execution_id, "sent", sent_id)
+                self.store.finish_schedule_delivery(
+                    execution_id, "sent", sent_id, delivery_verified=bool(sent_id)
+                )
 
     def _fetch(self, config: EmailConfig, mailbox_id: str) -> list[tuple[str, str, bytes | None]]:
         client: Any = self.imap_factory(
