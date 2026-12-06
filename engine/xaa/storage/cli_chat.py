@@ -130,6 +130,9 @@ class CLIChatStore:
         limit: int = 50,
         offset: int = 0,
         title: str | None = None,
+        source: str | None = None,
+        sources: list[str] | None = None,
+        exclude_sources: list[str] | None = None,
         include_hidden: bool = False,
         archived: str = "exclude",
         min_messages: int = 0,
@@ -153,6 +156,11 @@ class CLIChatStore:
         elif archived == "only":
             filters.append("s.archived=1")
         parameters: list[Any] = []
+        included_sources = [source] if source is not None else (sources or [])
+        if included_sources and "xaa" not in included_sources:
+            filters.append("0")
+        if "xaa" in (exclude_sources or []):
+            filters.append("0")
         if title is not None:
             filters.append("s.title=?")
             parameters.append(title)

@@ -2579,6 +2579,7 @@ def test_hermes_session_list_get_and_delete_are_authenticated(workspace_tmp_path
         payload = listed.json()
         assert payload["object"] == "list"
         assert payload["data"][0]["id"] in {"parity-session", "parity-session-older"}
+        assert payload["data"][0]["source"] == "xaa"
         assert payload["data"][0]["model"] == "fixture/model"
         assert payload["data"][0]["message_count"] == 0
         assert payload["has_more"] is True
@@ -2586,6 +2587,13 @@ def test_hermes_session_list_get_and_delete_are_authenticated(workspace_tmp_path
         assert next_page["data"][0]["id"] in {"parity-session", "parity-session-older"}
         assert next_page["data"][0]["id"] != payload["data"][0]["id"]
         assert next_page["has_more"] is False
+        assert len(client.get("/api/sessions?source=xaa", headers=HEADERS).json()["data"]) == 2
+        assert (
+            len(client.get("/api/sessions?sources=xaa,telegram", headers=HEADERS).json()["data"])
+            == 2
+        )
+        assert client.get("/api/sessions?source=telegram", headers=HEADERS).json()["data"] == []
+        assert client.get("/api/sessions?exclude_sources=xaa", headers=HEADERS).json()["data"] == []
 
         detail = client.get("/api/sessions/parity-session", headers=HEADERS)
         assert detail.status_code == 200

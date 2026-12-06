@@ -11378,6 +11378,9 @@ def create_app(
         limit: int = Query(default=50, ge=1, le=100),
         offset: int = Query(default=0, ge=0, le=1_000_000),
         title: str | None = Query(default=None, min_length=1, max_length=80),
+        source: str | None = Query(default=None, min_length=1, max_length=80),
+        sources: str | None = Query(default=None, max_length=500),
+        exclude_sources: str | None = Query(default=None, max_length=500),
         include_hidden: bool = False,
         archived: str = "exclude",
         min_messages: int = Query(default=0, ge=0),
@@ -11398,6 +11401,13 @@ def create_app(
             limit=limit + 1,
             offset=offset,
             title=title.strip() if title is not None else None,
+            source=source.strip() if source is not None else None,
+            sources=[item.strip() for item in sources.split(",") if item.strip()]
+            if sources is not None
+            else None,
+            exclude_sources=[item.strip() for item in exclude_sources.split(",") if item.strip()]
+            if exclude_sources is not None
+            else None,
             include_hidden=include_hidden,
             archived=archived,
             min_messages=min_messages,

@@ -7358,6 +7358,9 @@ export interface operations {
                 limit?: number;
                 offset?: number;
                 title?: string | null;
+                source?: string | null;
+                sources?: string | null;
+                exclude_sources?: string | null;
                 include_hidden?: boolean;
                 archived?: string;
                 min_messages?: number;
