@@ -275,6 +275,8 @@ class ScheduleStore:
             recurrence["repeat"] = {"times": repeat_limit, "completed": 0}
         if paused_reason is not None:
             recurrence["paused_reason"] = paused_reason
+        if not enabled and job_id is not None:
+            recurrence["paused_at"] = utc_now()
         if cron_expression is not None:
             recurrence["cron_expression"] = cron_expression
         if interval_minutes is not None:
@@ -730,6 +732,10 @@ class ScheduleStore:
                 return False
             recurrence = json.loads(row["recurrence"])
             recurrence.pop("paused_reason", None)
+            if enabled:
+                recurrence.pop("paused_at", None)
+            else:
+                recurrence["paused_at"] = utc_now()
             repeat = recurrence.get("repeat", {})
             if (
                 enabled

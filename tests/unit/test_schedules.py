@@ -1726,13 +1726,13 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
         assert created_paused.status_code == 200, created_paused.text
         paused_job = created_paused.json()["job"]
         assert paused_job["enabled"] is False and paused_job["state"] == "paused"
+        assert paused_job["paused_at"] is not None
         assert paused_job["paused_reason"] == "Created paused; awaiting operator approval."
-        assert (
-            client.post(f"/api/jobs/{paused_job['id']}/pause", headers=HEADERS).json()["job"][
-                "paused_reason"
-            ]
-            is None
-        )
+        manually_paused = client.post(
+            f"/api/jobs/{paused_job['id']}/pause", headers=HEADERS
+        ).json()["job"]
+        assert manually_paused["paused_reason"] is None
+        assert manually_paused["paused_at"] is not None
         custom_paused = client.post(
             "/api/jobs",
             headers=HEADERS,
@@ -1746,6 +1746,7 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
         )
         assert custom_paused.status_code == 200, custom_paused.text
         custom_paused_job = custom_paused.json()["job"]
+        assert custom_paused_job["paused_at"] is not None
         assert custom_paused_job["paused_reason"] == "Waiting for operator approval"
         assert (
             client.get(f"/api/jobs/{custom_paused_job['id']}", headers=HEADERS).json()["job"][
@@ -1753,12 +1754,11 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
             ]
             == "Waiting for operator approval"
         )
-        assert (
-            client.post(f"/api/jobs/{custom_paused_job['id']}/resume", headers=HEADERS).json()[
-                "job"
-            ]["paused_reason"]
-            is None
-        )
+        resumed_custom = client.post(
+            f"/api/jobs/{custom_paused_job['id']}/resume", headers=HEADERS
+        ).json()["job"]
+        assert resumed_custom["paused_reason"] is None
+        assert resumed_custom["paused_at"] is None
         assert (
             client.delete(f"/api/jobs/{custom_paused_job['id']}", headers=HEADERS).status_code
             == 200

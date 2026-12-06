@@ -6246,6 +6246,7 @@ def create_app(
             "deliver": deliver,
             "enabled": schedule["enabled"],
             "state": "scheduled" if schedule["enabled"] else "paused",
+            "paused_at": recurrence.get("paused_at"),
             "paused_reason": recurrence.get("paused_reason"),
             "repeat": {"times": repeat.get("times"), "completed": int(repeat.get("completed", 0))},
             "skill": selected_skills[0] if len(selected_skills) == 1 else None,
