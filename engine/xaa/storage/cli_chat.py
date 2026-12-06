@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
+from collections.abc import Iterator
 from typing import Any, Literal
 from uuid import uuid4
 
@@ -238,6 +239,32 @@ class CLIChatStore:
             }
             for record in records
         ]
+
+    def iter_session_export_messages(self, session_id: str) -> Iterator[dict[str, Any]]:
+        """Yield an owned text transcript in bounded batches for JSON export."""
+        self.validate_id(session_id)
+        with self.runs.connection() as connection:
+            exists = connection.execute(
+                "SELECT 1 FROM sessions AS s JOIN cli_chat_config AS c ON c.session_id=s.id "
+                "WHERE s.id=? AND s.channel='cli' AND s.account_id='local-user'",
+                (session_id,),
+            ).fetchone()
+            if exists is None:
+                return
+            cursor = connection.execute(
+                "SELECT id,session_id,role,content,created_at FROM messages "
+                "WHERE session_id=? ORDER BY sequence",
+                (session_id,),
+            )
+            while rows := cursor.fetchmany(500):
+                for row in rows:
+                    yield {
+                        "id": row["id"],
+                        "session_id": row["session_id"],
+                        "role": row["role"],
+                        "content": row["content"],
+                        "timestamp": row["created_at"],
+                    }
 
     def ensure_session(
         self,

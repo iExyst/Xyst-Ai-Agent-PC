@@ -2706,7 +2706,13 @@ def test_hermes_session_message_history_is_bounded_and_paginated(workspace_tmp_p
             "method": "GET",
             "path": "/api/sessions/{session_id}/messages",
         }
+        assert capabilities["features"]["native_session_export"] is True
+        assert capabilities["endpoints"]["session_export"] == {
+            "method": "GET",
+            "path": "/api/sessions/{session_id}/export",
+        }
         assert client.get(path, headers=HEADERS).status_code == 404
+        assert client.get("/api/sessions/history-session/export", headers=HEADERS).status_code == 404
         created = client.post(
             "/chat/sessions/history-session",
             headers=HEADERS,
@@ -2753,6 +2759,18 @@ def test_hermes_session_message_history_is_bounded_and_paginated(workspace_tmp_p
         assert newest_page["data"][0]["content"] == "second answer"
         assert client.get(f"{path}?limit=-1", headers=HEADERS).status_code == 400
         assert client.get(f"{path}?order=random", headers=HEADERS).status_code == 400
+        export_path = "/api/sessions/history-session/export"
+        assert client.get(export_path).status_code == 401
+        exported = client.get(export_path, headers=HEADERS)
+        assert exported.status_code == 200
+        assert exported.headers["content-type"].startswith("application/json")
+        assert exported.json()["id"] == "history-session"
+        assert [message["content"] for message in exported.json()["messages"]] == [
+            "first request",
+            "first answer",
+            "second request",
+            "second answer",
+        ]
 
 
 def test_hermes_session_fork_copies_a_local_transcript_independently(

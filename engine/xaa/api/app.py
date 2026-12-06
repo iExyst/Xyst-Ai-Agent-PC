@@ -11222,6 +11222,7 @@ def create_app(
                 "native_session_end_reason_update": True,
                 "native_session_sidebar_metadata_update": True,
                 "native_session_messages": True,
+                "native_session_export": True,
                 "provider_hosted_files": False,
                 "realtime_voice": False,
             },
@@ -11269,6 +11270,9 @@ def create_app(
                 ),
                 "session_messages": ApiCapabilityEndpoint(
                     method="GET", path="/api/sessions/{session_id}/messages"
+                ),
+                "session_export": ApiCapabilityEndpoint(
+                    method="GET", path="/api/sessions/{session_id}/export"
                 ),
                 "jobs_list": ApiCapabilityEndpoint(method="GET", path="/api/jobs"),
                 "jobs_create": ApiCapabilityEndpoint(method="POST", path="/api/jobs"),
@@ -11491,6 +11495,32 @@ def create_app(
                 "returned": len(messages),
             },
         }
+
+    @app.get("/api/sessions/{session_id}/export")
+    async def export_hermes_session(
+        session_id: str,
+        _: None = Depends(authenticate),
+    ) -> StreamingResponse:
+        try:
+            record = cli_chat_store.get_session_summary(session_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if record is None:
+            raise HTTPException(status_code=404, detail="Session not found.")
+        summary = hermes_session_summary(record)
+
+        def stream_export() -> Any:
+            yield json.dumps(summary, ensure_ascii=False, separators=(",", ":"))[:-1]
+            yield ',"messages":['
+            first = True
+            for message in cli_chat_store.iter_session_export_messages(session_id):
+                if not first:
+                    yield ","
+                yield json.dumps(message, ensure_ascii=False, separators=(",", ":"))
+                first = False
+            yield "]}"
+
+        return StreamingResponse(stream_export(), media_type="application/json")
 
     @app.delete("/api/sessions/{session_id}", response_model=dict[str, Any])
     async def delete_hermes_session(

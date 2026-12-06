@@ -11732,6 +11732,48 @@
         "summary": "Submit Hermes Session Chat"
       }
     },
+    "/api/sessions/{session_id}/export": {
+      "get": {
+        "operationId": "export_hermes_session_api_sessions__session_id__export_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Export Hermes Session"
+      }
+    },
     "/api/sessions/{session_id}/fork": {
       "post": {
         "operationId": "fork_hermes_session_api_sessions__session_id__fork_post",
