@@ -163,12 +163,19 @@ def test_hermes_job_exposes_latest_and_live_executions_separately(
     assert summaries["last_status"] == "error"
     assert summaries["last_error"] == "synthetic_failure"
     assert summaries["last_delivery_error"] == "Telegram rejected the request."
+    assert summaries["failure_streak"] == 1
+    assert summaries["last_failure"] == {
+        "at": summaries["last_run_at"],
+        "detail": "synthetic_failure",
+    }
     with TestClient(app) as client:
         record = client.get(f"/api/jobs/{failed_job['job_id']}", headers=HEADERS).json()["job"]
     assert record["last_run_at"] == summaries["last_run_at"]
     assert record["last_status"] == "error"
     assert record["last_error"] == "synthetic_failure"
     assert record["last_delivery_error"] == "Telegram rejected the request."
+    assert record["failure_streak"] == 1
+    assert record["last_failure"] == summaries["last_failure"]
 
     delivered_run, queued = schedules.trigger_now(failed_job["id"], "delivery-failed")
     assert delivered_run is not None and queued == "queued"
@@ -208,6 +215,8 @@ def test_hermes_job_exposes_latest_and_live_executions_separately(
     summaries = schedules.get_hermes_execution_summaries(failed_job["id"])
     assert summaries["last_status"] == "delivery_failed"
     assert summaries["last_delivery_error"] == "Telegram rejected the request."
+    assert summaries["failure_streak"] == 0
+    assert summaries["last_failure"]["detail"] == "synthetic_failure"
 
 
 class ScheduleProvider(LMStudioProvider):

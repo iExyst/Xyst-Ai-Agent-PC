@@ -523,6 +523,40 @@ class ScheduleStore:
                    ORDER BY e.completed_at DESC,e.id DESC LIMIT 1""",
                 (schedule_id,),
             ).fetchone()
+            failure_stats = connection.execute(
+                """WITH completed_runs AS (
+                       SELECT e.id,e.completed_at,r.state,
+                              (SELECT json_extract(re.payload,'$.reason')
+                               FROM run_events re
+                               WHERE re.run_id=r.id AND re.event_type='run.state_changed'
+                               AND json_extract(re.payload,'$.to')=r.state
+                               ORDER BY re.sequence DESC LIMIT 1) AS error
+                       FROM schedule_executions e JOIN runs r ON r.id=e.run_id
+                       WHERE e.schedule_id=? AND e.completed_at IS NOT NULL
+                   ), latest_reset AS (
+                       SELECT completed_at,id FROM completed_runs
+                       WHERE state IN ('completed','cancelled')
+                       ORDER BY completed_at DESC,id DESC LIMIT 1
+                   )
+                   SELECT
+                       (SELECT COUNT(*) FROM completed_runs failed
+                        WHERE failed.state IN ('failed','blocked')
+                        AND NOT EXISTS (
+                            SELECT 1 FROM latest_reset reset
+                            WHERE reset.completed_at>failed.completed_at
+                               OR (reset.completed_at=failed.completed_at AND reset.id>failed.id)
+                        )) AS failure_streak,
+                       (SELECT completed_at FROM completed_runs
+                        WHERE state IN ('failed','blocked')
+                        ORDER BY completed_at DESC,id DESC LIMIT 1) AS last_failure_at,
+                       (SELECT state FROM completed_runs
+                        WHERE state IN ('failed','blocked')
+                        ORDER BY completed_at DESC,id DESC LIMIT 1) AS last_failure_status,
+                       (SELECT error FROM completed_runs
+                        WHERE state IN ('failed','blocked')
+                        ORDER BY completed_at DESC,id DESC LIMIT 1) AS last_failure_error""",
+                (schedule_id,),
+            ).fetchone()
 
         def summary(row: sqlite3.Row) -> dict[str, Any]:
             run_state = row["run_state"]
@@ -562,6 +596,19 @@ class ScheduleStore:
         last_status: str | None = None
         last_error: str | None = None
         last_delivery_error: str | None = None
+        failure_streak = int(failure_stats["failure_streak"] or 0)
+        last_failure: dict[str, str] | None = None
+        if failure_stats["last_failure_at"] is not None:
+            failure_status = str(failure_stats["last_failure_status"])
+            failure_detail = failure_stats["last_failure_error"]
+            last_failure = {
+                "at": str(failure_stats["last_failure_at"]),
+                "detail": (
+                    failure_detail
+                    if isinstance(failure_detail, str) and failure_detail
+                    else failure_status or "run failed"
+                ),
+            }
         if last_run is not None:
             last_run_at = str(last_run["completed_at"] or last_run["updated_at"])
             run_state = str(last_run["state"])
@@ -587,6 +634,8 @@ class ScheduleStore:
             "last_status": last_status,
             "last_error": last_error,
             "last_delivery_error": last_delivery_error,
+            "failure_streak": failure_streak,
+            "last_failure": last_failure,
         }
 
     def update_job(self, job_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
