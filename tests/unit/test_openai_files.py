@@ -23,7 +23,9 @@ def test_openai_files_are_bounded_paged_and_deleted(workspace_tmp_path: Path) ->
         for index in range(3)
     ]
     first_page = files.list(limit=2, order="asc")
-    expected_ids = sorted(item["id"] for item in created)
+    expected_ids = [
+        item["id"] for item in sorted(created, key=lambda item: (item["created_at"], item["id"]))
+    ]
     assert first_page["has_more"] is True
     assert [item["id"] for item in first_page["data"]] == expected_ids[:2]
     second_page = files.list(after=first_page["last_id"], limit=2, order="asc")
