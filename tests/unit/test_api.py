@@ -3,16 +3,19 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import hmac
 import json
 import os
 import socket
 import sqlite3
+import ssl
 import threading
 import time
 import urllib.error
 import urllib.request
 import zipfile
 from collections.abc import AsyncIterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -686,6 +689,137 @@ def test_webhook_callback_is_sent_once_only_after_owner_accepts_candidate(worksp
     assert request.headers["X-XAA-Signature"] == sign_webhook(
         route_secret, timestamp, event_id, request.content
     )
+
+
+def test_webhook_callback_interoperates_with_verified_local_https_receiver(workspace_tmp_path):
+    route_secret = "fixture-route-secret-12345678901234567890"
+
+    class Credentials:
+        def get(self, profile="lm-studio"):
+            return route_secret if profile == "generic-webhook-route:alerts" else None
+
+    class Receiver(ThreadingHTTPServer):
+        daemon_threads = True
+
+        def __init__(self, address, handler):
+            super().__init__(address, handler)
+            self.received: list[tuple[dict[str, str], bytes, bool]] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers["Content-Length"])
+            body = self.rfile.read(length)
+            headers = {key.lower(): value for key, value in self.headers.items()}
+            timestamp = headers.get("x-xaa-timestamp", "")
+            event_id = headers.get("x-xaa-event-id", "")
+            expected = (
+                "sha256="
+                + hmac.new(
+                    route_secret.encode("utf-8"),
+                    timestamp.encode("ascii") + b"." + event_id.encode("ascii") + b"." + body,
+                    hashlib.sha256,
+                ).hexdigest()
+            )
+            valid_signature = hmac.compare_digest(headers.get("x-xaa-signature", ""), expected)
+            receiver.received.append((headers, body, valid_signature))
+            self.send_response(204 if valid_signature else 401)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, format, *args):
+            return
+
+    fixture_dir = Path(__file__).parents[1] / "fixtures" / "webhook-receiver"
+    server_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_context.load_cert_chain(
+        certfile=fixture_dir / "server-cert.pem",
+        keyfile=fixture_dir / "server-key.pem",
+    )
+    receiver = Receiver(("127.0.0.1", 0), Handler)
+    receiver.socket = server_context.wrap_socket(receiver.socket, server_side=True)
+    thread = threading.Thread(target=receiver.serve_forever, daemon=True)
+    callback_url = f"https://127.0.0.1:{receiver.server_port}/agent"
+    store = RunStore(workspace_tmp_path / "webhook-local-https.sqlite3")
+    run = store.create_run(
+        objective="Reply to approved webhook sender",
+        acceptance_criteria=["Provide a response"],
+        workspace=None,
+        mode="observe",
+        model="fixture/model",
+    )
+    run_id = str(run["id"])
+    lease = store.acquire_lease(run_id, "fixture-coordinator")
+    assert lease is not None
+    store.transition(run_id, RunState.PLANNING, owner=lease)
+    store.append_worker_event(
+        run_id,
+        lease,
+        "model.message",
+        {"message": {"role": "assistant", "content": "Approved response."}},
+    )
+    store.transition(run_id, RunState.RUNNING, owner=lease)
+    store.transition(run_id, RunState.VERIFYING, owner=lease)
+    store.release_lease(run_id, lease)
+    now = utc_now()
+    with store.connection() as connection:
+        connection.execute(
+            "INSERT INTO webhook_routes(id,name,callback_url,created_at) VALUES(?,?,?,?)",
+            ("alerts", "Alerts", callback_url, now),
+        )
+        connection.execute(
+            "INSERT INTO webhook_deliveries "
+            "(id,run_id,route_id,event_id,callback_url,state,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,'awaiting_review',?,?)",
+            ("delivery-local-https", run_id, "alerts", "event-local-https", callback_url, now, now),
+        )
+
+    transport = httpx.AsyncHTTPTransport(
+        verify=ssl.create_default_context(cafile=str(fixture_dir / "server-cert.pem"))
+    )
+    app = create_app(
+        FakeProvider(),
+        SecretStr(TOKEN),
+        store=store,
+        credential_store=Credentials(),
+        webhook_http_transport=transport,
+    )
+    headers = {"Authorization": f"Bearer {TOKEN}"}
+    thread.start()
+    try:
+        with TestClient(app) as client:
+            reviewed = client.post(
+                f"/runs/{run_id}/review",
+                headers=headers,
+                json={
+                    "decision": "accept",
+                    "expected_revision": store.get_run(run_id)["revision"],
+                    "rationale": "Reviewed the response and acceptance criterion.",
+                    "objective_confirmed": True,
+                    "confirmed_criteria": [0],
+                },
+            )
+            assert reviewed.status_code == 200, reviewed.text
+            delivery = client.get(f"/runs/{run_id}/webhook-delivery", headers=headers).json()
+            assert delivery["state"] == "sent"
+            assert delivery["response_status"] == 204
+    finally:
+        receiver.shutdown()
+        receiver.server_close()
+        thread.join(timeout=5)
+        asyncio.run(transport.aclose())
+
+    assert len(receiver.received) == 1
+    callback_headers, callback_bytes, valid_signature = receiver.received[0]
+    assert valid_signature is True
+    assert json.loads(callback_bytes) == {
+        "event_id": "event-local-https",
+        "run_id": run_id,
+        "text": "Approved response.",
+    }
+    timestamp = callback_headers["x-xaa-timestamp"]
+    event_id = callback_headers["x-xaa-event-id"]
+    assert event_id == "reply-" + hashlib.sha256(b"event-local-https").hexdigest()
+    assert abs(int(timestamp) - time.time()) <= 300
 
 
 @pytest.mark.parametrize(
