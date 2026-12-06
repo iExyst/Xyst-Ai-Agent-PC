@@ -11102,11 +11102,6 @@ def create_app(
 
     def hermes_session_summary(record: dict[str, Any]) -> dict[str, Any]:
         preview = record.get("preview")
-        messages = record.get("messages")
-        if isinstance(messages, list):
-            messages = cast(list[dict[str, Any]], messages)
-            if not preview and messages:
-                preview = messages[-1].get("content")
         message_count = record.get("message_count", 0)
         last_active = record["updated_at"]
         if isinstance(last_active, str):
@@ -11130,7 +11125,7 @@ def create_app(
         offset: int = Query(default=0, ge=0, le=1_000_000),
         _: None = Depends(authenticate),
     ) -> dict[str, Any]:
-        sessions = cli_chat_store.list_sessions(limit=limit + 1, offset=offset)
+        sessions = cli_chat_store.list_session_summaries(limit=limit + 1, offset=offset)
         return {
             "object": "list",
             "data": [hermes_session_summary(session) for session in sessions[:limit]],
@@ -11144,7 +11139,7 @@ def create_app(
         session_id: str, _: None = Depends(authenticate)
     ) -> dict[str, Any]:
         try:
-            record = cli_chat_store.get(session_id)
+            record = cli_chat_store.get_session_summary(session_id)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         if record is None:

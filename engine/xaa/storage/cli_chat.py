@@ -48,8 +48,7 @@ class CLIChatStore:
         self.validate_id(session_id)
         with self.runs.connection() as connection:
             row = connection.execute(
-                "SELECT s.id,s.title,s.channel,s.account_id,s.updated_at,c.model,c.workspace,c.mode, "
-                "(SELECT COUNT(*) FROM messages AS m WHERE m.session_id=s.id) AS message_count "
+                "SELECT s.id,s.title,s.channel,s.account_id,c.model,c.workspace,c.mode "
                 "FROM sessions AS s JOIN cli_chat_config AS c ON c.session_id=s.id "
                 "WHERE s.id=? AND s.channel='cli' AND s.account_id='local-user'",
                 (session_id,),
@@ -96,21 +95,33 @@ class CLIChatStore:
         return {
             "session_id": session_id,
             "title": row["title"],
-            "updated_at": row["updated_at"],
             "model": row["model"],
             "workspace": row["workspace"],
             "mode": row["mode"],
-            "message_count": row["message_count"],
             "messages": ordered_messages,
         }
 
-    def list_sessions(self, *, limit: int = 50, offset: int = 0) -> list[dict[str, Any]]:
+    def list_sessions(self, *, limit: int = 50) -> list[dict[str, Any]]:
         """List the most recently used local coordinator-backed chat sessions."""
-        if not 1 <= limit <= 101 or not 0 <= offset <= 1_000_000:
+        if not 1 <= limit <= 100:
             raise ValueError("Chat session page size must be 1–100.")
         with self.runs.connection() as connection:
             rows = connection.execute(
-                "SELECT s.id AS session_id,s.title,c.model,c.workspace,c.mode,s.updated_at, "
+                "SELECT s.id AS session_id,s.title,c.model,c.workspace,c.mode,s.updated_at "
+                "FROM sessions AS s JOIN cli_chat_config AS c ON c.session_id=s.id "
+                "WHERE s.channel='cli' AND s.account_id='local-user' "
+                "ORDER BY s.updated_at DESC,s.id LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def list_session_summaries(self, *, limit: int = 50, offset: int = 0) -> list[dict[str, Any]]:
+        """List bounded Hermes-facing summaries without changing the CLI record contract."""
+        if not 1 <= limit <= 101 or not 0 <= offset <= 1_000_000:
+            raise ValueError("Session page size must be 1–100 and offset 0–1,000,000.")
+        with self.runs.connection() as connection:
+            rows = connection.execute(
+                "SELECT s.id AS session_id,s.title,c.model,s.updated_at, "
                 "(SELECT COUNT(*) FROM messages AS m WHERE m.session_id=s.id) AS message_count, "
                 "(SELECT content FROM messages AS m WHERE m.session_id=s.id "
                 "ORDER BY sequence DESC LIMIT 1) AS preview "
@@ -120,6 +131,21 @@ class CLIChatStore:
                 (limit, offset),
             ).fetchall()
         return [dict(row) for row in rows]
+
+    def get_session_summary(self, session_id: str) -> dict[str, Any] | None:
+        """Return Hermes-facing metadata for one local chat without altering ``get``."""
+        self.validate_id(session_id)
+        with self.runs.connection() as connection:
+            row = connection.execute(
+                "SELECT s.id AS session_id,s.title,c.model,s.updated_at, "
+                "(SELECT COUNT(*) FROM messages AS m WHERE m.session_id=s.id) AS message_count, "
+                "(SELECT content FROM messages AS m WHERE m.session_id=s.id "
+                "ORDER BY sequence DESC LIMIT 1) AS preview "
+                "FROM sessions AS s JOIN cli_chat_config AS c ON c.session_id=s.id "
+                "WHERE s.id=? AND s.channel='cli' AND s.account_id='local-user'",
+                (session_id,),
+            ).fetchone()
+        return dict(row) if row is not None else None
 
     def ensure_session(
         self,
