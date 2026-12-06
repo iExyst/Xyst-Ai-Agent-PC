@@ -21,7 +21,7 @@ async def main() -> None:
     model = os.environ.get("LM_STUDIO_MODEL", "qwen3-0.6b")
     instance = None
     try:
-        instance = await provider.load_model(model)
+        instance = await provider.load_model(model, context_length=16384)
         run = store.create_run(
             objective="Call workspace_read_file with path evidence.txt, then report the exact verification code from that file.",
             acceptance_criteria=[
@@ -38,11 +38,20 @@ async def main() -> None:
             for event in events
             if event["event_type"] == "model.message"
         ]
-        final = messages[-1].get("content", "")
+        final = messages[-1].get("content", "") if messages else ""
         completed_tools = [event for event in events if event["event_type"] == "tool.completed"]
         saved = store.get_run(run["id"])
         passed = bool(
             saved and saved["state"] == "verifying" and completed_tools and expected in final
+        )
+        terminal_event = next(
+            (
+                event
+                for event in reversed(events)
+                if event["event_type"] == "run.state_changed"
+                and event["payload"].get("to") in {"blocked", "failed", "cancelled"}
+            ),
+            None,
         )
         report = {
             "passed": passed,
@@ -52,6 +61,7 @@ async def main() -> None:
             "candidate_answer": final,
             "completed_tool_calls": len(completed_tools),
             "run_state": saved["state"] if saved else None,
+            "failure_reason": terminal_event["payload"].get("reason") if terminal_event else None,
             "database": str(store.path.resolve()),
         }
         (workspace / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
