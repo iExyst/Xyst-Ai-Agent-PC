@@ -9168,7 +9168,28 @@ def create_app(
             headers={"Content-Disposition": f'attachment; filename="{artifact_id}.{extension}"'},
         )
 
-    @app.get("/runs/{run_id}/events/stream")
+    @app.get(
+        "/v1/runs/{run_id}/events",
+        response_model=None,
+        response_class=StreamingResponse,
+        responses={
+            200: {
+                "description": "Durable run events over server-sent events.",
+                "content": {"text/event-stream": {"schema": {"type": "string"}}},
+            }
+        },
+    )
+    @app.get(
+        "/runs/{run_id}/events/stream",
+        response_model=None,
+        response_class=StreamingResponse,
+        responses={
+            200: {
+                "description": "Durable run events over server-sent events.",
+                "content": {"text/event-stream": {"schema": {"type": "string"}}},
+            }
+        },
+    )
     async def stream_run_events(
         run_id: str,
         request: Request,

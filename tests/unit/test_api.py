@@ -2484,6 +2484,19 @@ def test_durable_event_stream_reconnects_from_last_event_id(workspace_tmp_path):
         assert "id: 2\nevent: run_event" in response.text
         assert "cancelled" in response.text
         assert "event: done" in response.text
+        compatible = client.get(
+            f"/v1/runs/{run_id}/events", headers={**headers, "Last-Event-ID": "1"}
+        )
+        assert compatible.status_code == 200
+        assert compatible.headers["content-type"].startswith("text/event-stream")
+        assert "id: 1\n" not in compatible.text
+        assert "id: 2\nevent: run_event" in compatible.text
+        assert "cancelled" in compatible.text
+        assert "event: done" in compatible.text
+        operation = client.get("/openapi.json").json()["paths"]["/v1/runs/{run_id}/events"]["get"]
+        assert operation["responses"]["200"]["content"]["text/event-stream"]["schema"] == {
+            "type": "string"
+        }
 
 
 def test_run_api_replays_durable_events_after_restart(workspace_tmp_path) -> None:

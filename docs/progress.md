@@ -1,3 +1,7 @@
+## Expose the Hermes durable run event stream path (2026-12-06)
+
+Added `GET /v1/runs/{run_id}/events` as an authenticated alias for X.A.A.'s existing durable SSE stream. It supports numeric `Last-Event-ID` reconnection and emits the same terminal `done` event as the native route; regression coverage confirms resumed IDs and cancellation completion. The focused regression passes, Ruff/format and strict Pyright pass, and the OpenAPI contract was regenerated. Exact-head hosted Windows source verification is pending; the running webhook HTTPS acceptance workflow is independent of these unpushed changes. No live model or microphone was used. `CHANNEL-API_SERVER` remains partial; overall completion remains approximately **74%**.
+
 ## Verify webhook replies over local HTTPS (2026-12-06)
 
 Added an end-to-end callback test using a real loopback HTTPS receiver and a test-only certificate trusted by the sender's HTTP transport. After owner acceptance, the receiver validates the actual TLS connection, JSON reply, stable callback event ID, timestamped HMAC signature, and 204 response; X.A.A. records the reply as sent. The focused webhook suite passes (**9 tests**), the integration case passes independently, Ruff and formatting pass, and strict Pyright on `engine/xaa` reports zero issues. The test uses no provider account, public receiver, model inference, or microphone. Public and third-party receiver interoperability remains open; exact-head Windows source verification is pending. Overall completion remains approximately **74%**.
