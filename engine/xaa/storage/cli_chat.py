@@ -121,7 +121,7 @@ class CLIChatStore:
             raise ValueError("Session page size must be 1–100 and offset 0–1,000,000.")
         with self.runs.connection() as connection:
             rows = connection.execute(
-                "SELECT s.id AS session_id,s.title,c.model,s.updated_at, "
+                "SELECT s.id AS session_id,s.parent_session_id,s.title,c.model,s.updated_at, "
                 "(SELECT COUNT(*) FROM messages AS m WHERE m.session_id=s.id) AS message_count, "
                 "(SELECT content FROM messages AS m WHERE m.session_id=s.id "
                 "ORDER BY sequence DESC LIMIT 1) AS preview "
@@ -137,7 +137,7 @@ class CLIChatStore:
         self.validate_id(session_id)
         with self.runs.connection() as connection:
             row = connection.execute(
-                "SELECT s.id AS session_id,s.title,c.model,s.updated_at, "
+                "SELECT s.id AS session_id,s.parent_session_id,s.title,c.model,s.updated_at, "
                 "(SELECT COUNT(*) FROM messages AS m WHERE m.session_id=s.id) AS message_count, "
                 "(SELECT content FROM messages AS m WHERE m.session_id=s.id "
                 "ORDER BY sequence DESC LIMIT 1) AS preview "
@@ -319,9 +319,9 @@ class CLIChatStore:
                     "Chat title must contain 1–80 characters and no control characters."
                 )
             connection.execute(
-                "INSERT INTO sessions(id,channel,account_id,title,created_at,updated_at) "
-                "VALUES(?,'cli','local-user',?,?,?)",
-                (fork_id, normalized_title, now, now),
+                "INSERT INTO sessions(id,parent_session_id,channel,account_id,title,created_at,updated_at) "
+                "VALUES(?,?,'cli','local-user',?,?,?)",
+                (fork_id, session_id, normalized_title, now, now),
             )
             connection.execute(
                 "INSERT INTO cli_chat_config(session_id,model,workspace,mode) VALUES(?,?,?,?)",

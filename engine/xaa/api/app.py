@@ -11154,7 +11154,7 @@ def create_app(
                 last_active = datetime.fromisoformat(last_active).timestamp()
             except ValueError:
                 pass
-        return {
+        summary = {
             "id": record["session_id"],
             "source": "xaa",
             "model": record["model"],
@@ -11163,6 +11163,10 @@ def create_app(
             "message_count": message_count,
             "preview": preview[:240] if isinstance(preview, str) else "",
         }
+        parent_session_id = record.get("parent_session_id")
+        if isinstance(parent_session_id, str):
+            summary["parent_session_id"] = parent_session_id
+        return summary
 
     @app.post("/api/sessions", response_model=dict[str, Any], status_code=201)
     async def create_hermes_session(

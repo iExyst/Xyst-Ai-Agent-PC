@@ -24,7 +24,7 @@ from xaa.runtime.states import ALLOWED_TRANSITIONS, RunState
 from xaa.storage.artifact_names import safe_upload_filename
 from xaa.storage.conversation_index import install_index
 
-DATABASE_SCHEMA_VERSION = 57
+DATABASE_SCHEMA_VERSION = 58
 
 
 def _is_normalized_relative_workspace_path(path: str) -> bool:
@@ -426,6 +426,7 @@ class RunStore:
                     ON openai_files(created_at DESC, id DESC);
                 CREATE TABLE IF NOT EXISTS sessions (
                     id TEXT PRIMARY KEY,
+                    parent_session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
                     channel TEXT NOT NULL,
                     account_id TEXT,
                     title TEXT,
@@ -1293,6 +1294,14 @@ class RunStore:
                 "updated_at=? WHERE state='pending'",
                 (utc_now(),),
             )
+            session_columns = {
+                row["name"] for row in connection.execute("PRAGMA table_info(sessions)")
+            }
+            if "parent_session_id" not in session_columns:
+                connection.execute(
+                    "ALTER TABLE sessions ADD COLUMN parent_session_id TEXT "
+                    "REFERENCES sessions(id) ON DELETE SET NULL"
+                )
             connection.execute(f"PRAGMA user_version={DATABASE_SCHEMA_VERSION}")
 
     @contextmanager

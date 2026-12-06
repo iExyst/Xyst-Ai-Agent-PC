@@ -2797,6 +2797,7 @@ def test_hermes_session_fork_copies_a_local_transcript_independently(
         assert fork.status_code == 201
         assert fork.json()["object"] == "hermes.session"
         assert fork.json()["session"]["id"] == "child-session"
+        assert fork.json()["session"]["parent_session_id"] == "source-session"
         assert fork.json()["session"]["model"] == "fixture/model"
         assert fork.json()["session"]["title"] == "Independent branch"
         assert fork.json()["session"]["message_count"] == 2
@@ -2821,6 +2822,12 @@ def test_hermes_session_fork_copies_a_local_transcript_independently(
         assert (
             client.get("/api/sessions/child-session", headers=HEADERS).json()["session"]["title"]
             == "Independent branch"
+        )
+        assert (
+            client.get("/api/sessions/child-session", headers=HEADERS).json()["session"][
+                "parent_session_id"
+            ]
+            == "source-session"
         )
         assert (
             client.post(fork_path, headers=HEADERS, json={"id": "source-session"}).status_code

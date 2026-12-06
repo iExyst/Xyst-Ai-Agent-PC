@@ -110,7 +110,7 @@ def test_schema_fifty_six_adds_webhook_delivery_reconciliation_without_losing_st
             "FROM webhook_deliveries WHERE run_id=?",
             (run_id,),
         ).fetchone()
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 57
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == DATABASE_SCHEMA_VERSION
         assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
     assert delivery["state"] == "unknown"
@@ -118,6 +118,30 @@ def test_schema_fifty_six_adds_webhook_delivery_reconciliation_without_losing_st
     assert delivery["payload_sha256"] == saved_digest
     assert delivery["resolution"] is None
     assert delivery["resolved_at"] is None
+
+
+def test_schema_fifty_seven_adds_session_parent_link_without_losing_sessions(workspace_tmp_path):
+    database = workspace_tmp_path / "schema-fifty-seven-session-parent.sqlite3"
+    store = RunStore(database)
+    now = utc_now()
+    with store.connection() as connection:
+        connection.execute(
+            "INSERT INTO sessions(id,channel,account_id,title,created_at,updated_at) "
+            "VALUES('legacy-session','cli','local-user','Legacy',?,?)",
+            (now, now),
+        )
+        connection.execute("ALTER TABLE sessions DROP COLUMN parent_session_id")
+        connection.execute("PRAGMA user_version=57")
+
+    migrated = RunStore(database)
+    with migrated.connection() as connection:
+        session = connection.execute(
+            "SELECT id,title,parent_session_id FROM sessions WHERE id='legacy-session'"
+        ).fetchone()
+        assert tuple(session) == ("legacy-session", "Legacy", None)
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == DATABASE_SCHEMA_VERSION
+        assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
 
 
 def test_pending_webhook_retry_recovers_to_unknown_after_process_restart(workspace_tmp_path):
