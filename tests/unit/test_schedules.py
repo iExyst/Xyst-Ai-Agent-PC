@@ -140,6 +140,14 @@ def test_hermes_job_exposes_latest_and_live_executions_separately(
     assert summaries["latest_execution"]["status"] == "failed"
     assert summaries["latest_execution"]["error"] == "synthetic_failure"
     assert summaries["latest_execution"]["delivery_outcome"] == "unknown"
+    assert summaries["last_run_at"] is not None
+    assert summaries["last_status"] == "error"
+    assert summaries["last_error"] == "synthetic_failure"
+    with TestClient(app) as client:
+        record = client.get(f"/api/jobs/{failed_job['job_id']}", headers=HEADERS).json()["job"]
+    assert record["last_run_at"] == summaries["last_run_at"]
+    assert record["last_status"] == "error"
+    assert record["last_error"] == "synthetic_failure"
 
 
 class ScheduleProvider(LMStudioProvider):
