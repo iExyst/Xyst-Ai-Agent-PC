@@ -2905,6 +2905,53 @@
         "title": "HermesJobRunRequest",
         "type": "object"
       },
+      "HermesRunStatusResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "object": {
+            "const": "hermes.run",
+            "default": "hermes.run",
+            "title": "Object",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "status",
+          "model",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "HermesRunStatusResponse",
+        "type": "object"
+      },
       "HermesRunSubmitRequest": {
         "additionalProperties": false,
         "description": "Supported text-only subset of the pinned Hermes native run request.",
@@ -21873,9 +21920,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Compat Run V1 Runs  Run Id  Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/HermesRunStatusResponse"
                 }
               }
             },

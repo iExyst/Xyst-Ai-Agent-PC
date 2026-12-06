@@ -386,6 +386,22 @@ class HermesRunSubmitResponse(BaseModel):
     replayed: bool
 
 
+class HermesRunStatusResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    object: Literal["hermes.run"] = "hermes.run"
+    run_id: str
+    status: str
+    model: str | None
+    created_at: str
+    updated_at: str
+
+
+def hermes_run_status(state: str) -> str:
+    """Map coordinator progress phases to the pinned Hermes run status vocabulary."""
+    return "running" if state in {"planning", "running", "verifying"} else state
+
+
 def validate_attachment_filenames(payload: CreateRunRequest) -> None:
     """Reject display names that are not tied to their uploaded payload."""
     if payload.image_filename is not None and payload.image is None:
@@ -11022,12 +11038,20 @@ def create_app(
             },
         )
 
-    @app.get("/v1/runs/{run_id}")
-    async def get_compat_run(run_id: str, _: None = Depends(authenticate)) -> dict[str, Any]:
+    @app.get("/v1/runs/{run_id}", response_model=HermesRunStatusResponse)
+    async def get_compat_run(
+        run_id: str, _: None = Depends(authenticate)
+    ) -> HermesRunStatusResponse:
         record = run_store.get_run(run_id)
         if record is None:
             raise HTTPException(status_code=404, detail="Run not found.")
-        return {"id": run_id, "object": "agent.run", "status": record["state"]}
+        return HermesRunStatusResponse(
+            run_id=run_id,
+            status=hermes_run_status(record["state"]),
+            model=record["model"],
+            created_at=record["created_at"],
+            updated_at=record["updated_at"],
+        )
 
     @app.delete("/v1/runs/{run_id}")
     async def cancel_compat_run(run_id: str, _: None = Depends(authenticate)) -> dict[str, Any]:
@@ -11126,7 +11150,7 @@ def create_app(
         if replayed and record["model"] and record["state"] == RunState.QUEUED.value:
             supervisor.submit(record["id"])
         return HermesRunSubmitResponse(
-            run_id=record["id"], status=record["state"], replayed=replayed
+            run_id=record["id"], status=hermes_run_status(record["state"]), replayed=replayed
         )
 
     return app

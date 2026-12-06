@@ -4294,6 +4294,25 @@ export interface components {
             /** Prompt */
             prompt?: string | null;
         };
+        /** HermesRunStatusResponse */
+        HermesRunStatusResponse: {
+            /** Created At */
+            created_at: string;
+            /** Model */
+            model: string | null;
+            /**
+             * Object
+             * @default hermes.run
+             * @constant
+             */
+            object: "hermes.run";
+            /** Run Id */
+            run_id: string;
+            /** Status */
+            status: string;
+            /** Updated At */
+            updated_at: string;
+        };
         /**
          * HermesRunSubmitRequest
          * @description Supported text-only subset of the pinned Hermes native run request.
@@ -14003,9 +14022,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["HermesRunStatusResponse"];
                 };
             };
             /** @description Validation Error */

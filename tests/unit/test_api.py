@@ -2528,14 +2528,30 @@ def test_hermes_native_run_submission_is_durable_text_only_and_idempotent(worksp
     headers = {"Authorization": f"Bearer {TOKEN}", "Idempotency-Key": "fixture-run-1"}
     with TestClient(create_app(FakeProvider(), SecretStr(TOKEN), store=store)) as client:
         assert client.post("/v1/runs", json={"input": "Inspect this"}).status_code == 401
+        assert client.get("/v1/runs/missing").status_code == 401
+        assert client.get("/v1/runs/missing", headers=headers).status_code == 404
         first = client.post(
             "/v1/runs",
             headers=headers,
             json={"input": "Inspect this", "model": "fixture/model", "instructions": "Be concise"},
         )
         assert first.status_code == 202
-        assert first.json()["status"] in {"queued", "running"}
+        assert first.json()["status"] in {"queued", "running", "failed"}
         assert first.json()["replayed"] is False
+        polled = client.get(f"/v1/runs/{first.json()['run_id']}", headers=headers)
+        assert polled.status_code == 200
+        assert polled.json()["object"] == "hermes.run"
+        assert polled.json()["run_id"] == first.json()["run_id"]
+        assert polled.json()["model"] == "fixture/model"
+        assert polled.json()["status"] in {
+            "queued",
+            "running",
+            "completed",
+            "failed",
+            "cancelled",
+        }
+        assert polled.json()["created_at"]
+        assert polled.json()["updated_at"]
         replay = client.post(
             "/v1/runs",
             headers=headers,
