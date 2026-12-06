@@ -235,6 +235,44 @@ class CLIChatStore:
             raise RuntimeError("Chat session disappeared after it was opened.")
         return result
 
+    def create_session(
+        self, session_id: str, *, model: str, title: str | None = None
+    ) -> dict[str, Any]:
+        """Atomically create an empty Observe-mode local API session."""
+        self.validate_id(session_id)
+        self._validate_settings(model, None, "observe")
+        normalized_title = (title if title is not None else session_id).strip()
+        if (
+            not normalized_title
+            or len(normalized_title) > 80
+            or any(
+                unicodedata.category(character) in {"Cc", "Cs"} for character in normalized_title
+            )
+        ):
+            raise ValueError("Chat title must contain 1–80 characters and no control characters.")
+        now = utc_now()
+        with self.runs.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            existing = connection.execute(
+                "SELECT 1 FROM sessions WHERE id=?", (session_id,)
+            ).fetchone()
+            if existing is not None:
+                raise ValueError("Session already exists.")
+            connection.execute(
+                "INSERT INTO sessions(id,channel,account_id,title,created_at,updated_at) "
+                "VALUES(?,'cli','local-user',?,?,?)",
+                (session_id, normalized_title, now, now),
+            )
+            connection.execute(
+                "INSERT INTO cli_chat_config(session_id,model,workspace,mode) "
+                "VALUES(?,?,NULL,'observe')",
+                (session_id, model),
+            )
+        record = self.get_session_summary(session_id)
+        if record is None:
+            raise RuntimeError("New chat session disappeared after it was created.")
+        return record
+
     def rename(self, session_id: str, title: str) -> bool:
         """Change only the display title of an owned local chat session."""
         self.validate_id(session_id)

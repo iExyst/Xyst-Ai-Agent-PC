@@ -2559,7 +2559,7 @@ def test_hermes_session_list_get_and_delete_are_authenticated(workspace_tmp_path
         )
         capabilities = client.get("/v1/capabilities", headers=HEADERS).json()
         assert capabilities["features"]["native_session_list"] is True
-        assert capabilities["features"]["native_session_create"] is False
+        assert capabilities["features"]["native_session_create"] is True
         assert capabilities["features"]["native_session_title_update"] is True
         created = client.post(
             "/chat/sessions/parity-session",
@@ -2636,6 +2636,57 @@ def test_hermes_session_list_get_and_delete_are_authenticated(workspace_tmp_path
             "deleted": True,
         }
         assert client.get("/api/sessions/parity-session", headers=HEADERS).status_code == 404
+
+
+def test_hermes_session_create_is_authenticated_and_model_scoped(workspace_tmp_path: Path) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-hermes-session-create.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    with TestClient(app) as client:
+        assert client.post("/api/sessions", json={"id": "created"}).status_code == 401
+        capabilities = client.get("/v1/capabilities", headers=HEADERS).json()
+        assert capabilities["features"]["native_session_create"] is True
+        assert capabilities["endpoints"]["sessions_create"] == {
+            "method": "POST",
+            "path": "/api/sessions",
+        }
+        missing_default = client.post("/api/sessions", headers=HEADERS, json={"id": "created"})
+        assert missing_default.status_code == 409
+        created = client.post(
+            "/api/sessions",
+            headers=HEADERS,
+            json={"id": "created", "model": "fixture/model", "title": "A saved chat"},
+        )
+        assert created.status_code == 201
+        assert created.json() == {
+            "object": "hermes.session",
+            "session": {
+                "id": "created",
+                "source": "xaa",
+                "model": "fixture/model",
+                "title": "A saved chat",
+                "last_active": created.json()["session"]["last_active"],
+                "message_count": 0,
+                "preview": "",
+            },
+        }
+        assert (
+            client.post(
+                "/api/sessions",
+                headers=HEADERS,
+                json={"session_id": "created", "model": "fixture/model"},
+            ).status_code
+            == 409
+        )
+        assert (
+            client.post(
+                "/api/sessions", headers=HEADERS, json={"model": "missing/model"}
+            ).status_code
+            == 409
+        )
+        generated = client.post("/api/sessions", headers=HEADERS, json={"model": "fixture/model"})
+        assert generated.status_code == 201
+        assert generated.json()["session"]["id"].startswith("api_")
+        assert generated.json()["session"]["title"] == generated.json()["session"]["id"]
 
 
 def test_hermes_session_message_history_is_bounded_and_paginated(workspace_tmp_path: Path) -> None:

@@ -131,7 +131,8 @@ export interface paths {
         /** List Hermes Sessions */
         get: operations["list_hermes_sessions_api_sessions_get"];
         put?: never;
-        post?: never;
+        /** Create Hermes Session */
+        post: operations["create_hermes_session_api_sessions_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4395,6 +4396,20 @@ export interface components {
             /** Status */
             status: string;
         };
+        /**
+         * HermesSessionCreateRequest
+         * @description Supported empty-session subset of Hermes session creation.
+         */
+        HermesSessionCreateRequest: {
+            /** Id */
+            id?: string | null;
+            /** Model */
+            model?: string | null;
+            /** Session Id */
+            session_id?: string | null;
+            /** Title */
+            title?: string | null;
+        };
         /** InstalledDistribution */
         InstalledDistribution: {
             /** Name */
@@ -7160,6 +7175,41 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_hermes_session_api_sessions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HermesSessionCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
                 headers: {
                     [name: string]: unknown;
                 };

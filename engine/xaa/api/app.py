@@ -383,6 +383,23 @@ class HermesRunSubmitRequest(BaseModel):
     session_id: StrictStr | None = Field(default=None, min_length=1, max_length=64)
 
 
+class HermesSessionCreateRequest(BaseModel):
+    """Supported empty-session subset of Hermes session creation."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    id: StrictStr | None = Field(default=None, min_length=1, max_length=64)
+    session_id: StrictStr | None = Field(default=None, min_length=1, max_length=64)
+    model: StrictStr | None = Field(default=None, min_length=1, max_length=256)
+    title: StrictStr | None = Field(default=None, min_length=1, max_length=80)
+
+    @model_validator(mode="after")
+    def validate_identifier_aliases(self) -> HermesSessionCreateRequest:
+        if self.id is not None and self.session_id is not None:
+            raise ValueError("Provide either id or session_id, not both.")
+        return self
+
+
 class HermesRunSubmitResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -11066,7 +11083,7 @@ def create_app(
                 "native_session_list": True,
                 "native_session_get": True,
                 "native_session_delete": True,
-                "native_session_create": False,
+                "native_session_create": True,
                 "native_session_update": False,
                 "native_session_title_update": True,
                 "native_session_messages": True,
@@ -11090,6 +11107,7 @@ def create_app(
                 "run_events": ApiCapabilityEndpoint(method="GET", path="/v1/runs/{run_id}/events"),
                 "run_create": ApiCapabilityEndpoint(method="POST", path="/v1/runs"),
                 "sessions_list": ApiCapabilityEndpoint(method="GET", path="/api/sessions"),
+                "sessions_create": ApiCapabilityEndpoint(method="POST", path="/api/sessions"),
                 "session_get": ApiCapabilityEndpoint(
                     method="GET", path="/api/sessions/{session_id}"
                 ),
@@ -11125,6 +11143,47 @@ def create_app(
             "message_count": message_count,
             "preview": preview[:240] if isinstance(preview, str) else "",
         }
+
+    @app.post("/api/sessions", response_model=dict[str, Any], status_code=201)
+    async def create_hermes_session(
+        payload: HermesSessionCreateRequest, _: None = Depends(authenticate)
+    ) -> dict[str, Any]:
+        session_id = payload.id or payload.session_id or f"api_{uuid4().hex[:24]}"
+        try:
+            cli_chat_store.validate_id(session_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        try:
+            models = await provider.models()
+        except (ProviderError, httpx.HTTPError) as exc:
+            raise HTTPException(
+                status_code=503, detail="Configured model catalog is unavailable."
+            ) from exc
+        selected_model = payload.model
+        if selected_model is None:
+            with run_store.connection() as connection:
+                configured = connection.execute(
+                    "SELECT selected_model FROM provider_profiles "
+                    "WHERE selected_model IS NOT NULL LIMIT 1"
+                ).fetchone()
+            selected_model = str(configured["selected_model"]) if configured is not None else None
+            if selected_model is None:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Provide a model or select a default model in X.A.A.",
+                )
+        if selected_model not in {model.id for model in models}:
+            raise HTTPException(
+                status_code=409, detail="Selected model is not currently available."
+            )
+        try:
+            record = cli_chat_store.create_session(
+                session_id, model=selected_model, title=payload.title
+            )
+        except ValueError as exc:
+            status_code = 409 if str(exc) == "Session already exists." else 422
+            raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+        return {"object": "hermes.session", "session": hermes_session_summary(record)}
 
     @app.get("/api/sessions", response_model=dict[str, Any])
     async def list_hermes_sessions(
