@@ -2522,6 +2522,26 @@ def test_api_capabilities_reports_supported_and_deferred_routes(workspace_tmp_pa
             assert endpoint["method"].lower() in openapi_paths[endpoint["path"]]
 
 
+def test_hermes_run_stop_alias_cancels_durable_run(workspace_tmp_path):
+    headers = {"Authorization": f"Bearer {TOKEN}"}
+    with TestClient(
+        create_app(
+            FakeProvider(), SecretStr(TOKEN), store=RunStore(workspace_tmp_path / "stop.sqlite3")
+        )
+    ) as client:
+        assert client.post("/v1/runs/missing/stop", headers=headers).status_code == 404
+        assert client.post("/v1/runs/missing/stop").status_code == 401
+        created = client.post("/runs", headers=headers, json={"objective": "Observe"})
+        run_id = created.json()["id"]
+        stopped = client.post(f"/v1/runs/{run_id}/stop", headers=headers)
+        assert stopped.status_code == 200
+        assert stopped.json() == {"run_id": run_id, "status": "cancelled"}
+        assert client.get(f"/runs/{run_id}", headers=headers).json()["state"] == "cancelled"
+        assert (
+            client.post(f"/v1/runs/{run_id}/stop", headers=headers).json()["status"] == "cancelled"
+        )
+
+
 def test_run_api_replays_durable_events_after_restart(workspace_tmp_path) -> None:
     database = workspace_tmp_path / "api.sqlite3"
     headers = {"Authorization": f"Bearer {TOKEN}"}

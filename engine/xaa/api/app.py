@@ -10971,6 +10971,7 @@ def create_app(
                 "run_status": True,
                 "run_events_sse": True,
                 "run_cancellation": True,
+                "run_stop": True,
                 "scheduled_jobs": True,
                 "native_run_submission": False,
                 "native_run_approval": False,
@@ -10992,6 +10993,7 @@ def create_app(
                 ),
                 "run_status": ApiCapabilityEndpoint(method="GET", path="/v1/runs/{run_id}"),
                 "run_cancel": ApiCapabilityEndpoint(method="DELETE", path="/v1/runs/{run_id}"),
+                "run_stop": ApiCapabilityEndpoint(method="POST", path="/v1/runs/{run_id}/stop"),
                 "run_events": ApiCapabilityEndpoint(method="GET", path="/v1/runs/{run_id}/events"),
                 "jobs_list": ApiCapabilityEndpoint(method="GET", path="/api/jobs"),
                 "jobs_create": ApiCapabilityEndpoint(method="POST", path="/api/jobs"),
@@ -11009,5 +11011,10 @@ def create_app(
     async def cancel_compat_run(run_id: str, _: None = Depends(authenticate)) -> dict[str, Any]:
         record = await cancel_run(run_id, None)
         return {"id": run_id, "object": "agent.run", "status": record["state"]}
+
+    @app.post("/v1/runs/{run_id}/stop", response_model=dict[str, str])
+    async def stop_compat_run(run_id: str, _: None = Depends(authenticate)) -> dict[str, str]:
+        record = await cancel_run(run_id, None)
+        return {"run_id": run_id, "status": record["state"]}
 
     return app

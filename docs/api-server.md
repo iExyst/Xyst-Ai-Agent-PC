@@ -43,7 +43,7 @@ The Responses request `temperature` field accepts values from 0 to 2 and `top_p`
 
 `GET /v1/capabilities` returns the authenticated X.A.A. feature and endpoint inventory. Its support flags distinguish implemented OpenAI-compatible routes and local services from deferred Hermes-native run submission, approval/steering, and session APIs. Query `GET /v1/models` for the configured model inventory.
 
-When a candidate is awaiting independent owner review, the response includes `xaa.status: "verifying"` and `xaa.candidate_requires_owner_review: true`. This is not an accepted or verified result. `GET /v1/runs/{run_id}` reports the current coordinator state, `DELETE /v1/runs/{run_id}` requests cancellation, and `GET /v1/runs/{run_id}/events` streams durable run events as server-sent events. The stream resumes after the numeric `Last-Event-ID` header and emits a terminal `done` event. These routes require the same bearer token.
+When a candidate is awaiting independent owner review, the response includes `xaa.status: "verifying"` and `xaa.candidate_requires_owner_review: true`. This is not an accepted or verified result. `GET /v1/runs/{run_id}` reports the current coordinator state, `DELETE /v1/runs/{run_id}` and `POST /v1/runs/{run_id}/stop` request cancellation, and `GET /v1/runs/{run_id}/events` streams durable run events as server-sent events. The stream resumes after the numeric `Last-Event-ID` header and emits a terminal `done` event. X.A.A. completes its durable cancellation before returning the stop response, which includes the terminal status. These routes require the same bearer token.
 
 ## Parity limits
 
