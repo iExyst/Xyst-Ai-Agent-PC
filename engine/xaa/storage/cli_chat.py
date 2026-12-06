@@ -131,12 +131,18 @@ class CLIChatStore:
         title: str | None = None,
         include_hidden: bool = False,
         archived: str = "exclude",
+        min_messages: int = 0,
+        order: str = "created",
     ) -> list[dict[str, Any]]:
         """List bounded Hermes-facing summaries without changing the CLI record contract."""
         if not 1 <= limit <= 101 or not 0 <= offset <= 1_000_000:
             raise ValueError("Session page size must be 1–100 and offset 0–1,000,000.")
         if archived not in {"exclude", "only", "include"}:
             raise ValueError("archived must be one of: exclude, only, include")
+        if min_messages < 0:
+            raise ValueError("min_messages must be non-negative")
+        if order not in {"created", "recent"}:
+            raise ValueError("order must be one of: created, recent")
         filters = [
             "s.channel='cli'",
             "s.account_id='local-user'",
@@ -149,9 +155,15 @@ class CLIChatStore:
         if title is not None:
             filters.append("s.title=?")
             parameters.append(title)
+        if min_messages:
+            filters.append(
+                "(SELECT COUNT(*) FROM messages AS counted WHERE counted.session_id=s.id)>=?"
+            )
+            parameters.append(min_messages)
         if title is None or not include_hidden:
             filters.append("s.hidden=0")
         parameters.extend((limit, offset))
+        order_column = "s.created_at" if order == "created" else "s.updated_at"
         with self.runs.connection() as connection:
             rows = connection.execute(
                 "SELECT s.id AS session_id,s.parent_session_id,s.ended_at,s.end_reason,"
@@ -163,7 +175,7 @@ class CLIChatStore:
                 "FROM sessions AS s JOIN cli_chat_config AS c ON c.session_id=s.id "
                 "WHERE "
                 + " AND ".join(filters)
-                + " ORDER BY s.updated_at DESC,s.id LIMIT ? OFFSET ?",
+                + f" ORDER BY {order_column} DESC,s.id LIMIT ? OFFSET ?",
                 parameters,
             ).fetchall()
         return [dict(row) for row in rows]

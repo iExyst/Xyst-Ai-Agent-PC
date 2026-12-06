@@ -11425,6 +11425,27 @@
               "title": "Archived",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "min_messages",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Min Messages",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "default": "created",
+              "title": "Order",
+              "type": "string"
+            }
           }
         ],
         "responses": {

@@ -7341,6 +7341,8 @@ export interface operations {
                 title?: string | null;
                 include_hidden?: boolean;
                 archived?: string;
+                min_messages?: number;
+                order?: string;
             };
             header?: never;
             path?: never;

@@ -3165,6 +3165,15 @@ def test_hermes_session_metadata_can_close_an_idle_session_atomically(
                 "data"
             ]
         ] == ["metadata-session"]
+        assert [
+            session["id"]
+            for session in client.get("/api/sessions?min_messages=1", headers=HEADERS).json()[
+                "data"
+            ]
+        ] == []
+        assert client.get("/api/sessions?min_messages=-1", headers=HEADERS).status_code == 422
+        assert client.get("/api/sessions?order=invalid", headers=HEADERS).status_code == 400
+        assert client.get("/api/sessions?order=recent", headers=HEADERS).status_code == 200
         client.patch(path, headers=HEADERS, json={"archived": False})
         unpinned = client.patch(
             path,
