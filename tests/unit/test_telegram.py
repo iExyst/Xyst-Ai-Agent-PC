@@ -660,7 +660,19 @@ def test_scheduled_delivery_reconciliation_is_scoped_audited_and_bounded(
     channel, schedule_id = queued_scheduled_delivery(runs)
     delivery = channel.claim_schedule_delivery(IDENTITY.account_id)
     assert delivery is not None
-    channel.finish_schedule_delivery(delivery["execution_id"], state="unknown")
+    channel.finish_schedule_delivery(
+        delivery["execution_id"],
+        state="unknown",
+        delivery_error="Telegram delivery outcome is unknown.",
+    )
+    with runs.connection() as connection:
+        assert (
+            connection.execute(
+                "SELECT delivery_error FROM schedule_deliveries WHERE execution_id=?",
+                (delivery["execution_id"],),
+            ).fetchone()["delivery_error"]
+            == "Telegram delivery outcome is unknown."
+        )
     schedule_store = ScheduleStore(runs)
     schedule = schedule_store.get(schedule_id)
     assert schedule is not None
@@ -708,6 +720,14 @@ def test_scheduled_delivery_reconciliation_is_scoped_audited_and_bounded(
         schedule_store.reconcile_delivery(schedule_id, execution_id, "42", "delivered")
         == "resolved"
     )
+    with runs.connection() as connection:
+        assert (
+            connection.execute(
+                "SELECT delivery_error FROM schedule_deliveries WHERE execution_id=?",
+                (execution_id,),
+            ).fetchone()["delivery_error"]
+            is None
+        )
 
 
 def test_service_cycle_reconciles_interrupted_scheduled_http_send_after_restart(

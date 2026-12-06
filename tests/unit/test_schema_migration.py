@@ -45,6 +45,68 @@ def test_schema_fifty_two_adds_local_files_table_without_losing_history(workspac
     assert stored is not None and stored[1] == b"migration test"
 
 
+def test_schema_adds_schedule_delivery_error_without_losing_outbox(workspace_tmp_path):
+    database = workspace_tmp_path / "schedule-delivery-error.sqlite3"
+    store = RunStore(database)
+    schedule = ScheduleStore(store).create(
+        name="Delivery error migration",
+        job_id="d1e2f3a4b5c6",
+        objective="Keep delivery diagnostics across migration.",
+        acceptance_criteria=[],
+        workspace=None,
+        model=None,
+        start_at=parse_local_time("2030-01-01T12:00:00"),
+        frequency="daily",
+        schedule_display="daily at 12:00",
+        timezone="UTC",
+        missed_run_policy="skip",
+        max_iterations=2,
+        max_seconds=60,
+    )
+    execution_id = "delivery-migration-execution"
+    now = utc_now()
+    with store.connection() as connection:
+        connection.execute(
+            "INSERT INTO schedule_executions "
+            "(id,schedule_id,occurrence_id,run_id,state,delivery_evidence,created_at,completed_at) "
+            "VALUES (?,?,?,NULL,'failed','failed',?,?)",
+            (execution_id, schedule["id"], "delivery-migration-occurrence", now, now),
+        )
+        connection.execute(
+            "INSERT INTO schedule_deliveries "
+            "(execution_id,account_id,external_identity,chat_id,state,delivery_error,created_at,updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            (
+                execution_id,
+                "telegram:fixture",
+                "fixture-user",
+                "fixture-chat",
+                "failed",
+                "Telegram rejected the request.",
+                now,
+                now,
+            ),
+        )
+        connection.execute("ALTER TABLE schedule_deliveries DROP COLUMN delivery_error")
+        connection.execute("PRAGMA user_version=53")
+
+    migrated = RunStore(database)
+    with migrated.connection() as connection:
+        columns = {
+            row["name"] for row in connection.execute("PRAGMA table_info(schedule_deliveries)")
+        }
+        delivery = connection.execute(
+            "SELECT state,external_identity FROM schedule_deliveries WHERE execution_id=?",
+            (execution_id,),
+        ).fetchone()
+        assert "delivery_error" in columns
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == DATABASE_SCHEMA_VERSION
+        assert delivery["state"] == "failed"
+        assert delivery["external_identity"] == "fixture-user"
+        assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
 def test_schema_forty_eight_adds_ntfy_delivery_journal_without_data_loss(workspace_tmp_path):
     database = workspace_tmp_path / "schema-forty-eight-ntfy.sqlite3"
     store = RunStore(database)

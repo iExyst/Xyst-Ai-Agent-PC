@@ -112,7 +112,19 @@ def test_scheduled_email_uses_allowlisted_binding_and_unknown_requires_reconcili
     assert delivery is not None
     assert delivery["sender"] == "owner@example.test"
     assert delivery["body"] == "Scheduled report complete."
-    email.finish_schedule_delivery(delivery["execution_id"], "unknown")
+    email.finish_schedule_delivery(
+        delivery["execution_id"],
+        "unknown",
+        delivery_error="Email delivery outcome is unknown.",
+    )
+    with runs.connection() as connection:
+        assert (
+            connection.execute(
+                "SELECT delivery_error FROM schedule_deliveries WHERE execution_id=?",
+                (delivery["execution_id"],),
+            ).fetchone()["delivery_error"]
+            == "Email delivery outcome is unknown."
+        )
     assert email.claim_schedule_delivery(mailbox_id, config.allowed_senders) is None
     assert email.reconcile_abandoned_schedule_sends() == 0
     assert (

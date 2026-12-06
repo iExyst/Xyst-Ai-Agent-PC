@@ -983,8 +983,12 @@ class TelegramStore:
                         break
                 if text is None:
                     connection.execute(
-                        "UPDATE schedule_deliveries SET state='failed',updated_at=? WHERE execution_id=? AND state='pending'",
-                        (utc_now(), row["execution_id"]),
+                        "UPDATE schedule_deliveries SET state='failed',delivery_error=?,updated_at=? WHERE execution_id=? AND state='pending'",
+                        (
+                            "No assistant response was available for scheduled delivery.",
+                            utc_now(),
+                            row["execution_id"],
+                        ),
                     )
                     connection.execute(
                         "UPDATE schedule_executions SET delivery_evidence='failed' WHERE id=?",
@@ -1016,6 +1020,7 @@ class TelegramStore:
         state: str,
         message_id: int | None = None,
         retry_after_seconds: int | None = None,
+        delivery_error: str | None = None,
         now: datetime | None = None,
     ) -> None:
         if state not in {"sent", "failed", "unknown"}:
@@ -1052,8 +1057,14 @@ class TelegramStore:
                 )
                 return
             changed = connection.execute(
-                "UPDATE schedule_deliveries SET state=?,message_id=?,next_attempt_at=NULL,updated_at=? WHERE execution_id=? AND state='sending'",
-                (state, message_id, utc_now(), execution_id),
+                "UPDATE schedule_deliveries SET state=?,message_id=?,delivery_error=?,next_attempt_at=NULL,updated_at=? WHERE execution_id=? AND state='sending'",
+                (
+                    state,
+                    message_id,
+                    delivery_error[:500] if delivery_error else None,
+                    utc_now(),
+                    execution_id,
+                ),
             ).rowcount
             if changed == 1:
                 connection.execute(
@@ -1072,7 +1083,7 @@ class TelegramStore:
                 "SELECT execution_id FROM schedule_deliveries WHERE state='sending'"
             ).fetchall()
             connection.execute(
-                "UPDATE schedule_deliveries SET state='unknown',updated_at=? WHERE state='sending'",
+                "UPDATE schedule_deliveries SET state='unknown',delivery_error='Telegram delivery outcome is unknown after process interruption.',updated_at=? WHERE state='sending'",
                 (utc_now(),),
             )
             for row in executions:
@@ -1328,13 +1339,23 @@ class TelegramService:
                 try:
                     message_id = await api.send_message(delivery["chat_id"], delivery["text"])
                 except TelegramApiError as exc:
+                    definitive = exc.definitive
                     self.store.finish_schedule_delivery(
                         delivery["execution_id"],
-                        state="failed" if exc.definitive else "unknown",
-                        retry_after_seconds=(exc.retry_after_seconds if exc.definitive else None),
+                        state="failed" if definitive else "unknown",
+                        retry_after_seconds=(exc.retry_after_seconds if definitive else None),
+                        delivery_error=(
+                            str(exc)
+                            if definitive
+                            else "Telegram delivery outcome is unknown after a server error."
+                        ),
                     )
                 except httpx.HTTPError as exc:
-                    self.store.finish_schedule_delivery(delivery["execution_id"], state="unknown")
+                    self.store.finish_schedule_delivery(
+                        delivery["execution_id"],
+                        state="unknown",
+                        delivery_error="Telegram delivery outcome is unknown after a network error.",
+                    )
                     logger.error(
                         "Telegram schedule delivery outcome is unknown (%s)",
                         type(exc).__name__,

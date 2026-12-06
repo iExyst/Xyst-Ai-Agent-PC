@@ -244,7 +244,8 @@ class NtfyStore:
             if not rows:
                 return 0
             connection.execute(
-                "UPDATE schedule_deliveries SET state='unknown',updated_at=? "
+                "UPDATE schedule_deliveries SET state='unknown',"
+                "delivery_error='ntfy delivery outcome is unknown after process interruption.',updated_at=? "
                 "WHERE account_id GLOB 'ntfy:*' AND state='sending'",
                 (utc_now(),),
             )
@@ -414,9 +415,13 @@ class NtfyStore:
                         break
                 if text is None:
                     connection.execute(
-                        "UPDATE schedule_deliveries SET state='failed',updated_at=? "
+                        "UPDATE schedule_deliveries SET state='failed',delivery_error=?,updated_at=? "
                         "WHERE execution_id=? AND state='pending'",
-                        (utc_now(), row["execution_id"]),
+                        (
+                            "No assistant response was available for scheduled delivery.",
+                            utc_now(),
+                            row["execution_id"],
+                        ),
                     )
                     connection.execute(
                         "UPDATE schedule_executions SET delivery_evidence='failed' WHERE id=?",
@@ -447,16 +452,26 @@ class NtfyStore:
             }
 
     def finish_schedule_delivery(
-        self, execution_id: str, state: str, delivery_message_id: str | None = None
+        self,
+        execution_id: str,
+        state: str,
+        delivery_message_id: str | None = None,
+        delivery_error: str | None = None,
     ) -> None:
         if state not in {"sent", "unknown", "failed"}:
             raise ValueError("Invalid ntfy schedule delivery state.")
         with self.runs.connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             changed = connection.execute(
-                "UPDATE schedule_deliveries SET state=?,message_id=?,updated_at=? "
+                "UPDATE schedule_deliveries SET state=?,message_id=?,delivery_error=?,updated_at=? "
                 "WHERE execution_id=? AND state='sending' AND account_id GLOB 'ntfy:*'",
-                (state, delivery_message_id, utc_now(), execution_id),
+                (
+                    state,
+                    delivery_message_id,
+                    delivery_error[:500] if delivery_error else None,
+                    utc_now(),
+                    execution_id,
+                ),
             ).rowcount
             if changed == 1:
                 connection.execute(
@@ -675,17 +690,39 @@ class NtfyService:
                             body.extend(chunk)
                         sent_id = self._response_message_id(bytes(body))
             except asyncio.CancelledError:
-                self.store.finish_schedule_delivery(execution_id, "unknown")
+                self.store.finish_schedule_delivery(
+                    execution_id,
+                    "unknown",
+                    delivery_error="ntfy delivery outcome is unknown after cancellation.",
+                )
                 raise
             except httpx.HTTPError:
-                self.store.finish_schedule_delivery(execution_id, "unknown")
+                self.store.finish_schedule_delivery(
+                    execution_id,
+                    "unknown",
+                    delivery_error="ntfy delivery outcome is unknown after a network error.",
+                )
                 raise
             if 200 <= response.status_code < 300:
                 self.store.finish_schedule_delivery(execution_id, "sent", sent_id)
             elif 400 <= response.status_code < 500:
-                self.store.finish_schedule_delivery(execution_id, "failed")
+                self.store.finish_schedule_delivery(
+                    execution_id,
+                    "failed",
+                    delivery_error=(
+                        "ntfy rejected the scheduled publish request "
+                        f"(HTTP {response.status_code})."
+                    ),
+                )
             else:
-                self.store.finish_schedule_delivery(execution_id, "unknown")
+                self.store.finish_schedule_delivery(
+                    execution_id,
+                    "unknown",
+                    delivery_error=(
+                        "ntfy delivery outcome is unknown after an HTTP "
+                        f"{response.status_code} response."
+                    ),
+                )
                 raise httpx.HTTPStatusError(
                     "ntfy scheduled publish outcome is unknown",
                     request=response.request,

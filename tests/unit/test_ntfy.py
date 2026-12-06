@@ -418,7 +418,19 @@ def test_ntfy_schedule_delivery_revokes_changed_destination_and_reconciles_unkno
     second_schedule, second_execution, _second_run = _create_ntfy_scheduled_run(runs, second_config)
     claimed = store.claim_schedule_delivery(second_config)
     assert claimed is not None and claimed["execution_id"] == second_execution
-    store.finish_schedule_delivery(second_execution, "unknown")
+    store.finish_schedule_delivery(
+        second_execution,
+        "unknown",
+        delivery_error="ntfy delivery outcome is unknown.",
+    )
+    with runs.connection() as connection:
+        assert (
+            connection.execute(
+                "SELECT delivery_error FROM schedule_deliveries WHERE execution_id=?",
+                (second_execution,),
+            ).fetchone()["delivery_error"]
+            == "ntfy delivery outcome is unknown."
+        )
     reconciled = ScheduleStore(runs).reconcile_delivery(
         second_schedule,
         second_execution,

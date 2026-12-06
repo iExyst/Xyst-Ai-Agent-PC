@@ -443,8 +443,8 @@ class ScheduleStore:
                     if linked is None:
                         return "destination_revoked"
             changed = connection.execute(
-                "UPDATE schedule_deliveries SET state=?,next_attempt_at=NULL,updated_at=? WHERE execution_id=? AND account_id=? AND state='unknown'",
-                (state, now, execution_id, account_id),
+                "UPDATE schedule_deliveries SET state=?,delivery_error=CASE WHEN ?='sent' THEN NULL ELSE delivery_error END,next_attempt_at=NULL,updated_at=? WHERE execution_id=? AND account_id=? AND state='unknown'",
+                (state, state, now, execution_id, account_id),
             ).rowcount
             if changed != 1:
                 return "not_unknown"
@@ -511,13 +511,14 @@ class ScheduleStore:
                 (schedule_id, schedule_id, now),
             ).fetchall()
             last_run = connection.execute(
-                """SELECT r.state,r.updated_at,
+                """SELECT r.state,r.updated_at,d.delivery_error,d.state AS delivery_state,
                           (SELECT json_extract(re.payload,'$.reason') FROM run_events re
                            WHERE re.run_id=r.id AND re.event_type='run.state_changed'
                            AND json_extract(re.payload,'$.to')=r.state
                            ORDER BY re.sequence DESC LIMIT 1) AS error,
                           e.completed_at
                    FROM schedule_executions e JOIN runs r ON r.id=e.run_id
+                   LEFT JOIN schedule_deliveries d ON d.execution_id=e.id
                    WHERE e.schedule_id=? AND e.run_id IS NOT NULL AND e.completed_at IS NOT NULL
                    ORDER BY e.completed_at DESC,e.id DESC LIMIT 1""",
                 (schedule_id,),
@@ -560,13 +561,22 @@ class ScheduleStore:
         last_run_at: str | None = None
         last_status: str | None = None
         last_error: str | None = None
+        last_delivery_error: str | None = None
         if last_run is not None:
             last_run_at = str(last_run["completed_at"] or last_run["updated_at"])
             run_state = str(last_run["state"])
+            delivery_error = last_run["delivery_error"]
+            last_delivery_error = delivery_error if isinstance(delivery_error, str) else None
             last_status = {
                 RunState.COMPLETED.value: "ok",
                 RunState.FAILED.value: "error",
             }.get(run_state, run_state)
+            if (
+                run_state == RunState.COMPLETED.value
+                and last_run["delivery_state"] == "failed"
+                and last_delivery_error is not None
+            ):
+                last_status = "delivery_failed"
             if run_state in {RunState.FAILED.value, RunState.BLOCKED.value}:
                 error_value = last_run["error"]
                 last_error = error_value if isinstance(error_value, str) else None
@@ -576,6 +586,7 @@ class ScheduleStore:
             "last_run_at": last_run_at,
             "last_status": last_status,
             "last_error": last_error,
+            "last_delivery_error": last_delivery_error,
         }
 
     def update_job(self, job_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:

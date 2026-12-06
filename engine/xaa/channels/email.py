@@ -762,8 +762,12 @@ class EmailStore:
                         break
                 if completed and answer is None:
                     connection.execute(
-                        "UPDATE schedule_deliveries SET state='failed',updated_at=? WHERE execution_id=? AND state='pending'",
-                        (utc_now(), row["execution_id"]),
+                        "UPDATE schedule_deliveries SET state='failed',delivery_error=?,updated_at=? WHERE execution_id=? AND state='pending'",
+                        (
+                            "No assistant response was available for scheduled delivery.",
+                            utc_now(),
+                            row["execution_id"],
+                        ),
                     )
                     connection.execute(
                         "UPDATE schedule_executions SET delivery_evidence='failed' WHERE id=?",
@@ -794,16 +798,26 @@ class EmailStore:
         return None
 
     def finish_schedule_delivery(
-        self, execution_id: str, state: str, delivery_message_id: str | None = None
+        self,
+        execution_id: str,
+        state: str,
+        delivery_message_id: str | None = None,
+        delivery_error: str | None = None,
     ) -> None:
         if state not in {"sent", "failed", "unknown"}:
             raise ValueError("Invalid email schedule delivery state.")
         with self.runs.connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             changed = connection.execute(
-                "UPDATE schedule_deliveries SET state=?,message_id=?,next_attempt_at=NULL,updated_at=? "
+                "UPDATE schedule_deliveries SET state=?,message_id=?,delivery_error=?,next_attempt_at=NULL,updated_at=? "
                 "WHERE execution_id=? AND state='sending'",
-                (state, delivery_message_id, utc_now(), execution_id),
+                (
+                    state,
+                    delivery_message_id,
+                    delivery_error[:500] if delivery_error else None,
+                    utc_now(),
+                    execution_id,
+                ),
             ).rowcount
             if changed == 1:
                 connection.execute(
@@ -819,7 +833,8 @@ class EmailStore:
                 "(SELECT id FROM email_mailboxes) AND state='sending'"
             ).fetchall()
             changed = connection.execute(
-                "UPDATE schedule_deliveries SET state='unknown',updated_at=? WHERE account_id IN "
+                "UPDATE schedule_deliveries SET state='unknown',"
+                "delivery_error='Email delivery outcome is unknown after process interruption.',updated_at=? WHERE account_id IN "
                 "(SELECT id FROM email_mailboxes) AND state='sending'",
                 (utc_now(),),
             ).rowcount
@@ -969,9 +984,17 @@ class EmailService:
                         pass
                     raise
             except smtplib.SMTPRecipientsRefused:
-                self.store.finish_schedule_delivery(execution_id, "failed")
+                self.store.finish_schedule_delivery(
+                    execution_id,
+                    "failed",
+                    delivery_error="Email provider refused the scheduled recipient.",
+                )
             except (smtplib.SMTPException, OSError, ssl.SSLError):
-                self.store.finish_schedule_delivery(execution_id, "unknown")
+                self.store.finish_schedule_delivery(
+                    execution_id,
+                    "unknown",
+                    delivery_error="Email delivery outcome is unknown after a transport error.",
+                )
             else:
                 self.store.finish_schedule_delivery(execution_id, "sent", sent_id)
 

@@ -134,6 +134,25 @@ def test_hermes_job_exposes_latest_and_live_executions_separately(
             "UPDATE schedule_executions SET delivery_evidence='unknown' WHERE run_id=?",
             (failed_run,),
         )
+        execution_id = connection.execute(
+            "SELECT id FROM schedule_executions WHERE run_id=?", (failed_run,)
+        ).fetchone()["id"]
+        now = datetime.now(UTC).isoformat()
+        connection.execute(
+            "INSERT INTO schedule_deliveries "
+            "(execution_id,account_id,external_identity,chat_id,state,delivery_error,created_at,updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            (
+                execution_id,
+                "telegram:fixture",
+                "fixture-user",
+                "fixture-chat",
+                "failed",
+                "Telegram rejected the request.",
+                now,
+                now,
+            ),
+        )
     schedules.update_execution_states()
     summaries = schedules.get_hermes_execution_summaries(failed_job["id"])
     assert summaries["latest_execution"] is not None
@@ -143,11 +162,52 @@ def test_hermes_job_exposes_latest_and_live_executions_separately(
     assert summaries["last_run_at"] is not None
     assert summaries["last_status"] == "error"
     assert summaries["last_error"] == "synthetic_failure"
+    assert summaries["last_delivery_error"] == "Telegram rejected the request."
     with TestClient(app) as client:
         record = client.get(f"/api/jobs/{failed_job['job_id']}", headers=HEADERS).json()["job"]
     assert record["last_run_at"] == summaries["last_run_at"]
     assert record["last_status"] == "error"
     assert record["last_error"] == "synthetic_failure"
+    assert record["last_delivery_error"] == "Telegram rejected the request."
+
+    delivered_run, queued = schedules.trigger_now(failed_job["id"], "delivery-failed")
+    assert delivered_run is not None and queued == "queued"
+    delivery_lease = store.acquire_lease(
+        delivered_run, "schedule-summary-delivery-test", seconds=120
+    )
+    assert delivery_lease is not None
+    store.transition(delivered_run, RunState.PLANNING, owner=delivery_lease)
+    store.transition(delivered_run, RunState.RUNNING, owner=delivery_lease)
+    store.transition(delivered_run, RunState.VERIFYING, owner=delivery_lease)
+    store.transition(delivered_run, RunState.COMPLETED, owner=delivery_lease)
+    with store.connection() as connection:
+        delivered_execution = connection.execute(
+            "SELECT id FROM schedule_executions WHERE run_id=?", (delivered_run,)
+        ).fetchone()["id"]
+        now = datetime.now(UTC).isoformat()
+        connection.execute(
+            "UPDATE schedule_executions SET delivery_evidence='failed' WHERE id=?",
+            (delivered_execution,),
+        )
+        connection.execute(
+            "INSERT INTO schedule_deliveries "
+            "(execution_id,account_id,external_identity,chat_id,state,delivery_error,created_at,updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            (
+                delivered_execution,
+                "telegram:fixture",
+                "fixture-user",
+                "fixture-chat",
+                "failed",
+                "Telegram rejected the request.",
+                now,
+                now,
+            ),
+        )
+    schedules.update_execution_states()
+    summaries = schedules.get_hermes_execution_summaries(failed_job["id"])
+    assert summaries["last_status"] == "delivery_failed"
+    assert summaries["last_delivery_error"] == "Telegram rejected the request."
 
 
 class ScheduleProvider(LMStudioProvider):
