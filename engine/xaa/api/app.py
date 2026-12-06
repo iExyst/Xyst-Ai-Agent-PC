@@ -41,6 +41,7 @@ from pydantic import (
     ConfigDict,
     Field,
     SecretStr,
+    StrictBool,
     StrictInt,
     StrictStr,
     field_validator,
@@ -438,6 +439,31 @@ class HermesSessionChatRequest(BaseModel):
         return self
 
 
+class HermesSessionModelLockRequest(BaseModel):
+    """A model lock restricted to a model in X.A.A.'s active provider catalog."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    model: StrictStr | None = Field(default=None, min_length=1, max_length=512)
+    model_id: StrictStr | None = Field(default=None, min_length=1, max_length=512)
+    provider: StrictStr | None = Field(default=None, min_length=1, max_length=80)
+    provider_id: StrictStr | None = Field(default=None, min_length=1, max_length=80)
+    require_model_lock: StrictBool = True
+
+    @model_validator(mode="after")
+    def validate_lock_request(self) -> HermesSessionModelLockRequest:
+        if (self.model is None) == (self.model_id is None):
+            raise ValueError("Provide exactly one of model or model_id.")
+        if self.provider is not None and self.provider_id is not None:
+            raise ValueError("Provide either provider or provider_id, not both.")
+        selected = self.model if self.model is not None else self.model_id
+        if selected is None or not selected.strip():
+            raise ValueError("Model ID must contain text.")
+        if not self.require_model_lock:
+            raise ValueError("This endpoint only confirms persistent model locks.")
+        return self
+
+
 class HermesRunSubmitResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -469,6 +495,31 @@ class HermesSessionChatSubmitResponse(BaseModel):
     run_status: str
     events_url: str
     replayed: bool
+
+
+class HermesSessionModelLockRequestRoute(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    provider: str
+    model: str
+
+
+class HermesSessionModelLockRuntime(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    provider: str
+    model: str
+    route_source: Literal["xaa_active_model_catalog"]
+    requested: HermesSessionModelLockRequestRoute
+    model_lock: Literal["accepted"]
+
+
+class HermesSessionModelLockResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    object: Literal["hermes.session.model_lock"] = "hermes.session.model_lock"
+    session_id: str
+    runtime: HermesSessionModelLockRuntime
 
 
 def hermes_run_status(state: str) -> str:
@@ -11135,6 +11186,7 @@ def create_app(
                 "native_session_delete": True,
                 "native_session_create": True,
                 "native_session_fork": True,
+                "native_session_model_lock": True,
                 "native_session_chat_submit": True,
                 "native_session_chat_stream": False,
                 "native_session_chat_sync": False,
@@ -11167,6 +11219,9 @@ def create_app(
                 ),
                 "session_chat_submit": ApiCapabilityEndpoint(
                     method="POST", path="/api/sessions/{session_id}/chat"
+                ),
+                "session_model_lock": ApiCapabilityEndpoint(
+                    method="POST", path="/api/sessions/{session_id}/model"
                 ),
                 "session_get": ApiCapabilityEndpoint(
                     method="GET", path="/api/sessions/{session_id}"
@@ -11605,6 +11660,59 @@ def create_app(
             run_status=submitted.status,
             events_url=f"/v1/runs/{submitted.run_id}/events",
             replayed=submitted.replayed,
+        )
+
+    @app.post(
+        "/api/sessions/{session_id}/model",
+        response_model=HermesSessionModelLockResponse,
+    )
+    async def lock_hermes_session_model(
+        session_id: str,
+        payload: HermesSessionModelLockRequest,
+        _: None = Depends(authenticate),
+    ) -> HermesSessionModelLockResponse:
+        model_id = payload.model if payload.model is not None else payload.model_id
+        assert model_id is not None
+        try:
+            available_models = await provider.models()
+        except (ProviderError, httpx.HTTPError) as exc:
+            raise HTTPException(
+                status_code=503, detail="Configured model catalog is unavailable."
+            ) from exc
+        if model_id not in {model.id for model in available_models}:
+            raise HTTPException(
+                status_code=409, detail="Selected model is not currently available."
+            )
+        if model_id.startswith(OPENAI_PROFILE_MODEL_PREFIX):
+            provider_id = model_id.removeprefix(OPENAI_PROFILE_MODEL_PREFIX).partition("::")[0]
+        elif model_id.startswith(OPENAI_MODEL_PREFIX):
+            provider_id = "openai-compatible"
+        else:
+            provider_id = "lm-studio"
+        requested_provider = payload.provider or payload.provider_id
+        if requested_provider is not None and requested_provider != provider_id:
+            raise HTTPException(
+                status_code=409, detail="Requested model does not belong to that provider."
+            )
+        try:
+            record = cli_chat_store.lock_model(session_id, model_id)
+        except ChatSessionActiveError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ChatSessionBranchedError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if record is None:
+            raise HTTPException(status_code=404, detail="Session not found.")
+        return HermesSessionModelLockResponse(
+            session_id=session_id,
+            runtime=HermesSessionModelLockRuntime(
+                provider=provider_id,
+                model=model_id,
+                route_source="xaa_active_model_catalog",
+                requested=HermesSessionModelLockRequestRoute(provider=provider_id, model=model_id),
+                model_lock="accepted",
+            ),
         )
 
     return app

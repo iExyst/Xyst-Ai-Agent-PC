@@ -209,6 +209,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sessions/{session_id}/model": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Lock Hermes Session Model */
+        post: operations["lock_hermes_session_model_api_sessions__session_id__model_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/artifacts/{artifact_id}": {
         parameters: {
             query?: never;
@@ -4493,6 +4510,62 @@ export interface components {
             /** Title */
             title?: string | null;
         };
+        /**
+         * HermesSessionModelLockRequest
+         * @description A model lock restricted to a model in X.A.A.'s active provider catalog.
+         */
+        HermesSessionModelLockRequest: {
+            /** Model */
+            model?: string | null;
+            /** Model Id */
+            model_id?: string | null;
+            /** Provider */
+            provider?: string | null;
+            /** Provider Id */
+            provider_id?: string | null;
+            /**
+             * Require Model Lock
+             * @default true
+             */
+            require_model_lock: boolean;
+        };
+        /** HermesSessionModelLockRequestRoute */
+        HermesSessionModelLockRequestRoute: {
+            /** Model */
+            model: string;
+            /** Provider */
+            provider: string;
+        };
+        /** HermesSessionModelLockResponse */
+        HermesSessionModelLockResponse: {
+            /**
+             * Object
+             * @default hermes.session.model_lock
+             * @constant
+             */
+            object: "hermes.session.model_lock";
+            runtime: components["schemas"]["HermesSessionModelLockRuntime"];
+            /** Session Id */
+            session_id: string;
+        };
+        /** HermesSessionModelLockRuntime */
+        HermesSessionModelLockRuntime: {
+            /** Model */
+            model: string;
+            /**
+             * Model Lock
+             * @constant
+             */
+            model_lock: "accepted";
+            /** Provider */
+            provider: string;
+            requested: components["schemas"]["HermesSessionModelLockRequestRoute"];
+            /**
+             * Route Source
+             * @constant
+             */
+            route_source: "xaa_active_model_catalog";
+        };
         /** InstalledDistribution */
         InstalledDistribution: {
             /** Name */
@@ -7508,6 +7581,41 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    lock_hermes_session_model_api_sessions__session_id__model_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HermesSessionModelLockRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HermesSessionModelLockResponse"];
                 };
             };
             /** @description Validation Error */

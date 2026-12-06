@@ -369,6 +369,44 @@ class CLIChatStore:
             )
             return result.rowcount == 1
 
+    def lock_model(self, session_id: str, model: str) -> dict[str, Any] | None:
+        """Persist the confirmed model for an idle, active local API session."""
+        self.validate_id(session_id)
+        if not model.strip() or len(model) > 512:
+            raise ValueError("Model ID must contain 1–512 characters.")
+        now = utc_now()
+        with self.runs.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            active = connection.execute(
+                "SELECT 1 FROM runs AS r JOIN run_events AS e ON e.run_id=r.id "
+                "WHERE e.event_type='run.queued' "
+                "AND json_extract(e.payload,'$.hermes_session_id')=? "
+                "AND r.state NOT IN ('completed','failed','cancelled','blocked','paused') "
+                "LIMIT 1",
+                (session_id,),
+            ).fetchone()
+            if active is not None:
+                raise ChatSessionActiveError(
+                    "Cannot change the model while the session has an active run."
+                )
+            session = connection.execute(
+                "SELECT end_reason FROM sessions WHERE id=? AND channel='cli' "
+                "AND account_id='local-user'",
+                (session_id,),
+            ).fetchone()
+            if session is None:
+                return None
+            if session["end_reason"] is not None:
+                raise ChatSessionBranchedError("This session has already ended.")
+            updated = connection.execute(
+                "UPDATE cli_chat_config SET model=? WHERE session_id=?",
+                (model, session_id),
+            )
+            if updated.rowcount != 1:
+                return None
+            connection.execute("UPDATE sessions SET updated_at=? WHERE id=?", (now, session_id))
+        return self.get_session_summary(session_id)
+
     def list_acp(
         self, *, workspace: str, mode: ChatMode | None = None, after: str = "", limit: int = 50
     ) -> list[dict[str, str]]:

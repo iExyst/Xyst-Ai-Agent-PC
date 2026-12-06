@@ -2992,6 +2992,112 @@ def test_hermes_session_chat_submits_a_durable_coordinator_run(
         )
 
 
+def test_hermes_session_model_lock_persists_only_available_models(
+    workspace_tmp_path: Path,
+) -> None:
+    class TwoModelFixtureProvider(FixtureProvider):
+        async def models(self) -> list[ModelInfo]:
+            return [ModelInfo(id="fixture/model"), ModelInfo(id="fixture/alternate")]
+
+    store = RunStore(workspace_tmp_path / "api-server-hermes-model-lock.sqlite3")
+    app = create_app(
+        TwoModelFixtureProvider(),
+        SecretStr(TOKEN),
+        store=store,
+    )
+    with TestClient(app) as client:
+        path = "/api/sessions/model-lock-session/model"
+        assert client.post(path, json={"model": "fixture/model"}).status_code == 401
+        capabilities = client.get("/v1/capabilities", headers=HEADERS).json()
+        assert capabilities["features"]["native_session_model_lock"] is True
+        assert capabilities["endpoints"]["session_model_lock"] == {
+            "method": "POST",
+            "path": "/api/sessions/{session_id}/model",
+        }
+        assert (
+            client.post(path, headers=HEADERS, json={"model": "fixture/model"}).status_code == 404
+        )
+        created = client.post(
+            "/api/sessions",
+            headers=HEADERS,
+            json={"id": "model-lock-session", "model": "fixture/model"},
+        )
+        assert created.status_code == 201
+
+        locked = client.post(
+            path,
+            headers=HEADERS,
+            json={"model_id": "fixture/alternate", "provider_id": "lm-studio"},
+        )
+        assert locked.status_code == 200
+        assert locked.json() == {
+            "object": "hermes.session.model_lock",
+            "session_id": "model-lock-session",
+            "runtime": {
+                "provider": "lm-studio",
+                "model": "fixture/alternate",
+                "route_source": "xaa_active_model_catalog",
+                "requested": {"provider": "lm-studio", "model": "fixture/alternate"},
+                "model_lock": "accepted",
+            },
+        }
+        assert (
+            client.get("/api/sessions/model-lock-session", headers=HEADERS).json()["session"][
+                "model"
+            ]
+            == "fixture/alternate"
+        )
+        assert (
+            client.post(path, headers=HEADERS, json={"model": "missing/model"}).status_code == 409
+        )
+        assert (
+            client.post(
+                path, headers=HEADERS, json={"model": "fixture/model", "provider": "other"}
+            ).status_code
+            == 409
+        )
+        assert (
+            client.post(
+                path,
+                headers=HEADERS,
+                json={"model": "fixture/model", "model_id": "fixture/model"},
+            ).status_code
+            == 422
+        )
+
+        forked = client.post(
+            "/api/sessions/model-lock-session/fork", headers=HEADERS, json={"id": "branched-lock"}
+        )
+        assert forked.status_code == 201
+        assert (
+            client.post(path, headers=HEADERS, json={"model": "fixture/model"}).status_code == 409
+        )
+
+        active_created = client.post(
+            "/api/sessions",
+            headers=HEADERS,
+            json={"id": "active-model-lock", "model": "fixture/model"},
+        )
+        assert active_created.status_code == 201
+        store.create_run(
+            objective="Keep the model lock session busy.",
+            acceptance_criteria=["The selected model remains unchanged."],
+            workspace=None,
+            mode="observe",
+            model="fixture/model",
+            hermes_session_id="active-model-lock",
+            hermes_session_input="An already admitted turn",
+        )
+        assert (
+            client.post(
+                "/api/sessions/active-model-lock/model",
+                headers=HEADERS,
+                json={"model": "fixture/model"},
+            ).status_code
+            == 409
+        )
+
+
 def test_v1_cors_allows_configured_desktop_origin_only(workspace_tmp_path: Path) -> None:
     app = create_app(
         FixtureProvider(),
