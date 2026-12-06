@@ -80,6 +80,7 @@ from xaa.api.contracts import (
     UsageReport,
     WebhookChannelStatus,
     WebhookCredentialRecord,
+    WebhookDeliveryReconciliation,
     WebhookDeliveryRecord,
     WebhookReceipt,
     WebhookRouteCreate,
@@ -4453,13 +4454,89 @@ def create_app(
     def get_webhook_delivery(run_id: str, _: None = Depends(authenticate)) -> dict[str, Any]:
         with run_store.connection() as connection:
             row = connection.execute(
-                "SELECT run_id,route_id,state,response_status,error,created_at,updated_at "
+                "SELECT run_id,route_id,state,response_status,error,resolution,resolved_at,created_at,updated_at "
                 "FROM webhook_deliveries WHERE run_id=?",
                 (run_id,),
             ).fetchone()
         if row is None:
             raise HTTPException(status_code=404, detail="Webhook delivery not found.")
         return dict(row)
+
+    @app.post(
+        "/runs/{run_id}/webhook-delivery/reconcile",
+        response_model=WebhookDeliveryRecord,
+    )
+    async def reconcile_webhook_delivery(
+        run_id: str,
+        payload: WebhookDeliveryReconciliation,
+        _: None = Depends(authenticate),
+    ) -> dict[str, Any]:
+        run = run_store.get_run(run_id)
+        if run is None:
+            raise HTTPException(status_code=404, detail="Run not found.")
+        if run["state"] != RunState.COMPLETED.value:
+            raise HTTPException(status_code=409, detail="Only an accepted run can be reconciled.")
+        resolved_at = utc_now()
+        with run_store.connection() as connection:
+            row = connection.execute(
+                "SELECT state,response_status,error,payload,payload_sha256 "
+                "FROM webhook_deliveries WHERE run_id=?",
+                (run_id,),
+            ).fetchone()
+            if row is None:
+                raise HTTPException(status_code=404, detail="Webhook delivery not found.")
+            if row["state"] not in {"unknown", "failed"}:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Only an unconfirmed callback can be reconciled.",
+                )
+            if payload.resolution == "confirmed_not_delivered":
+                saved_payload = row["payload"]
+                saved_digest = row["payload_sha256"]
+                if (
+                    not isinstance(saved_payload, str)
+                    or not isinstance(saved_digest, str)
+                    or len(saved_payload.encode("utf-8")) > MAX_WEBHOOK_BYTES
+                    or hashlib.sha256(saved_payload.encode("utf-8")).hexdigest() != saved_digest
+                ):
+                    raise HTTPException(
+                        status_code=409,
+                        detail="The saved callback payload failed integrity verification; no retry was sent.",
+                    )
+                next_state = "pending"
+            else:
+                next_state = "sent"
+            changed = connection.execute(
+                "UPDATE webhook_deliveries SET state=?,response_status=NULL,error=NULL,"
+                "resolution=?,resolved_at=?,updated_at=? WHERE run_id=? AND state=?",
+                (next_state, payload.resolution, resolved_at, resolved_at, run_id, row["state"]),
+            ).rowcount
+            if changed != 1:
+                raise HTTPException(
+                    status_code=409, detail="The callback state changed before reconciliation."
+                )
+            run_store.record_event(
+                connection,
+                run_id,
+                "webhook.delivery_reconciled",
+                {
+                    "previous_state": row["state"],
+                    "previous_response_status": row["response_status"],
+                    "resolution": payload.resolution,
+                    "resolved_at": resolved_at,
+                },
+            )
+        if payload.resolution == "confirmed_not_delivered":
+            await send_approved_webhook_delivery(run_id)
+        with run_store.connection() as connection:
+            resolved = connection.execute(
+                "SELECT run_id,route_id,state,response_status,error,resolution,resolved_at,created_at,updated_at "
+                "FROM webhook_deliveries WHERE run_id=?",
+                (run_id,),
+            ).fetchone()
+        if resolved is None:
+            raise HTTPException(status_code=404, detail="Webhook delivery not found.")
+        return dict(resolved)
 
     @app.post(
         "/webhooks/inbound", status_code=status.HTTP_202_ACCEPTED, response_model=WebhookReceipt
@@ -8772,47 +8849,95 @@ def create_app(
     async def send_approved_webhook_delivery(run_id: str) -> None:
         with run_store.connection() as connection:
             delivery = connection.execute(
-                "SELECT route_id,event_id,callback_url,state FROM webhook_deliveries WHERE run_id=?",
+                "SELECT route_id,event_id,callback_url,state,payload,payload_sha256 "
+                "FROM webhook_deliveries WHERE run_id=?",
                 (run_id,),
             ).fetchone()
-        if delivery is None or delivery["state"] != "awaiting_review":
+        if delivery is None or delivery["state"] not in {"awaiting_review", "pending"}:
             return
+        expected_state = str(delivery["state"])
         run = run_store.get_run(run_id)
-        history = run_store.conversation_messages(run_id)
-        if run is None or run["state"] != RunState.COMPLETED.value or not history:
+        if run is None or run["state"] != RunState.COMPLETED.value:
             return
-        final = history[-1]
-        text = final.get("content") if final.get("role") == "assistant" else None
-        if not isinstance(text, str) or not text.strip() or final.get("tool_calls"):
-            with run_store.connection() as connection:
-                connection.execute(
-                    "UPDATE webhook_deliveries SET state='failed',error=?,updated_at=? "
-                    "WHERE run_id=? AND state='awaiting_review'",
-                    ("Accepted run has no plain-text final response.", utc_now(), run_id),
-                )
-            return
-        payload_bytes = json.dumps(
-            {"event_id": delivery["event_id"], "run_id": run_id, "text": text},
-            ensure_ascii=False,
-            separators=(",", ":"),
-        ).encode("utf-8")
+        if expected_state == "pending":
+            saved_payload = delivery["payload"]
+            saved_digest = delivery["payload_sha256"]
+            if (
+                not isinstance(saved_payload, str)
+                or not isinstance(saved_digest, str)
+                or len(saved_payload.encode("utf-8")) > MAX_WEBHOOK_BYTES
+                or hashlib.sha256(saved_payload.encode("utf-8")).hexdigest() != saved_digest
+            ):
+                with run_store.connection() as connection:
+                    connection.execute(
+                        "UPDATE webhook_deliveries SET state='failed',error=?,updated_at=? "
+                        "WHERE run_id=? AND state='pending'",
+                        (
+                            "Saved callback payload failed integrity verification; no retry was sent.",
+                            utc_now(),
+                            run_id,
+                        ),
+                    )
+                return
+            payload_bytes = saved_payload.encode("utf-8")
+        else:
+            history = run_store.conversation_messages(run_id)
+            if not history:
+                with run_store.connection() as connection:
+                    connection.execute(
+                        "UPDATE webhook_deliveries SET state='failed',error=?,updated_at=? "
+                        "WHERE run_id=? AND state=?",
+                        (
+                            "Accepted run has no plain-text final response.",
+                            utc_now(),
+                            run_id,
+                            expected_state,
+                        ),
+                    )
+                return
+            final = history[-1]
+            text = final.get("content") if final.get("role") == "assistant" else None
+            if not isinstance(text, str) or not text.strip() or final.get("tool_calls"):
+                with run_store.connection() as connection:
+                    connection.execute(
+                        "UPDATE webhook_deliveries SET state='failed',error=?,updated_at=? "
+                        "WHERE run_id=? AND state=?",
+                        (
+                            "Accepted run has no plain-text final response.",
+                            utc_now(),
+                            run_id,
+                            expected_state,
+                        ),
+                    )
+                return
+            payload_bytes = json.dumps(
+                {"event_id": delivery["event_id"], "run_id": run_id, "text": text},
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8")
         if len(payload_bytes) > MAX_WEBHOOK_BYTES:
             with run_store.connection() as connection:
                 connection.execute(
                     "UPDATE webhook_deliveries SET state='failed',error=?,updated_at=? "
-                    "WHERE run_id=? AND state='awaiting_review'",
-                    ("Accepted response exceeds the 64 KiB callback limit.", utc_now(), run_id),
+                    "WHERE run_id=? AND state=?",
+                    (
+                        "Accepted response exceeds the 64 KiB callback limit.",
+                        utc_now(),
+                        run_id,
+                        expected_state,
+                    ),
                 )
             return
         with run_store.connection() as connection:
             changed = connection.execute(
                 "UPDATE webhook_deliveries SET state='sending',payload=?,payload_sha256=?,updated_at=? "
-                "WHERE run_id=? AND state='awaiting_review'",
+                "WHERE run_id=? AND state=?",
                 (
                     payload_bytes.decode("utf-8"),
                     hashlib.sha256(payload_bytes).hexdigest(),
                     utc_now(),
                     run_id,
+                    expected_state,
                 ),
             ).rowcount
         if changed != 1:

@@ -688,6 +688,172 @@ def test_webhook_callback_is_sent_once_only_after_owner_accepts_candidate(worksp
     )
 
 
+@pytest.mark.parametrize(
+    (
+        "resolution",
+        "first_outcome",
+        "expected_previous_state",
+        "tamper_payload",
+        "expected_requests",
+        "expected_response_status",
+        "expected_reconcile_status",
+    ),
+    [
+        ("confirmed_delivered", "timeout", "unknown", False, 1, None, 200),
+        ("confirmed_not_delivered", "timeout", "unknown", False, 2, 204, 200),
+        ("confirmed_not_delivered", "http_error", "failed", False, 2, 204, 200),
+        ("confirmed_not_delivered", "timeout", "unknown", True, 1, None, 409),
+    ],
+)
+def test_webhook_unknown_delivery_requires_owner_reconciliation_before_retry(
+    workspace_tmp_path,
+    resolution,
+    first_outcome,
+    expected_previous_state,
+    tamper_payload,
+    expected_requests,
+    expected_response_status,
+    expected_reconcile_status,
+):
+    class Credentials:
+        def get(self, profile="lm-studio"):
+            return (
+                "fixture-route-secret-12345678901234567890"
+                if profile == "generic-webhook-route:alerts"
+                else None
+            )
+
+    store = RunStore(workspace_tmp_path / f"webhook-reconcile-{resolution}.sqlite3")
+    run = store.create_run(
+        objective="Reply after owner reviews it",
+        acceptance_criteria=["Provide a response"],
+        workspace=None,
+        mode="observe",
+        model="fixture/model",
+    )
+    run_id = str(run["id"])
+    lease = store.acquire_lease(run_id, "fixture-coordinator")
+    assert lease is not None
+    store.transition(run_id, RunState.PLANNING, owner=lease)
+    store.append_worker_event(
+        run_id,
+        lease,
+        "model.message",
+        {"message": {"role": "assistant", "content": "Approved response."}},
+    )
+    store.transition(run_id, RunState.RUNNING, owner=lease)
+    store.transition(run_id, RunState.VERIFYING, owner=lease)
+    store.release_lease(run_id, lease)
+    now = utc_now()
+    with store.connection() as connection:
+        connection.execute(
+            "INSERT INTO webhook_routes(id,name,callback_url,created_at) VALUES(?,?,?,?)",
+            ("alerts", "Alerts", "https://callbacks.example.test/agent", now),
+        )
+        connection.execute(
+            "INSERT INTO webhook_deliveries "
+            "(id,run_id,route_id,event_id,callback_url,state,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,'awaiting_review',?,?)",
+            (
+                "delivery-uncertain",
+                run_id,
+                "alerts",
+                "event-uncertain",
+                "https://callbacks.example.test/agent",
+                now,
+                now,
+            ),
+        )
+
+    requests: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if len(requests) == 1:
+            if first_outcome == "timeout":
+                raise httpx.ReadTimeout("Response was lost after the callback may have arrived.")
+            return httpx.Response(503)
+        return httpx.Response(204)
+
+    app = create_app(
+        FakeProvider(),
+        SecretStr(TOKEN),
+        store=store,
+        credential_store=Credentials(),
+        webhook_http_transport=httpx.MockTransport(handle),
+    )
+    headers = {"Authorization": f"Bearer {TOKEN}"}
+    with TestClient(app) as client:
+        reviewed = client.post(
+            f"/runs/{run_id}/review",
+            headers=headers,
+            json={
+                "decision": "accept",
+                "expected_revision": store.get_run(run_id)["revision"],
+                "rationale": "The response meets the criterion.",
+                "objective_confirmed": True,
+                "confirmed_criteria": [0],
+            },
+        )
+        assert reviewed.status_code == 200, reviewed.text
+        unknown = client.get(f"/runs/{run_id}/webhook-delivery", headers=headers)
+        assert unknown.json()["state"] == expected_previous_state
+        assert unknown.json()["resolution"] is None
+        if tamper_payload:
+            with store.connection() as connection:
+                connection.execute(
+                    "UPDATE webhook_deliveries SET payload_sha256=? WHERE run_id=?",
+                    ("0" * 64, run_id),
+                )
+
+        reconciled = client.post(
+            f"/runs/{run_id}/webhook-delivery/reconcile",
+            headers=headers,
+            json={"resolution": resolution},
+        )
+        assert reconciled.status_code == expected_reconcile_status, reconciled.text
+        if tamper_payload:
+            assert reconciled.json()["detail"].startswith(
+                "The saved callback payload failed integrity"
+            )
+            assert (
+                client.get(f"/runs/{run_id}/webhook-delivery", headers=headers).json()["state"]
+                == "unknown"
+            )
+            assert len(requests) == 1
+            return
+        body = reconciled.json()
+        assert body["state"] == "sent"
+        assert body["resolution"] == resolution
+        assert body["resolved_at"] is not None
+        assert body["response_status"] == expected_response_status
+        assert len(requests) == expected_requests
+
+        if resolution == "confirmed_not_delivered":
+            assert requests[0].content == requests[1].content
+            assert requests[0].headers["X-XAA-Event-Id"] == requests[1].headers["X-XAA-Event-Id"]
+            for request in requests:
+                assert request.headers["X-XAA-Signature"] == sign_webhook(
+                    "fixture-route-secret-12345678901234567890",
+                    request.headers["X-XAA-Timestamp"],
+                    request.headers["X-XAA-Event-Id"],
+                    request.content,
+                )
+        duplicate = client.post(
+            f"/runs/{run_id}/webhook-delivery/reconcile",
+            headers=headers,
+            json={"resolution": "confirmed_not_delivered"},
+        )
+        assert duplicate.status_code == 409
+
+    events = store.public_events(run_id, 0)
+    assert [
+        event["payload"]["resolution"]
+        for event in events
+        if event["event_type"] == "webhook.delivery_reconciled"
+    ] == [resolution]
+
+
 def test_blocked_lost_specialist_can_be_inspected_and_explicitly_closed(workspace_tmp_path):
     store = RunStore(workspace_tmp_path / "task-recovery-api.sqlite3")
     run = store.create_run(

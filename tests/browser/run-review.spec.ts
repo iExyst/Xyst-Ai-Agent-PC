@@ -9,6 +9,7 @@ test('explicit final review completes a run after objective and criterion confir
     const headers={'access-control-allow-origin':'http://127.0.0.1:5173','access-control-allow-headers':'authorization,content-type,last-event-id','access-control-allow-methods':'GET,POST,OPTIONS'};
     if(request.method()==='OPTIONS')return route.fulfill({status:204,headers});
     const path=new URL(request.url()).pathname;
+    if(path.endsWith('/webhook-delivery'))return route.fulfill({status:404,json:{detail:'Webhook delivery not found'},headers});
     if(path==='/runs'&&request.method()==='GET')return route.fulfill({json:{items:[],next_cursor:null},headers});
     if(path.startsWith('/memory'))return route.fulfill({json:[],headers});
     if(path==='/runs/latest-unfinished')return route.fulfill({json:null,headers});
@@ -62,6 +63,7 @@ test('final review requires selected validation for the current integrated proje
     const request=route.request();const headers={'access-control-allow-origin':'http://127.0.0.1:5173','access-control-allow-headers':'authorization,content-type,last-event-id','access-control-allow-methods':'GET,POST,OPTIONS'};
     if(request.method()==='OPTIONS')return route.fulfill({status:204,headers});
     const path=new URL(request.url()).pathname;
+    if(path.endsWith('/webhook-delivery'))return route.fulfill({status:404,json:{detail:'Webhook delivery not found'},headers});
     if(path==='/runs/latest-unfinished')return route.fulfill({json:null,headers});
     if(path==='/runs'&&request.method()==='GET')return route.fulfill({json:{items:[],next_cursor:null},headers});
     if(path.startsWith('/memory'))return route.fulfill({json:[],headers});
@@ -87,6 +89,7 @@ test('automatically runs one unambiguous Swift package check under the existing 
     const request=route.request();const headers={'access-control-allow-origin':'http://127.0.0.1:5173','access-control-allow-headers':'authorization,content-type,last-event-id','access-control-allow-methods':'GET,POST,OPTIONS'};
     if(request.method()==='OPTIONS')return route.fulfill({status:204,headers});
     const path=new URL(request.url()).pathname;
+    if(path.endsWith('/webhook-delivery'))return route.fulfill({status:404,json:{detail:'Webhook delivery not found'},headers});
     if(path==='/runs/latest-unfinished')return route.fulfill({json:null,headers});
     if(path==='/runs'&&request.method()==='GET')return route.fulfill({json:{items:[],next_cursor:null},headers});
     if(path.startsWith('/memory'))return route.fulfill({json:[],headers});
@@ -116,6 +119,7 @@ test('leaves check selection to the user when multiple suggestions are available
     const request=route.request();const headers={'access-control-allow-origin':'http://127.0.0.1:5173','access-control-allow-headers':'authorization,content-type,last-event-id','access-control-allow-methods':'GET,POST,OPTIONS'};
     if(request.method()==='OPTIONS')return route.fulfill({status:204,headers});
     const path=new URL(request.url()).pathname;
+    if(path.endsWith('/webhook-delivery'))return route.fulfill({status:404,json:{detail:'Webhook delivery not found'},headers});
     if(path==='/runs/latest-unfinished')return route.fulfill({json:null,headers});
     if(path==='/runs'&&request.method()==='GET')return route.fulfill({json:{items:[],next_cursor:null},headers});
     if(path.startsWith('/memory'))return route.fulfill({json:[],headers});
@@ -129,4 +133,33 @@ test('leaves check selection to the user when multiple suggestions are available
   });
   await page.goto('/');await page.getByLabel('Engine token').fill('x'.repeat(32));await page.getByRole('button',{name:'Connect',exact:true}).click();await selectLocalModel(page,'fixture/model');await page.getByLabel('Workspace path').fill('C:\\fixture');await page.getByLabel('Objective',{exact:true}).fill(run.objective);await page.getByRole('button',{name:'Start objective'}).click();
   const panel=page.getByRole('region',{name:'Final run review'});await page.getByText('Choose a relevant project check.',{exact:true}).waitFor();await expect(panel.getByRole('button',{name:/Python tests \(pytest\):/})).toBeEnabled();await expect(panel.getByRole('button',{name:/JavaScript tests \(npm\):/})).toBeEnabled();await expect(panel.getByRole('button',{name:/Run check \(15 second limit\)/})).toBeEnabled();await expect(panel.getByRole('status')).toHaveCount(0);expect(dispatches).toBe(0);
+});
+
+test('reconciles an uncertain webhook reply only after explicit owner confirmation',async({page})=>{
+  const run={id:'webhook-reconcile-run',objective:'Review a callback response',state:'verifying',revision:2,acceptance_criteria:['The reply is useful']};
+  const delivery:{run_id:string;route_id:string;state:string;response_status:number|null;error:string|null;resolution:string|null;resolved_at:string|null;created_at:string;updated_at:string}={run_id:run.id,route_id:'support-inbox',state:'awaiting_review',response_status:null,error:null,resolution:null,resolved_at:null,created_at:'2026-12-06T00:00:00Z',updated_at:'2026-12-06T00:00:00Z'};
+  let resolutionRequest:unknown;
+  await page.route('http://127.0.0.1:8765/**',async route=>{
+    const request=route.request();const headers={'access-control-allow-origin':'http://127.0.0.1:5173','access-control-allow-headers':'authorization,content-type,last-event-id','access-control-allow-methods':'GET,POST,OPTIONS'};
+    if(request.method()==='OPTIONS')return route.fulfill({status:204,headers});
+    const path=new URL(request.url()).pathname;
+    if(path==='/runs/latest-unfinished')return route.fulfill({json:null,headers});
+    if(path==='/runs'&&request.method()==='GET')return route.fulfill({json:{items:[],next_cursor:null},headers});
+    if(path.startsWith('/memory'))return route.fulfill({json:[],headers});
+    if(path==='/models')return route.fulfill({json:[{id:'fixture/model'}],headers});
+    if(path.endsWith('/plan'))return route.fulfill({json:{tasks:[],ready:[],blocked:[]},headers});
+    if(path.endsWith('/workspace-changes'))return route.fulfill({json:{items:[],total:0,limit:100,offset:0,next_offset:null},headers});
+    if(path.endsWith('/webhook-delivery/reconcile')){
+      resolutionRequest=request.postDataJSON();expect(resolutionRequest).toEqual({resolution:'confirmed_not_delivered'});
+      delivery.state='sent';delivery.response_status=204;delivery.resolution='confirmed_not_delivered';delivery.resolved_at='2026-12-06T00:00:03Z';delivery.updated_at=delivery.resolved_at;
+      return route.fulfill({json:delivery,headers});
+    }
+    if(path.endsWith('/webhook-delivery'))return route.fulfill({json:delivery,headers});
+    if(path.endsWith('/review')){run.state='completed';run.revision=3;delivery.state='unknown';return route.fulfill({json:run,headers});}
+    if(path.endsWith('/events/stream'))return route.fulfill({headers,contentType:'text/event-stream',body:`id: 1\nevent: run_event\ndata: ${JSON.stringify({sequence:1,event_type:'model.message',payload:{message:{role:'assistant',content:'The reviewed support reply.'}},created_at:'2026-12-06T00:00:00Z'})}\n\nevent: done\ndata: {}\n\n`});
+    return route.fulfill({json:run,headers});
+  });
+  await page.goto('/');await page.getByLabel('Engine token').fill('x'.repeat(32));await page.getByRole('button',{name:'Connect',exact:true}).click();await selectLocalModel(page,'fixture/model');await page.getByLabel('Workspace path').fill('C:\\fixture');await page.getByLabel('Objective',{exact:true}).fill(run.objective);await page.getByRole('button',{name:'Start objective'}).click();
+  const review=page.getByRole('region',{name:'Final run review'});await page.getByText('The reviewed support reply.',{exact:true}).waitFor();await review.getByLabel('I reviewed the objective, result, and available evidence',{exact:true}).check();await review.getByLabel('Confirm criterion: The reply is useful',{exact:true}).check();await review.getByLabel('Final review rationale').fill('The reply addresses the support request.');await review.getByRole('button',{name:'Accept and complete run'}).click();
+  const callback=page.getByRole('region',{name:'Webhook delivery'});await expect(callback).toContainText('Status: unknown');await expect(callback.getByRole('button',{name:'Confirm and retry once'})).toBeDisabled();await callback.getByLabel('I checked the receiver and confirmed it did not get this reply.').check();await callback.getByRole('button',{name:'Confirm and retry once'}).click();await expect(callback).toContainText('You confirmed the previous attempt was not delivered and authorized one retry.');await expect(callback).toContainText('Status: sent');expect(resolutionRequest).toEqual({resolution:'confirmed_not_delivered'});
 });

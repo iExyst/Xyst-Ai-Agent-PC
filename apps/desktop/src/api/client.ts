@@ -450,6 +450,10 @@ export class EngineClient {
     return this.#request(`/runs/${encodeURIComponent(runId)}/webhook-delivery`);
   }
 
+  reconcileWebhookDelivery(runId:string,resolution:'confirmed_delivered'|'confirmed_not_delivered'): Promise<WebhookDelivery> {
+    return this.#request(`/runs/${encodeURIComponent(runId)}/webhook-delivery/reconcile`,{method:'POST',body:JSON.stringify({resolution})});
+  }
+
   a2aStatus(): Promise<{configured:boolean}> { return this.#request('/channels/a2a'); }
 
   a2aListenerStatus(): Promise<A2AListenerStatus> { return this.#request('/channels/a2a/listener'); }

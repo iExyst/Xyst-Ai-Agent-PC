@@ -189,8 +189,16 @@ class WebhookDeliveryRecord(BaseModel):
     ]
     response_status: int | None
     error: str | None
+    resolution: Literal["confirmed_delivered", "confirmed_not_delivered"] | None
+    resolved_at: datetime | None
     created_at: datetime
     updated_at: datetime
+
+
+class WebhookDeliveryReconciliation(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    resolution: Literal["confirmed_delivered", "confirmed_not_delivered"]
 
 
 class A2ACredentialRecord(BaseModel):

@@ -2292,6 +2292,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/runs/{run_id}/webhook-delivery/reconcile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reconcile Webhook Delivery */
+        post: operations["reconcile_webhook_delivery_runs__run_id__webhook_delivery_reconcile_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/runs/{run_id}/workspace-changes": {
         parameters: {
             query?: never;
@@ -6429,6 +6446,14 @@ export interface components {
             /** Secret */
             secret: string;
         };
+        /** WebhookDeliveryReconciliation */
+        WebhookDeliveryReconciliation: {
+            /**
+             * Resolution
+             * @enum {string}
+             */
+            resolution: "confirmed_delivered" | "confirmed_not_delivered";
+        };
         /** WebhookDeliveryRecord */
         WebhookDeliveryRecord: {
             /**
@@ -6438,6 +6463,10 @@ export interface components {
             created_at: string;
             /** Error */
             error: string | null;
+            /** Resolution */
+            resolution: ("confirmed_delivered" | "confirmed_not_delivered") | null;
+            /** Resolved At */
+            resolved_at: string | null;
             /** Response Status */
             response_status: number | null;
             /** Route Id */
@@ -11463,6 +11492,41 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookDeliveryRecord"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reconcile_webhook_delivery_runs__run_id__webhook_delivery_reconcile_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebhookDeliveryReconciliation"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

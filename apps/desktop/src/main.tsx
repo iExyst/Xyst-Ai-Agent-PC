@@ -23,6 +23,7 @@ const SkillsPanel=lazy(()=>import('./SkillsPanel.tsx').then(module=>({default:mo
 const SystemMonitorPanel=lazy(()=>import('./SystemMonitorPanel.tsx').then(module=>({default:module.SystemMonitorPanel})));
 const ProviderSetup=lazy(()=>import('./ProviderSetup.tsx').then(module=>({default:module.ProviderSetup})));
 const RunReviewPanel=lazy(()=>import('./RunReviewPanel.tsx').then(module=>({default:module.RunReviewPanel})));
+const WebhookDeliveryPanel=lazy(()=>import('./WebhookDeliveryPanel.tsx').then(module=>({default:module.WebhookDeliveryPanel})));
 const SavedRunsPanel=lazy(()=>import('./SavedRunsPanel.tsx').then(module=>({default:module.SavedRunsPanel})));
 const SpecialistProfilesPanel=lazy(()=>import('./SpecialistProfilesPanel.tsx').then(module=>({default:module.SpecialistProfilesPanel})));
 const MCPPanel=lazy(()=>import('./MCPPanel.tsx').then(module=>({default:module.MCPPanel})));
@@ -787,6 +788,7 @@ function App() {
       {artifacts.length > 0 && <Suspense fallback={<p role="status">Loading run artifacts…</p>}><ArtifactPanel artifacts={artifacts} client={client} onError={setError}/></Suspense>}
       {run && plan && <Suspense fallback={<p role="status">Loading task plan…</p>}><PlanPanel key={run.id} plan={plan} client={client} runId={run.id} partials={specialistPartials} onReviewed={setPlan} onDispatch={()=>void dispatchPlan()} canDispatch={!busy&&run.state==='verifying'&&Boolean(run.model)} canCancelQueued={!busy&&run.state==='verifying'} hasSelectedModel={Boolean(run.model)} /></Suspense>}
       {run?.state==='verifying'&&<Suspense fallback={<p role="status">Loading final review…</p>}><RunReviewPanel key={`${run.id}:${run.revision}`} client={client} run={run} canAccept={plan!==undefined&&plan.tasks.every(task=>task.status==='completed')} onReviewed={next=>{setRun(next);setHistoryRefresh(value=>value+1);}}/></Suspense>}
+      {run&&client&&(run.state==='verifying'||run.state==='completed')&&<Suspense fallback={<p role="status">Checking callback status…</p>}><WebhookDeliveryPanel key={`${run.id}:${run.revision}`} client={client} runId={run.id} runState={run.state}/></Suspense>}
       </div>
     </>}</main></div></div>;
 }

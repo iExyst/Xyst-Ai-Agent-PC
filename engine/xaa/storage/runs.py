@@ -24,7 +24,7 @@ from xaa.runtime.states import ALLOWED_TRANSITIONS, RunState
 from xaa.storage.artifact_names import safe_upload_filename
 from xaa.storage.conversation_index import install_index
 
-DATABASE_SCHEMA_VERSION = 56
+DATABASE_SCHEMA_VERSION = 57
 
 
 def _is_normalized_relative_workspace_path(path: str) -> bool:
@@ -1261,10 +1261,23 @@ class RunStore:
                     payload_sha256 TEXT,
                     response_status INTEGER,
                     error TEXT,
+                    resolution TEXT CHECK(resolution IN
+                        ('confirmed_delivered','confirmed_not_delivered')),
+                    resolved_at TEXT,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 )"""
             )
+            webhook_delivery_columns = {
+                row["name"] for row in connection.execute("PRAGMA table_info(webhook_deliveries)")
+            }
+            if "resolution" not in webhook_delivery_columns:
+                connection.execute(
+                    "ALTER TABLE webhook_deliveries ADD COLUMN resolution TEXT "
+                    "CHECK(resolution IN ('confirmed_delivered','confirmed_not_delivered'))"
+                )
+            if "resolved_at" not in webhook_delivery_columns:
+                connection.execute("ALTER TABLE webhook_deliveries ADD COLUMN resolved_at TEXT")
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS webhook_deliveries_pending "
                 "ON webhook_deliveries(state,created_at)"
@@ -1272,6 +1285,12 @@ class RunStore:
             connection.execute(
                 "UPDATE webhook_deliveries SET state='unknown',error='Process stopped during callback delivery.',updated_at=? "
                 "WHERE state='sending'",
+                (utc_now(),),
+            )
+            connection.execute(
+                "UPDATE webhook_deliveries SET state='unknown',"
+                "error='Owner-confirmed callback retry was interrupted; inspect the receiver before retrying.',"
+                "updated_at=? WHERE state='pending'",
                 (utc_now(),),
             )
             connection.execute(f"PRAGMA user_version={DATABASE_SCHEMA_VERSION}")

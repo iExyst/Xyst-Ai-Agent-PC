@@ -9856,6 +9856,24 @@
         "title": "WebhookCredentialRecord",
         "type": "object"
       },
+      "WebhookDeliveryReconciliation": {
+        "additionalProperties": false,
+        "properties": {
+          "resolution": {
+            "enum": [
+              "confirmed_delivered",
+              "confirmed_not_delivered"
+            ],
+            "title": "Resolution",
+            "type": "string"
+          }
+        },
+        "required": [
+          "resolution"
+        ],
+        "title": "WebhookDeliveryReconciliation",
+        "type": "object"
+      },
       "WebhookDeliveryRecord": {
         "properties": {
           "created_at": {
@@ -9873,6 +9891,33 @@
               }
             ],
             "title": "Error"
+          },
+          "resolution": {
+            "anyOf": [
+              {
+                "enum": [
+                  "confirmed_delivered",
+                  "confirmed_not_delivered"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
           },
           "response_status": {
             "anyOf": [
@@ -9918,6 +9963,8 @@
           "state",
           "response_status",
           "error",
+          "resolution",
+          "resolved_at",
           "created_at",
           "updated_at"
         ],
@@ -17334,6 +17381,60 @@
           }
         ],
         "summary": "Get Webhook Delivery"
+      }
+    },
+    "/runs/{run_id}/webhook-delivery/reconcile": {
+      "post": {
+        "operationId": "reconcile_webhook_delivery_runs__run_id__webhook_delivery_reconcile_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookDeliveryReconciliation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookDeliveryRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reconcile Webhook Delivery"
       }
     },
     "/runs/{run_id}/workspace-changes": {

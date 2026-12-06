@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import sqlite3
@@ -64,6 +65,103 @@ def test_schema_fifty_five_adds_webhook_route_and_delivery_tables(workspace_tmp_
         ).fetchone()
     assert delivery["state"] == "unknown"
     assert "Process stopped" in delivery["error"]
+
+
+def test_schema_fifty_six_adds_webhook_delivery_reconciliation_without_losing_state(
+    workspace_tmp_path,
+):
+    database = workspace_tmp_path / "schema-fifty-six-webhook-reconciliation.sqlite3"
+    store = RunStore(database)
+    run_id = store.create_run(
+        objective="Keep an uncertain callback",
+        acceptance_criteria=[],
+        workspace=None,
+        mode="observe",
+        model=None,
+    )["id"]
+    now = utc_now()
+    saved_payload = '{"event_id":"event-7","run_id":"run-7","text":"Saved reply"}'
+    saved_digest = hashlib.sha256(saved_payload.encode()).hexdigest()
+    with store.connection() as connection:
+        connection.execute(
+            "INSERT INTO webhook_deliveries "
+            "(id,run_id,route_id,event_id,callback_url,state,payload,payload_sha256,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,'unknown',?,?,?,?)",
+            (
+                "uncertain-56",
+                run_id,
+                "alerts",
+                "event-7",
+                "https://callback.example.test/",
+                saved_payload,
+                saved_digest,
+                now,
+                now,
+            ),
+        )
+        connection.execute("ALTER TABLE webhook_deliveries DROP COLUMN resolution")
+        connection.execute("ALTER TABLE webhook_deliveries DROP COLUMN resolved_at")
+        connection.execute("PRAGMA user_version=56")
+
+    migrated = RunStore(database)
+    with migrated.connection() as connection:
+        delivery = connection.execute(
+            "SELECT state,payload,payload_sha256,resolution,resolved_at "
+            "FROM webhook_deliveries WHERE run_id=?",
+            (run_id,),
+        ).fetchone()
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 57
+        assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+    assert delivery["state"] == "unknown"
+    assert delivery["payload"] == saved_payload
+    assert delivery["payload_sha256"] == saved_digest
+    assert delivery["resolution"] is None
+    assert delivery["resolved_at"] is None
+
+
+def test_pending_webhook_retry_recovers_to_unknown_after_process_restart(workspace_tmp_path):
+    database = workspace_tmp_path / "webhook-pending-retry-recovery.sqlite3"
+    store = RunStore(database)
+    run_id = store.create_run(
+        objective="Recover explicit webhook retry",
+        acceptance_criteria=[],
+        workspace=None,
+        mode="observe",
+        model=None,
+    )["id"]
+    now = utc_now()
+    with store.connection() as connection:
+        connection.execute(
+            "INSERT INTO webhook_deliveries "
+            "(id,run_id,route_id,event_id,callback_url,state,payload,payload_sha256,"
+            "resolution,resolved_at,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,'pending',?,?,?,?,?,?)",
+            (
+                "interrupted-owner-retry",
+                run_id,
+                "alerts",
+                "event-9",
+                "https://callback.example.test/",
+                '{"event_id":"event-9","text":"Approved reply"}',
+                "a" * 64,
+                "confirmed_not_delivered",
+                now,
+                now,
+                now,
+            ),
+        )
+
+    recovered = RunStore(database)
+    with recovered.connection() as connection:
+        delivery = connection.execute(
+            "SELECT state,error,resolution,resolved_at FROM webhook_deliveries WHERE run_id=?",
+            (run_id,),
+        ).fetchone()
+    assert delivery["state"] == "unknown"
+    assert "interrupted" in delivery["error"]
+    assert delivery["resolution"] == "confirmed_not_delivered"
+    assert delivery["resolved_at"] == now
 
 
 def test_schema_fifty_two_adds_local_files_table_without_losing_history(workspace_tmp_path):
