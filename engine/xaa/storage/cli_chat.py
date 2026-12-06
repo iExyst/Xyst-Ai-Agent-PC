@@ -26,6 +26,10 @@ class ChatSessionBranchedError(ValueError):
     """Raised when an ended local session is used as a fork source again."""
 
 
+class ChatSessionEndedError(ValueError):
+    """Raised when a caller attempts to change an already persisted end reason."""
+
+
 def _clip_utf8(value: str, max_bytes: int) -> str:
     raw = value.encode("utf-8")
     if len(raw) <= max_bytes:
@@ -368,6 +372,82 @@ class CLIChatStore:
                 (normalized, session_id),
             )
             return result.rowcount == 1
+
+    def update_hermes_metadata(
+        self, session_id: str, *, title: str | None, end_reason: str | None
+    ) -> dict[str, Any] | None:
+        """Update local Hermes session title and/or close reason atomically."""
+        self.validate_id(session_id)
+        normalized_title: str | None = None
+        if title is not None:
+            normalized_title = title.strip()
+            if (
+                not normalized_title
+                or len(normalized_title) > 80
+                or any(
+                    unicodedata.category(character) in {"Cc", "Cs"}
+                    for character in normalized_title
+                )
+            ):
+                raise ValueError(
+                    "Chat title must contain 1–80 characters and no control characters."
+                )
+        normalized_reason: str | None = None
+        if end_reason is not None:
+            normalized_reason = end_reason.strip()
+            if (
+                not normalized_reason
+                or len(normalized_reason) > 160
+                or any(
+                    unicodedata.category(character) in {"Cc", "Cs"}
+                    for character in normalized_reason
+                )
+            ):
+                raise ValueError("Session end reason must contain 1–160 printable characters.")
+        now = utc_now()
+        with self.runs.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            session = connection.execute(
+                "SELECT end_reason FROM sessions WHERE id=? AND channel='cli' "
+                "AND account_id='local-user' AND EXISTS ("
+                "SELECT 1 FROM cli_chat_config WHERE session_id=sessions.id)",
+                (session_id,),
+            ).fetchone()
+            if session is None:
+                return None
+            if normalized_reason is not None:
+                if session["end_reason"] is not None:
+                    if session["end_reason"] != normalized_reason:
+                        raise ChatSessionEndedError(
+                            "Session has already ended with a different reason."
+                        )
+                else:
+                    active = connection.execute(
+                        "SELECT 1 FROM runs AS r JOIN run_events AS e ON e.run_id=r.id "
+                        "WHERE e.event_type='run.queued' "
+                        "AND json_extract(e.payload,'$.hermes_session_id')=? "
+                        "AND r.state NOT IN ('completed','failed','cancelled','blocked','paused') "
+                        "LIMIT 1",
+                        (session_id,),
+                    ).fetchone()
+                    if active is not None:
+                        raise ChatSessionActiveError(
+                            "Cannot end a session while its run is active."
+                        )
+            if normalized_title is not None:
+                connection.execute(
+                    "UPDATE sessions SET title=?,updated_at=? WHERE id=?",
+                    (normalized_title, now, session_id),
+                )
+            if normalized_reason is not None and session["end_reason"] is None:
+                connection.execute(
+                    "UPDATE sessions SET ended_at=?,end_reason=?,updated_at=? "
+                    "WHERE id=? AND end_reason IS NULL",
+                    (now, normalized_reason, now, session_id),
+                )
+            elif normalized_title is not None:
+                connection.execute("UPDATE sessions SET updated_at=? WHERE id=?", (now, session_id))
+        return self.get_session_summary(session_id)
 
     def lock_model(self, session_id: str, model: str) -> dict[str, Any] | None:
         """Persist the confirmed model for an idle, active local API session."""

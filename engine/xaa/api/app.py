@@ -219,6 +219,7 @@ from xaa.storage.cli_chat import (
     MAX_SHARED_CHAT_MESSAGE_BYTES,
     ChatSessionActiveError,
     ChatSessionBranchedError,
+    ChatSessionEndedError,
     CLIChatStore,
 )
 from xaa.storage.commands import CommandJournal
@@ -415,6 +416,25 @@ class HermesSessionForkRequest(BaseModel):
     def validate_identifier_aliases(self) -> HermesSessionForkRequest:
         if self.id is not None and self.session_id is not None:
             raise ValueError("Provide either id or session_id, not both.")
+        return self
+
+
+class HermesSessionMetadataUpdateRequest(BaseModel):
+    """Supported title and end-reason fields from Hermes session metadata updates."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    title: StrictStr | None = Field(default=None, max_length=80)
+    end_reason: StrictStr | None = Field(default=None, max_length=160)
+
+    @model_validator(mode="after")
+    def validate_metadata_fields(self) -> HermesSessionMetadataUpdateRequest:
+        if not self.model_fields_set:
+            raise ValueError("Provide title or end_reason.")
+        if "title" in self.model_fields_set and self.title is None:
+            raise ValueError("Session title cannot be cleared.")
+        if "end_reason" in self.model_fields_set and self.end_reason is None:
+            raise ValueError("Session end_reason cannot be cleared.")
         return self
 
 
@@ -11192,6 +11212,7 @@ def create_app(
                 "native_session_chat_sync": False,
                 "native_session_update": False,
                 "native_session_title_update": True,
+                "native_session_end_reason_update": True,
                 "native_session_messages": True,
                 "provider_hosted_files": False,
                 "realtime_voice": False,
@@ -11230,6 +11251,9 @@ def create_app(
                     method="DELETE", path="/api/sessions/{session_id}"
                 ),
                 "session_title_update": ApiCapabilityEndpoint(
+                    method="PATCH", path="/api/sessions/{session_id}"
+                ),
+                "session_end_reason_update": ApiCapabilityEndpoint(
                     method="PATCH", path="/api/sessions/{session_id}"
                 ),
                 "session_messages": ApiCapabilityEndpoint(
@@ -11359,18 +11383,21 @@ def create_app(
         return {"object": "hermes.session", "session": summary}
 
     @app.patch("/api/sessions/{session_id}", response_model=dict[str, Any])
-    async def update_hermes_session_title(
+    async def update_hermes_session_metadata(
         session_id: str,
-        payload: CLIChatSessionTitle,
+        payload: HermesSessionMetadataUpdateRequest,
         _: None = Depends(authenticate),
     ) -> dict[str, Any]:
         try:
-            renamed = cli_chat_store.rename(session_id, payload.title)
+            record = cli_chat_store.update_hermes_metadata(
+                session_id, title=payload.title, end_reason=payload.end_reason
+            )
+        except ChatSessionActiveError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ChatSessionEndedError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        if not renamed:
-            raise HTTPException(status_code=404, detail="Session not found.")
-        record = cli_chat_store.get_session_summary(session_id)
         if record is None:
             raise HTTPException(status_code=404, detail="Session not found.")
         return {"object": "hermes.session", "session": hermes_session_summary(record)}
@@ -11671,6 +11698,14 @@ def create_app(
         payload: HermesSessionModelLockRequest,
         _: None = Depends(authenticate),
     ) -> HermesSessionModelLockResponse:
+        try:
+            session = cli_chat_store.get_session_summary(session_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if session is None:
+            raise HTTPException(status_code=404, detail="Session not found.")
+        if session.get("end_reason") is not None:
+            raise HTTPException(status_code=409, detail="This session has already ended.")
         model_id = payload.model if payload.model is not None else payload.model_id
         assert model_id is not None
         try:

@@ -3248,6 +3248,38 @@
         "title": "HermesSessionForkRequest",
         "type": "object"
       },
+      "HermesSessionMetadataUpdateRequest": {
+        "additionalProperties": false,
+        "description": "Supported title and end-reason fields from Hermes session metadata updates.",
+        "properties": {
+          "end_reason": {
+            "anyOf": [
+              {
+                "maxLength": 160,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Reason"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "title": "HermesSessionMetadataUpdateRequest",
+        "type": "object"
+      },
       "HermesSessionModelLockRequest": {
         "additionalProperties": false,
         "description": "A model lock restricted to a model in X.A.A.'s active provider catalog.",
@@ -11489,7 +11521,7 @@
         "summary": "Get Hermes Session"
       },
       "patch": {
-        "operationId": "update_hermes_session_title_api_sessions__session_id__patch",
+        "operationId": "update_hermes_session_metadata_api_sessions__session_id__patch",
         "parameters": [
           {
             "in": "path",
@@ -11505,7 +11537,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CLIChatSessionTitle"
+                "$ref": "#/components/schemas/HermesSessionMetadataUpdateRequest"
               }
             }
           },
@@ -11517,7 +11549,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Update Hermes Session Title Api Sessions  Session Id  Patch",
+                  "title": "Response Update Hermes Session Metadata Api Sessions  Session Id  Patch",
                   "type": "object"
                 }
               }
@@ -11540,7 +11572,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Update Hermes Session Title"
+        "summary": "Update Hermes Session Metadata"
       }
     },
     "/api/sessions/{session_id}/chat": {

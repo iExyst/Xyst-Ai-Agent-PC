@@ -154,8 +154,8 @@ export interface paths {
         delete: operations["delete_hermes_session_api_sessions__session_id__delete"];
         options?: never;
         head?: never;
-        /** Update Hermes Session Title */
-        patch: operations["update_hermes_session_title_api_sessions__session_id__patch"];
+        /** Update Hermes Session Metadata */
+        patch: operations["update_hermes_session_metadata_api_sessions__session_id__patch"];
         trace?: never;
     };
     "/api/sessions/{session_id}/chat": {
@@ -4511,6 +4511,16 @@ export interface components {
             title?: string | null;
         };
         /**
+         * HermesSessionMetadataUpdateRequest
+         * @description Supported title and end-reason fields from Hermes session metadata updates.
+         */
+        HermesSessionMetadataUpdateRequest: {
+            /** End Reason */
+            end_reason?: string | null;
+            /** Title */
+            title?: string | null;
+        };
+        /**
          * HermesSessionModelLockRequest
          * @description A model lock restricted to a model in X.A.A.'s active provider catalog.
          */
@@ -7452,7 +7462,7 @@ export interface operations {
             };
         };
     };
-    update_hermes_session_title_api_sessions__session_id__patch: {
+    update_hermes_session_metadata_api_sessions__session_id__patch: {
         parameters: {
             query?: never;
             header?: never;
@@ -7463,7 +7473,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CLIChatSessionTitle"];
+                "application/json": components["schemas"]["HermesSessionMetadataUpdateRequest"];
             };
         };
         responses: {

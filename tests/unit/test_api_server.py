@@ -3098,6 +3098,75 @@ def test_hermes_session_model_lock_persists_only_available_models(
         )
 
 
+def test_hermes_session_metadata_can_close_an_idle_session_atomically(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-hermes-session-metadata.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    with TestClient(app) as client:
+        path = "/api/sessions/metadata-session"
+        assert client.patch(path, json={"end_reason": "finished"}).status_code == 401
+        capabilities = client.get("/v1/capabilities", headers=HEADERS).json()
+        assert capabilities["features"]["native_session_end_reason_update"] is True
+        assert capabilities["endpoints"]["session_end_reason_update"] == {
+            "method": "PATCH",
+            "path": "/api/sessions/{session_id}",
+        }
+        created = client.post(
+            "/api/sessions",
+            headers=HEADERS,
+            json={"id": "metadata-session", "model": "fixture/model", "title": "Before"},
+        )
+        assert created.status_code == 201
+        updated = client.patch(
+            path,
+            headers=HEADERS,
+            json={"title": "Finished", "end_reason": "owner_finished"},
+        )
+        assert updated.status_code == 200
+        assert updated.json()["session"]["title"] == "Finished"
+        assert updated.json()["session"]["end_reason"] == "owner_finished"
+        assert updated.json()["session"]["ended_at"]
+        same_reason = client.patch(path, headers=HEADERS, json={"end_reason": "owner_finished"})
+        assert same_reason.status_code == 200
+        assert (
+            client.patch(path, headers=HEADERS, json={"end_reason": "different"}).status_code == 409
+        )
+        assert (
+            client.post(f"{path}/chat", headers=HEADERS, json={"input": "Too late"}).status_code
+            == 409
+        )
+        assert client.patch(path, headers=HEADERS, json={}).status_code == 422
+        assert client.patch(path, headers=HEADERS, json={"title": None}).status_code == 422
+        assert client.patch(path, headers=HEADERS, json={"archived": True}).status_code == 422
+
+        active_created = client.post(
+            "/api/sessions",
+            headers=HEADERS,
+            json={"id": "active-metadata", "model": "fixture/model", "title": "Keep"},
+        )
+        assert active_created.status_code == 201
+        store.create_run(
+            objective="Keep metadata session active.",
+            acceptance_criteria=["Metadata is not partially changed."],
+            workspace=None,
+            mode="observe",
+            model="fixture/model",
+            hermes_session_id="active-metadata",
+            hermes_session_input="Active turn",
+        )
+        blocked = client.patch(
+            "/api/sessions/active-metadata",
+            headers=HEADERS,
+            json={"title": "Must roll back", "end_reason": "owner_finished"},
+        )
+        assert blocked.status_code == 409
+        assert (
+            client.get("/api/sessions/active-metadata", headers=HEADERS).json()["session"]["title"]
+            == "Keep"
+        )
+
+
 def test_v1_cors_allows_configured_desktop_origin_only(workspace_tmp_path: Path) -> None:
     app = create_app(
         FixtureProvider(),
