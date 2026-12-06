@@ -147,10 +147,10 @@ def test_schema_fifty_seven_adds_session_parent_link_without_losing_sessions(wor
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
 
 
-def test_schema_fifty_nine_adds_session_sidebar_flags_without_losing_metadata(
+def test_schema_sixty_adds_unread_sidebar_flag_without_losing_metadata(
     workspace_tmp_path,
 ):
-    database = workspace_tmp_path / "schema-fifty-nine-session-sidebar.sqlite3"
+    database = workspace_tmp_path / "schema-sixty-session-sidebar.sqlite3"
     store = RunStore(database)
     now = utc_now()
     with store.connection() as connection:
@@ -159,17 +159,17 @@ def test_schema_fifty_nine_adds_session_sidebar_flags_without_losing_metadata(
             "VALUES('sidebar-session','cli','local-user','Saved title',?,?,?,?)",
             (now, now, now, "finished"),
         )
-        for column in ("pinned", "archived", "hidden"):
+        for column in ("pinned", "archived", "hidden", "unread"):
             connection.execute(f"ALTER TABLE sessions DROP COLUMN {column}")
-        connection.execute("PRAGMA user_version=59")
+        connection.execute("PRAGMA user_version=60")
 
     migrated = RunStore(database)
     with migrated.connection() as connection:
         session = connection.execute(
-            "SELECT title,ended_at,end_reason,pinned,archived,hidden FROM sessions "
+            "SELECT title,ended_at,end_reason,pinned,archived,hidden,unread FROM sessions "
             "WHERE id='sidebar-session'"
         ).fetchone()
-        assert tuple(session) == ("Saved title", now, "finished", 0, 0, 0)
+        assert tuple(session) == ("Saved title", now, "finished", 0, 0, 0, 0)
         assert connection.execute("PRAGMA user_version").fetchone()[0] == DATABASE_SCHEMA_VERSION
         assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []

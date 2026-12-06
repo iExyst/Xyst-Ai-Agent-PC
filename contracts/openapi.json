@@ -3308,6 +3308,17 @@
               }
             ],
             "title": "Title"
+          },
+          "unread": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unread"
           }
         },
         "title": "HermesSessionMetadataUpdateRequest",

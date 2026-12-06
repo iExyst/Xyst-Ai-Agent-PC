@@ -429,6 +429,7 @@ class HermesSessionMetadataUpdateRequest(BaseModel):
     pinned: StrictBool | None = None
     archived: StrictBool | None = None
     hidden: StrictBool | None = None
+    unread: StrictBool | None = None
 
     @model_validator(mode="after")
     def validate_metadata_fields(self) -> HermesSessionMetadataUpdateRequest:
@@ -438,7 +439,7 @@ class HermesSessionMetadataUpdateRequest(BaseModel):
             raise ValueError("Session title cannot be cleared.")
         if "end_reason" in self.model_fields_set and self.end_reason is None:
             raise ValueError("Session end_reason cannot be cleared.")
-        for field_name in ("pinned", "archived", "hidden"):
+        for field_name in ("pinned", "archived", "hidden", "unread"):
             if field_name in self.model_fields_set and getattr(self, field_name) is None:
                 raise ValueError(f"Session {field_name} cannot be null.")
         return self
@@ -11291,6 +11292,7 @@ def create_app(
             "pinned": bool(record.get("pinned", False)),
             "archived": bool(record.get("archived", False)),
             "hidden": bool(record.get("hidden", False)),
+            "unread": bool(record.get("unread", False)),
             "last_active": last_active,
             "message_count": message_count,
             "preview": preview[:240] if isinstance(preview, str) else "",
@@ -11432,6 +11434,7 @@ def create_app(
                 pinned=payload.pinned,
                 archived=payload.archived,
                 hidden=payload.hidden,
+                unread=payload.unread,
             )
         except ChatSessionActiveError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc

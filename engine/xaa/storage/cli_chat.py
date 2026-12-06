@@ -167,7 +167,7 @@ class CLIChatStore:
         with self.runs.connection() as connection:
             rows = connection.execute(
                 "SELECT s.id AS session_id,s.parent_session_id,s.ended_at,s.end_reason,"
-                "s.pinned,s.archived,s.hidden,"
+                "s.pinned,s.archived,s.hidden,s.unread,"
                 "s.title,c.model,s.updated_at, "
                 "(SELECT COUNT(*) FROM messages AS m WHERE m.session_id=s.id) AS message_count, "
                 "(SELECT content FROM messages AS m WHERE m.session_id=s.id "
@@ -186,7 +186,7 @@ class CLIChatStore:
         with self.runs.connection() as connection:
             row = connection.execute(
                 "SELECT s.id AS session_id,s.parent_session_id,s.ended_at,s.end_reason,"
-                "s.pinned,s.archived,s.hidden,"
+                "s.pinned,s.archived,s.hidden,s.unread,"
                 "s.title,c.model,s.updated_at, "
                 "(SELECT COUNT(*) FROM messages AS m WHERE m.session_id=s.id) AS message_count, "
                 "(SELECT content FROM messages AS m WHERE m.session_id=s.id "
@@ -422,6 +422,7 @@ class CLIChatStore:
         pinned: bool | None = None,
         archived: bool | None = None,
         hidden: bool | None = None,
+        unread: bool | None = None,
     ) -> dict[str, Any] | None:
         """Update supported local Hermes metadata atomically."""
         self.validate_id(session_id)
@@ -455,7 +456,7 @@ class CLIChatStore:
         with self.runs.connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             session = connection.execute(
-                "SELECT end_reason,pinned,archived,hidden FROM sessions WHERE id=? AND channel='cli' "
+                "SELECT end_reason,pinned,archived,hidden,unread FROM sessions WHERE id=? AND channel='cli' "
                 "AND account_id='local-user' AND EXISTS ("
                 "SELECT 1 FROM cli_chat_config WHERE session_id=sessions.id)",
                 (session_id,),
@@ -484,10 +485,11 @@ class CLIChatStore:
             pinned_value = int(session["pinned"]) if pinned is None else int(pinned)
             archived_value = int(session["archived"]) if archived is None else int(archived)
             hidden_value = int(session["hidden"]) if hidden is None else int(hidden)
+            unread_value = int(session["unread"]) if unread is None else int(unread)
             if pinned is True:
                 hidden_value = 0
             connection.execute(
-                "UPDATE sessions SET title=COALESCE(?,title),pinned=?,archived=?,hidden=?,"
+                "UPDATE sessions SET title=COALESCE(?,title),pinned=?,archived=?,hidden=?,unread=?,"
                 "ended_at=CASE WHEN ? IS NULL THEN ended_at ELSE COALESCE(ended_at,?) END,"
                 "end_reason=COALESCE(end_reason,?),updated_at=? WHERE id=?",
                 (
@@ -495,6 +497,7 @@ class CLIChatStore:
                     pinned_value,
                     archived_value,
                     hidden_value,
+                    unread_value,
                     normalized_reason,
                     now,
                     normalized_reason,

@@ -4525,6 +4525,8 @@ export interface components {
             pinned?: boolean | null;
             /** Title */
             title?: string | null;
+            /** Unread */
+            unread?: boolean | null;
         };
         /**
          * HermesSessionModelLockRequest

@@ -24,7 +24,7 @@ from xaa.runtime.states import ALLOWED_TRANSITIONS, RunState
 from xaa.storage.artifact_names import safe_upload_filename
 from xaa.storage.conversation_index import install_index
 
-DATABASE_SCHEMA_VERSION = 60
+DATABASE_SCHEMA_VERSION = 61
 
 
 def _is_normalized_relative_workspace_path(path: str) -> bool:
@@ -435,6 +435,7 @@ class RunStore:
                     pinned INTEGER NOT NULL DEFAULT 0 CHECK(pinned IN (0,1)),
                     archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1)),
                     hidden INTEGER NOT NULL DEFAULT 0 CHECK(hidden IN (0,1)),
+                    unread INTEGER NOT NULL DEFAULT 0 CHECK(unread IN (0,1)),
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
                     schema_version INTEGER NOT NULL DEFAULT 1
@@ -1311,7 +1312,7 @@ class RunStore:
                 connection.execute("ALTER TABLE sessions ADD COLUMN ended_at TEXT")
             if "end_reason" not in session_columns:
                 connection.execute("ALTER TABLE sessions ADD COLUMN end_reason TEXT")
-            for column in ("pinned", "archived", "hidden"):
+            for column in ("pinned", "archived", "hidden", "unread"):
                 if column not in session_columns:
                     connection.execute(
                         f"ALTER TABLE sessions ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0 "

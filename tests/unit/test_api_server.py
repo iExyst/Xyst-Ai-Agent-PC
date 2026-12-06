@@ -2669,6 +2669,7 @@ def test_hermes_session_create_is_authenticated_and_model_scoped(workspace_tmp_p
                 "pinned": False,
                 "archived": False,
                 "hidden": False,
+                "unread": False,
                 "message_count": 0,
                 "preview": "",
             },
@@ -3198,7 +3199,14 @@ def test_hermes_session_metadata_can_close_an_idle_session_atomically(
         )
         assert client.patch(path, headers=HEADERS, json={}).status_code == 422
         assert client.patch(path, headers=HEADERS, json={"title": None}).status_code == 422
-        assert client.patch(path, headers=HEADERS, json={"unread": True}).status_code == 422
+        unread = client.patch(path, headers=HEADERS, json={"unread": True})
+        assert unread.status_code == 200
+        assert unread.json()["session"]["unread"] is True
+        visible_with_hidden = client.get(
+            "/api/sessions?title=Finished&include_hidden=true", headers=HEADERS
+        )
+        assert visible_with_hidden.json()["data"][0]["unread"] is True
+        client.patch(path, headers=HEADERS, json={"unread": False})
 
         active_created = client.post(
             "/api/sessions",
