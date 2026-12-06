@@ -2608,7 +2608,7 @@ def test_hermes_run_status_exposes_completed_output_and_usage(workspace_tmp_path
         run_id = created.json()["id"]
         with store.atomic_connection() as connection:
             connection.execute(
-                "UPDATE runs SET state='completed',updated_at=? WHERE id=?",
+                "UPDATE runs SET state='verifying',updated_at=? WHERE id=?",
                 (utc_now(), run_id),
             )
             RunStore.record_event(
@@ -2620,6 +2620,15 @@ def test_hermes_run_status_exposes_completed_output_and_usage(workspace_tmp_path
                     "message": {"role": "assistant", "content": "Verified fixture answer"},
                     "usage": {"prompt_tokens": 12, "completion_tokens": 4, "total_tokens": 16},
                 },
+            )
+        pending_review = client.get(f"/v1/runs/{run_id}", headers=headers)
+        assert pending_review.status_code == 200
+        assert pending_review.json()["status"] == "running"
+        assert pending_review.json()["output"] is None
+        with store.atomic_connection() as connection:
+            connection.execute(
+                "UPDATE runs SET state='completed',updated_at=? WHERE id=?",
+                (utc_now(), run_id),
             )
         status = client.get(f"/v1/runs/{run_id}", headers=headers)
         assert status.status_code == 200
