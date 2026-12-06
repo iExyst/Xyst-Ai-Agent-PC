@@ -2712,7 +2712,9 @@ def test_hermes_session_message_history_is_bounded_and_paginated(workspace_tmp_p
             "path": "/api/sessions/{session_id}/export",
         }
         assert client.get(path, headers=HEADERS).status_code == 404
-        assert client.get("/api/sessions/history-session/export", headers=HEADERS).status_code == 404
+        assert (
+            client.get("/api/sessions/history-session/export", headers=HEADERS).status_code == 404
+        )
         created = client.post(
             "/chat/sessions/history-session",
             headers=HEADERS,
