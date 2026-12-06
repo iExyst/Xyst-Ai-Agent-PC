@@ -2553,9 +2553,14 @@ def test_hermes_session_list_get_and_delete_are_authenticated(workspace_tmp_path
         assert client.get("/api/sessions").status_code == 401
         assert client.get("/api/sessions/parity-session").status_code == 401
         assert client.delete("/api/sessions/parity-session").status_code == 401
+        assert (
+            client.patch("/api/sessions/parity-session", json={"title": "renamed"}).status_code
+            == 401
+        )
         capabilities = client.get("/v1/capabilities", headers=HEADERS).json()
         assert capabilities["features"]["native_session_list"] is True
         assert capabilities["features"]["native_session_create"] is False
+        assert capabilities["features"]["native_session_title_update"] is True
         created = client.post(
             "/chat/sessions/parity-session",
             headers=HEADERS,
@@ -2586,6 +2591,20 @@ def test_hermes_session_list_get_and_delete_are_authenticated(workspace_tmp_path
         assert detail.status_code == 200
         assert detail.json()["object"] == "hermes.session"
         assert detail.json()["session"]["title"] == "parity-session"
+
+        renamed = client.patch(
+            "/api/sessions/parity-session", headers=HEADERS, json={"title": "A better title"}
+        )
+        assert renamed.status_code == 200
+        assert renamed.json()["session"]["title"] == "A better title"
+        assert (
+            client.patch(
+                "/api/sessions/parity-session",
+                headers=HEADERS,
+                json={"title": "invalid", "pinned": True},
+            ).status_code
+            == 422
+        )
 
         active_run = store.create_run(
             objective="Protect active session from deletion",

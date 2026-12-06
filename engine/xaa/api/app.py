@@ -11068,6 +11068,7 @@ def create_app(
                 "native_session_delete": True,
                 "native_session_create": False,
                 "native_session_update": False,
+                "native_session_title_update": True,
                 "native_session_messages": False,
                 "provider_hosted_files": False,
                 "realtime_voice": False,
@@ -11094,6 +11095,9 @@ def create_app(
                 ),
                 "session_delete": ApiCapabilityEndpoint(
                     method="DELETE", path="/api/sessions/{session_id}"
+                ),
+                "session_title_update": ApiCapabilityEndpoint(
+                    method="PATCH", path="/api/sessions/{session_id}"
                 ),
                 "jobs_list": ApiCapabilityEndpoint(method="GET", path="/api/jobs"),
                 "jobs_create": ApiCapabilityEndpoint(method="POST", path="/api/jobs"),
@@ -11146,6 +11150,23 @@ def create_app(
             raise HTTPException(status_code=404, detail="Session not found.")
         summary = hermes_session_summary(record)
         return {"object": "hermes.session", "session": summary}
+
+    @app.patch("/api/sessions/{session_id}", response_model=dict[str, Any])
+    async def update_hermes_session_title(
+        session_id: str,
+        payload: CLIChatSessionTitle,
+        _: None = Depends(authenticate),
+    ) -> dict[str, Any]:
+        try:
+            renamed = cli_chat_store.rename(session_id, payload.title)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if not renamed:
+            raise HTTPException(status_code=404, detail="Session not found.")
+        record = cli_chat_store.get_session_summary(session_id)
+        if record is None:
+            raise HTTPException(status_code=404, detail="Session not found.")
+        return {"object": "hermes.session", "session": hermes_session_summary(record)}
 
     @app.delete("/api/sessions/{session_id}", response_model=dict[str, Any])
     async def delete_hermes_session(

@@ -153,7 +153,8 @@ export interface paths {
         delete: operations["delete_hermes_session_api_sessions__session_id__delete"];
         options?: never;
         head?: never;
-        patch?: never;
+        /** Update Hermes Session Title */
+        patch: operations["update_hermes_session_title_api_sessions__session_id__patch"];
         trace?: never;
     };
     "/artifacts/{artifact_id}": {
@@ -7205,6 +7206,43 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_hermes_session_title_api_sessions__session_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CLIChatSessionTitle"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
