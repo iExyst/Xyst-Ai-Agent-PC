@@ -6281,6 +6281,7 @@ def create_app(
             "skills": selected_skills,
             "created_at": schedule["created_at"],
             "next_run_at": next_run_at,
+            **schedule_store.get_hermes_execution_summaries(str(schedule["id"])),
         }
 
     def resolve_job_skills(skill: str | None, skills: list[str] | None) -> list[dict[str, Any]]:

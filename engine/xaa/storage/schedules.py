@@ -484,6 +484,59 @@ class ScheduleStore:
             ).fetchone()
         return self.get(str(row[0])) if row is not None else None
 
+    def get_hermes_execution_summaries(self, schedule_id: str) -> dict[str, dict[str, Any] | None]:
+        """Return the newest recorded and currently leased execution for a Hermes job."""
+        now = utc_now()
+        with self.runs.connection() as connection:
+            rows = connection.execute(
+                """SELECT e.id,e.occurrence_id,e.run_id,e.state,e.created_at,e.completed_at,
+                          r.state AS run_state,r.lease_expires_at,r.updated_at,
+                          (SELECT created_at FROM run_events re WHERE re.run_id=r.id
+                           AND re.event_type='run.state_changed'
+                           AND json_extract(re.payload,'$.to')='planning'
+                           ORDER BY re.sequence LIMIT 1) AS started_at
+                   FROM schedule_executions e LEFT JOIN runs r ON r.id=e.run_id
+                   WHERE e.schedule_id=? AND (
+                       e.id=(SELECT id FROM schedule_executions WHERE schedule_id=?
+                             ORDER BY created_at DESC,id DESC LIMIT 1)
+                       OR (r.state IN ('queued','planning','running','verifying')
+                           AND r.lease_expires_at IS NOT NULL AND r.lease_expires_at>?)
+                   )
+                   ORDER BY e.created_at DESC,e.id DESC""",
+                (schedule_id, schedule_id, now),
+            ).fetchall()
+
+        def summary(row: sqlite3.Row) -> dict[str, Any]:
+            run_state = row["run_state"]
+            status = str(run_state) if run_state is not None else str(row["state"])
+            finished_at = row["completed_at"]
+            if finished_at is None and status in {"completed", "failed", "cancelled"}:
+                finished_at = row["updated_at"]
+            occurrence_id = str(row["occurrence_id"])
+            return {
+                "id": row["id"],
+                "run_id": row["run_id"],
+                "source": "manual" if ":manual:" in occurrence_id else "scheduled",
+                "status": status,
+                "claimed_at": row["created_at"],
+                "started_at": row["started_at"],
+                "finished_at": finished_at,
+            }
+
+        latest: dict[str, Any] | None = None
+        live: dict[str, Any] | None = None
+        for row in rows:
+            current = summary(row)
+            if latest is None:
+                latest = current
+            if (
+                live is None
+                and row["lease_expires_at"] is not None
+                and row["lease_expires_at"] > now
+            ):
+                live = current
+        return {"latest_execution": latest, "live_execution": live}
+
     def update_job(self, job_id: str, updates: dict[str, Any]) -> dict[str, Any] | None:
         if not updates:
             raise ValueError("At least one supported job field must be updated.")

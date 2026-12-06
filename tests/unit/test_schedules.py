@@ -59,6 +59,56 @@ def test_hermes_job_state_preserves_paused_and_terminal_meanings(
     assert hermes_job_state(schedule) == expected
 
 
+def test_hermes_job_exposes_latest_and_live_executions_separately(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "hermes-job-executions.sqlite3")
+    app = create_app(
+        ScheduleProvider(), SecretStr(TOKEN), store=store, shutdown_callback=lambda: None
+    )
+    with store.connection() as connection:
+        connection.execute(
+            "UPDATE provider_profiles SET selected_model='fixture/model' WHERE id='lm-studio'"
+        )
+    job = ScheduleStore(store).create(
+        name="Execution summaries",
+        job_id="a1b2c3d4e5f6",
+        objective="Inspect job execution summaries.",
+        acceptance_criteria=[],
+        workspace=None,
+        model="fixture/model",
+        start_at=datetime(2030, 1, 1, 12),
+        frequency="daily",
+        schedule_display="daily at 12:00",
+        timezone="UTC",
+        missed_run_policy="skip",
+        max_iterations=2,
+        max_seconds=60,
+    )
+    schedules = ScheduleStore(store)
+    first_run, first_state = schedules.trigger_now(job["id"], "first")
+    assert first_run is not None and first_state == "queued"
+    lease = store.acquire_lease(first_run, "schedule-summary-test", seconds=120)
+    assert lease is not None
+    second_run, second_state = schedules.trigger_now(job["id"], "overlap")
+    assert second_run is None and second_state == "overlap_skipped"
+
+    with TestClient(app) as client:
+        response = client.get(f"/api/jobs/{job['job_id']}", headers=HEADERS)
+        assert response.status_code == 200
+        record = response.json()["job"]
+        assert record["latest_execution"]["status"] == "overlap_skipped"
+        assert record["live_execution"]["run_id"] == first_run
+        assert record["live_execution"]["status"] == "queued"
+        assert client.get("/api/jobs", headers=HEADERS).json()["jobs"][0] == record
+
+    assert store.release_lease(first_run, lease)
+    summaries = schedules.get_hermes_execution_summaries(job["id"])
+    assert summaries["latest_execution"] is not None
+    assert summaries["latest_execution"]["status"] == "overlap_skipped"
+    assert summaries["live_execution"] is None
+
+
 class ScheduleProvider(LMStudioProvider):
     async def models(self) -> list[ModelInfo]:
         return [ModelInfo(id="fixture/model")]
