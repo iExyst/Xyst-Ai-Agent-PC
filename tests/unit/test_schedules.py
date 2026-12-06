@@ -129,11 +129,17 @@ def test_hermes_job_exposes_latest_and_live_executions_separately(
     assert failure_lease is not None
     store.transition(failed_run, RunState.PLANNING, owner=failure_lease)
     store.transition(failed_run, RunState.FAILED, reason="synthetic_failure", owner=failure_lease)
+    with store.connection() as connection:
+        connection.execute(
+            "UPDATE schedule_executions SET delivery_evidence='unknown' WHERE run_id=?",
+            (failed_run,),
+        )
     schedules.update_execution_states()
     summaries = schedules.get_hermes_execution_summaries(failed_job["id"])
     assert summaries["latest_execution"] is not None
     assert summaries["latest_execution"]["status"] == "failed"
     assert summaries["latest_execution"]["error"] == "synthetic_failure"
+    assert summaries["latest_execution"]["delivery_outcome"] == "unknown"
 
 
 class ScheduleProvider(LMStudioProvider):

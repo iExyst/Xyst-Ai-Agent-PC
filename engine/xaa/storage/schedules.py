@@ -489,7 +489,8 @@ class ScheduleStore:
         now = utc_now()
         with self.runs.connection() as connection:
             rows = connection.execute(
-                """SELECT e.id,e.occurrence_id,e.run_id,e.state,e.created_at,e.completed_at,
+                """SELECT e.id,e.occurrence_id,e.run_id,e.state,e.delivery_evidence,
+                          e.created_at,e.completed_at,
                           r.state AS run_state,r.lease_expires_at,r.updated_at,
                           (SELECT created_at FROM run_events re WHERE re.run_id=r.id
                            AND re.event_type='run.state_changed'
@@ -529,6 +530,7 @@ class ScheduleStore:
                 "started_at": row["started_at"],
                 "finished_at": finished_at,
                 "error": error,
+                "delivery_outcome": row["delivery_evidence"],
             }
 
         latest: dict[str, Any] | None = None
