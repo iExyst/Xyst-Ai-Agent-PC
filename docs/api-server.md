@@ -6,6 +6,10 @@ X.A.A. exposes a small OpenAI-compatible surface on the authenticated local Fast
 
 `POST /v1/runs` accepts a bounded text-only request with `input` and an optional `model` ID returned by `GET /v1/models`. If omitted, X.A.A. uses its configured default model when that model is currently available. Optional `instructions` are included in the coordinator objective. The run enters the durable Observe-mode queue and returns HTTP 202 with `run_id`, `status`, and `replayed`. `Idempotency-Key` is optional; when supplied, an exact retry returns the same durable run and a changed payload with the same key returns HTTP 409. Input and combined instructions are limited to 10,000 characters. Message arrays, session IDs, previous-run chaining, profiles, media attachments, approval, and steering are not supported on this route. The authenticated `/v1/capabilities` inventory reports this bounded text-only submission support while session and run-control parity remain partial.
 
+## Hermes-compatible saved session reads
+
+`GET /api/sessions` lists saved local CLI conversations, `GET /api/sessions/{session_id}` reads their safe summary, and `GET /api/sessions/{session_id}/messages` returns the chronological text transcript. Message pagination accepts `limit` (default 500, maximum 500), `offset` (default 0), and `order=oldest|latest`. With no `limit`, the default order is the latest page; when `limit` is supplied, it defaults to oldest-first. `PATCH /api/sessions/{session_id}` changes only its display title, and `DELETE` removes the saved conversation unless an unfinished coordinator run is linked. These routes are bearer-authenticated and scoped to X.A.A.'s own local CLI sessions. Message history contains saved user/assistant text only; Hermes tool-call metadata, inline image bodies, and compacted transcript archives are not stored in this session model. Session creation, fork/chat, and other metadata updates remain unsupported.
+
 ## Model catalog
 
 `GET /v1/models` returns the IDs discovered from the currently configured model providers. Send the local API bearer token:

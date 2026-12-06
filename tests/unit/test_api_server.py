@@ -2638,6 +2638,67 @@ def test_hermes_session_list_get_and_delete_are_authenticated(workspace_tmp_path
         assert client.get("/api/sessions/parity-session", headers=HEADERS).status_code == 404
 
 
+def test_hermes_session_message_history_is_bounded_and_paginated(workspace_tmp_path: Path) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-hermes-session-messages.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    with TestClient(app) as client:
+        path = "/api/sessions/history-session/messages"
+        assert client.get(path).status_code == 401
+        capabilities = client.get("/v1/capabilities", headers=HEADERS).json()
+        assert capabilities["features"]["native_session_messages"] is True
+        assert capabilities["endpoints"]["session_messages"] == {
+            "method": "GET",
+            "path": "/api/sessions/{session_id}/messages",
+        }
+        assert client.get(path, headers=HEADERS).status_code == 404
+        created = client.post(
+            "/chat/sessions/history-session",
+            headers=HEADERS,
+            json={"model": "fixture/model", "workspace": None, "mode": "observe"},
+        )
+        assert created.status_code == 200
+        with store.connection() as connection:
+            for sequence, role, content in (
+                (1, "user", "first request"),
+                (2, "assistant", "first answer"),
+                (3, "user", "second request"),
+                (4, "assistant", "second answer"),
+            ):
+                connection.execute(
+                    "INSERT INTO messages(id,session_id,run_id,sequence,role,content,created_at) "
+                    "VALUES(?,?,NULL,?,?,?,?)",
+                    (
+                        f"history-{sequence}",
+                        "history-session",
+                        sequence,
+                        role,
+                        content,
+                        f"2026-12-06T12:00:0{sequence}+00:00",
+                    ),
+                )
+
+        default_page = client.get(path, headers=HEADERS)
+        assert default_page.status_code == 200
+        assert [item["content"] for item in default_page.json()["data"]] == [
+            "first request",
+            "first answer",
+            "second request",
+            "second answer",
+        ]
+        assert default_page.json()["pagination"] == {
+            "limit": 500,
+            "offset": 0,
+            "order": "latest",
+            "returned": 4,
+        }
+        oldest_page = client.get(f"{path}?limit=1&offset=1", headers=HEADERS).json()
+        assert oldest_page["data"][0]["content"] == "first answer"
+        newest_page = client.get(f"{path}?limit=1&order=latest", headers=HEADERS).json()
+        assert newest_page["data"][0]["content"] == "second answer"
+        assert client.get(f"{path}?limit=-1", headers=HEADERS).status_code == 400
+        assert client.get(f"{path}?order=random", headers=HEADERS).status_code == 400
+
+
 def test_v1_cors_allows_configured_desktop_origin_only(workspace_tmp_path: Path) -> None:
     app = create_app(
         FixtureProvider(),

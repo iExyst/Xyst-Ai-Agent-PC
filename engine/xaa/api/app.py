@@ -11069,7 +11069,7 @@ def create_app(
                 "native_session_create": False,
                 "native_session_update": False,
                 "native_session_title_update": True,
-                "native_session_messages": False,
+                "native_session_messages": True,
                 "provider_hosted_files": False,
                 "realtime_voice": False,
             },
@@ -11098,6 +11098,9 @@ def create_app(
                 ),
                 "session_title_update": ApiCapabilityEndpoint(
                     method="PATCH", path="/api/sessions/{session_id}"
+                ),
+                "session_messages": ApiCapabilityEndpoint(
+                    method="GET", path="/api/sessions/{session_id}/messages"
                 ),
                 "jobs_list": ApiCapabilityEndpoint(method="GET", path="/api/jobs"),
                 "jobs_create": ApiCapabilityEndpoint(method="POST", path="/api/jobs"),
@@ -11167,6 +11170,52 @@ def create_app(
         if record is None:
             raise HTTPException(status_code=404, detail="Session not found.")
         return {"object": "hermes.session", "session": hermes_session_summary(record)}
+
+    @app.get("/api/sessions/{session_id}/messages", response_model=dict[str, Any])
+    async def get_hermes_session_messages(
+        session_id: str,
+        request: Request,
+        _: None = Depends(authenticate),
+    ) -> dict[str, Any]:
+        query = request.query_params
+        raw_limit = query.get("limit")
+        raw_offset = query.get("offset", "0")
+        order = query.get("order")
+        if order not in (None, "oldest", "latest"):
+            raise HTTPException(status_code=400, detail="order must be one of: oldest, latest")
+        try:
+            offset = int(raw_offset)
+            requested_limit = None if raw_limit is None else int(raw_limit)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(
+                status_code=400, detail="limit and offset must be non-negative integers"
+            ) from exc
+        if offset < 0 or (requested_limit is not None and requested_limit < 0):
+            raise HTTPException(
+                status_code=400, detail="limit and offset must be non-negative integers"
+            )
+        default_page = requested_limit is None
+        resolved_order = order or ("latest" if default_page else "oldest")
+        limit = 500 if default_page else min(requested_limit, 500)
+        try:
+            messages = cli_chat_store.get_session_messages(
+                session_id, limit=limit, offset=offset, order=resolved_order
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if messages is None:
+            raise HTTPException(status_code=404, detail="Session not found.")
+        return {
+            "object": "list",
+            "session_id": session_id,
+            "data": messages,
+            "pagination": {
+                "limit": limit,
+                "offset": offset,
+                "order": resolved_order,
+                "returned": len(messages),
+            },
+        }
 
     @app.delete("/api/sessions/{session_id}", response_model=dict[str, Any])
     async def delete_hermes_session(

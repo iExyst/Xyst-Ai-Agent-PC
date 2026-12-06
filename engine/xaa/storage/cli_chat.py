@@ -147,6 +147,48 @@ class CLIChatStore:
             ).fetchone()
         return dict(row) if row is not None else None
 
+    def get_session_messages(
+        self,
+        session_id: str,
+        *,
+        limit: int,
+        offset: int,
+        order: Literal["oldest", "latest"],
+    ) -> list[dict[str, Any]] | None:
+        """Return one chronologically ordered page of messages from an owned CLI session."""
+        self.validate_id(session_id)
+        if not 0 <= limit <= 500 or offset < 0:
+            raise ValueError("Message page limit must be 0–500 and offset non-negative.")
+        if order not in ("oldest", "latest"):
+            raise ValueError("Message order must be 'oldest' or 'latest'.")
+        direction = "ASC" if order == "oldest" else "DESC"
+        with self.runs.connection() as connection:
+            owned = connection.execute(
+                "SELECT 1 FROM sessions AS s JOIN cli_chat_config AS c ON c.session_id=s.id "
+                "WHERE s.id=? AND s.channel='cli' AND s.account_id='local-user'",
+                (session_id,),
+            ).fetchone()
+            if owned is None:
+                return None
+            rows = connection.execute(
+                "SELECT id,session_id,role,content,created_at,sequence FROM messages "
+                f"WHERE session_id=? ORDER BY sequence {direction} LIMIT ? OFFSET ?",
+                (session_id, limit, offset),
+            ).fetchall()
+        records = [dict(row) for row in rows]
+        if order == "latest":
+            records.reverse()
+        return [
+            {
+                "id": record["id"],
+                "session_id": record["session_id"],
+                "role": record["role"],
+                "content": record["content"],
+                "timestamp": record["created_at"],
+            }
+            for record in records
+        ]
+
     def ensure_session(
         self,
         session_id: str,
