@@ -100,6 +100,7 @@ XAA_CHANNEL_SLICES["api_server"]["scope"] += (
     " It returns a retryable HTTP 503 with Retry-After while the local engine is shutting down, before creating another scheduled execution."
     " Deleting an /api/jobs entry retires its compatibility ID and disables future runs while preserving the native schedule record and execution history; subsequent Hermes job lookup returns 404."
     " Job creation ignores unrecognized JSON fields like the pinned gateway, while explicit X.A.A. model and timezone fields remain supported."
+    " Authenticated /api/sessions routes support local list, detail, create, delete, title edit, paginated text history, and transcript fork. Fork copies saved text and immutable runtime settings into an independent session, rejects active runs, and leaves the source usable; parent linkage and Hermes branched-state semantics remain unsupported. Session chat, model locks, tool-call message fields, and compacted transcript archives remain unsupported."
 )
 HOMEASSISTANT_SOURCE_AUDIT = {
     "repository": "NousResearch/hermes-official-plugins",

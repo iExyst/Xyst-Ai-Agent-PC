@@ -2750,6 +2750,116 @@ def test_hermes_session_message_history_is_bounded_and_paginated(workspace_tmp_p
         assert client.get(f"{path}?order=random", headers=HEADERS).status_code == 400
 
 
+def test_hermes_session_fork_copies_a_local_transcript_independently(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-hermes-session-fork.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    with TestClient(app) as client:
+        fork_path = "/api/sessions/source-session/fork"
+        assert client.post(fork_path, json={}).status_code == 401
+        capabilities = client.get("/v1/capabilities", headers=HEADERS).json()
+        assert capabilities["features"]["native_session_fork"] is True
+        assert capabilities["endpoints"]["session_fork"] == {
+            "method": "POST",
+            "path": "/api/sessions/{session_id}/fork",
+        }
+        assert client.post(fork_path, headers=HEADERS, json={}).status_code == 404
+        source = client.post(
+            "/api/sessions",
+            headers=HEADERS,
+            json={"id": "source-session", "model": "fixture/model", "title": "Source"},
+        )
+        assert source.status_code == 201
+        with store.connection() as connection:
+            for sequence, role, content in (
+                (1, "user", "first request"),
+                (2, "assistant", "first answer"),
+            ):
+                connection.execute(
+                    "INSERT INTO messages(id,session_id,run_id,sequence,role,content,created_at) "
+                    "VALUES(?,?,NULL,?,?,?,?)",
+                    (
+                        f"fork-source-{sequence}",
+                        "source-session",
+                        sequence,
+                        role,
+                        content,
+                        f"2026-12-06T12:00:0{sequence}+00:00",
+                    ),
+                )
+
+        fork = client.post(
+            fork_path,
+            headers=HEADERS,
+            json={"id": "child-session", "title": "Independent branch"},
+        )
+        assert fork.status_code == 201
+        assert fork.json()["object"] == "hermes.session"
+        assert fork.json()["session"]["id"] == "child-session"
+        assert fork.json()["session"]["model"] == "fixture/model"
+        assert fork.json()["session"]["title"] == "Independent branch"
+        assert fork.json()["session"]["message_count"] == 2
+        source_messages = client.get(
+            "/api/sessions/source-session/messages", headers=HEADERS
+        ).json()["data"]
+        fork_messages = client.get("/api/sessions/child-session/messages", headers=HEADERS).json()[
+            "data"
+        ]
+        assert [item["content"] for item in fork_messages] == [
+            item["content"] for item in source_messages
+        ]
+        assert {item["id"] for item in source_messages}.isdisjoint(
+            item["id"] for item in fork_messages
+        )
+        assert (
+            client.patch(
+                "/api/sessions/source-session", headers=HEADERS, json={"title": "Renamed"}
+            ).json()["session"]["title"]
+            == "Renamed"
+        )
+        assert (
+            client.get("/api/sessions/child-session", headers=HEADERS).json()["session"]["title"]
+            == "Independent branch"
+        )
+        assert (
+            client.post(fork_path, headers=HEADERS, json={"id": "source-session"}).status_code
+            == 409
+        )
+        assert (
+            client.post(
+                fork_path,
+                headers=HEADERS,
+                json={"id": "a", "session_id": "b"},
+            ).status_code
+            == 422
+        )
+        assert (
+            client.post(fork_path, headers=HEADERS, json={"model": "fixture/model"}).status_code
+            == 422
+        )
+
+        active = client.post(
+            "/api/sessions",
+            headers=HEADERS,
+            json={"id": "active-session", "model": "fixture/model"},
+        )
+        assert active.status_code == 201
+        store.create_run(
+            objective="Keep this session active for the fork guard.",
+            acceptance_criteria=["The session remains unmodified."],
+            workspace=None,
+            mode="observe",
+            model="fixture/model",
+            hermes_session_id="active-session",
+            hermes_session_input="active turn",
+        )
+        assert (
+            client.post("/api/sessions/active-session/fork", headers=HEADERS, json={}).status_code
+            == 409
+        )
+
+
 def test_v1_cors_allows_configured_desktop_origin_only(workspace_tmp_path: Path) -> None:
     app = create_app(
         FixtureProvider(),

@@ -273,6 +273,71 @@ class CLIChatStore:
             raise RuntimeError("New chat session disappeared after it was created.")
         return record
 
+    def fork_session(
+        self, session_id: str, fork_id: str, *, title: str | None = None
+    ) -> dict[str, Any] | None:
+        """Create an independent local session with a copy of an owned transcript."""
+        self.validate_id(session_id)
+        self.validate_id(fork_id)
+        now = utc_now()
+        with self.runs.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            active = connection.execute(
+                "SELECT 1 FROM runs AS r JOIN run_events AS e ON e.run_id=r.id "
+                "WHERE e.event_type='run.queued' "
+                "AND json_extract(e.payload,'$.hermes_session_id')=? "
+                "AND r.state NOT IN ('completed','failed','cancelled','blocked','paused') "
+                "LIMIT 1",
+                (session_id,),
+            ).fetchone()
+            if active is not None:
+                raise ChatSessionActiveError("Cannot fork a session while its run is active.")
+            source = connection.execute(
+                "SELECT s.title,c.model,c.workspace,c.mode FROM sessions AS s "
+                "JOIN cli_chat_config AS c ON c.session_id=s.id "
+                "WHERE s.id=? AND s.channel='cli' AND s.account_id='local-user'",
+                (session_id,),
+            ).fetchone()
+            if source is None:
+                return None
+            if connection.execute("SELECT 1 FROM sessions WHERE id=?", (fork_id,)).fetchone():
+                raise ValueError("Session already exists.")
+            if title is None:
+                title = f"{source['title'] or 'Session'} fork"
+                if len(title) > 80:
+                    title = f"{title[:75].rstrip()} fork"
+            normalized_title = title.strip()
+            if (
+                not normalized_title
+                or len(normalized_title) > 80
+                or any(
+                    unicodedata.category(character) in {"Cc", "Cs"}
+                    for character in normalized_title
+                )
+            ):
+                raise ValueError(
+                    "Chat title must contain 1–80 characters and no control characters."
+                )
+            connection.execute(
+                "INSERT INTO sessions(id,channel,account_id,title,created_at,updated_at) "
+                "VALUES(?,'cli','local-user',?,?,?)",
+                (fork_id, normalized_title, now, now),
+            )
+            connection.execute(
+                "INSERT INTO cli_chat_config(session_id,model,workspace,mode) VALUES(?,?,?,?)",
+                (fork_id, source["model"], source["workspace"], source["mode"]),
+            )
+            connection.execute(
+                "INSERT INTO messages(id,session_id,run_id,sequence,role,content,created_at) "
+                "SELECT lower(hex(randomblob(16))),?,NULL,sequence,role,content,created_at "
+                "FROM messages WHERE session_id=? ORDER BY sequence",
+                (fork_id, session_id),
+            )
+        record = self.get_session_summary(fork_id)
+        if record is None:
+            raise RuntimeError("Forked chat session disappeared after it was created.")
+        return record
+
     def rename(self, session_id: str, title: str) -> bool:
         """Change only the display title of an owned local chat session."""
         self.validate_id(session_id)

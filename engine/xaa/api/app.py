@@ -400,6 +400,22 @@ class HermesSessionCreateRequest(BaseModel):
         return self
 
 
+class HermesSessionForkRequest(BaseModel):
+    """Supported session-ID and title subset of Hermes session forking."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    id: StrictStr | None = Field(default=None, min_length=1, max_length=64)
+    session_id: StrictStr | None = Field(default=None, min_length=1, max_length=64)
+    title: StrictStr | None = Field(default=None, min_length=1, max_length=80)
+
+    @model_validator(mode="after")
+    def validate_identifier_aliases(self) -> HermesSessionForkRequest:
+        if self.id is not None and self.session_id is not None:
+            raise ValueError("Provide either id or session_id, not both.")
+        return self
+
+
 class HermesRunSubmitResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -11084,6 +11100,7 @@ def create_app(
                 "native_session_get": True,
                 "native_session_delete": True,
                 "native_session_create": True,
+                "native_session_fork": True,
                 "native_session_update": False,
                 "native_session_title_update": True,
                 "native_session_messages": True,
@@ -11108,6 +11125,9 @@ def create_app(
                 "run_create": ApiCapabilityEndpoint(method="POST", path="/v1/runs"),
                 "sessions_list": ApiCapabilityEndpoint(method="GET", path="/api/sessions"),
                 "sessions_create": ApiCapabilityEndpoint(method="POST", path="/api/sessions"),
+                "session_fork": ApiCapabilityEndpoint(
+                    method="POST", path="/api/sessions/{session_id}/fork"
+                ),
                 "session_get": ApiCapabilityEndpoint(
                     method="GET", path="/api/sessions/{session_id}"
                 ),
@@ -11183,6 +11203,24 @@ def create_app(
         except ValueError as exc:
             status_code = 409 if str(exc) == "Session already exists." else 422
             raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+        return {"object": "hermes.session", "session": hermes_session_summary(record)}
+
+    @app.post("/api/sessions/{session_id}/fork", response_model=dict[str, Any], status_code=201)
+    async def fork_hermes_session(
+        session_id: str,
+        payload: HermesSessionForkRequest,
+        _: None = Depends(authenticate),
+    ) -> dict[str, Any]:
+        fork_id = payload.id or payload.session_id or f"api_{uuid4().hex[:24]}"
+        try:
+            record = cli_chat_store.fork_session(session_id, fork_id, title=payload.title)
+        except ChatSessionActiveError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            status_code = 409 if str(exc) == "Session already exists." else 422
+            raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+        if record is None:
+            raise HTTPException(status_code=404, detail="Session not found.")
         return {"object": "hermes.session", "session": hermes_session_summary(record)}
 
     @app.get("/api/sessions", response_model=dict[str, Any])
