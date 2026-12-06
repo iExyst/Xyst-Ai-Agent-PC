@@ -236,6 +236,7 @@ class CLIChatStore:
         mode: ChatMode,
         user_message: str,
         assistant_message: str,
+        require_existing_session: bool = False,
     ) -> dict[str, Any]:
         self.validate_id(session_id)
         self._validate_settings(model, workspace, mode)
@@ -261,6 +262,8 @@ class CLIChatStore:
                 existing["channel"] != "cli" or existing["account_id"] != "local-user"
             ):
                 raise ValueError("Chat session name is already used by another session.")
+            if require_existing_session and saved is None:
+                raise KeyError(session_id)
             if saved is not None and (
                 saved["model"] != model or saved["workspace"] != workspace or saved["mode"] != mode
             ):
@@ -284,6 +287,43 @@ class CLIChatStore:
                 raise KeyError(run_id)
             if run["model"] != model or run["workspace"] != workspace or run["mode"] != mode:
                 raise ValueError("Chat turn settings must match its coordinator run.")
+            persisted = connection.execute(
+                "SELECT 1 FROM run_events WHERE run_id=? AND event_type='session.turn_persisted' "
+                "AND json_extract(payload,'$.session_id')=? LIMIT 1",
+                (run_id, session_id),
+            ).fetchone()
+            if persisted is not None:
+                result = self.get(session_id)
+                if result is None:
+                    raise RuntimeError("Chat session disappeared after a committed turn.")
+                return result
+            prior_turn = connection.execute(
+                "SELECT role,content FROM messages WHERE session_id=? AND run_id=? ORDER BY sequence",
+                (session_id, run_id),
+            ).fetchall()
+            if prior_turn:
+                if (
+                    len(prior_turn) == 2
+                    and [item["role"] for item in prior_turn]
+                    == [
+                        "user",
+                        "assistant",
+                    ]
+                    and prior_turn[0]["content"] == user_message
+                    and prior_turn[1]["content"] == stored_assistant
+                ):
+                    self.runs.record_event(
+                        connection,
+                        run_id,
+                        "session.turn_persisted",
+                        {"session_id": session_id},
+                    )
+                    connection.commit()
+                    result = self.get(session_id)
+                    if result is None:
+                        raise RuntimeError("Chat session disappeared after a committed turn.")
+                    return result
+                raise ValueError("This run already has an incomplete saved chat turn.")
             sequence = connection.execute(
                 "SELECT COALESCE(MAX(sequence),0)+1 FROM messages WHERE session_id=?",
                 (session_id,),
@@ -341,6 +381,12 @@ class CLIChatStore:
                     (session_id,),
                 ).fetchall()
             connection.execute("UPDATE sessions SET updated_at=? WHERE id=?", (now, session_id))
+            self.runs.record_event(
+                connection,
+                run_id,
+                "session.turn_persisted",
+                {"session_id": session_id},
+            )
         result = self.get(session_id)
         if result is None:
             raise RuntimeError("Chat session disappeared after a committed turn.")

@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import os
+from collections.abc import Callable
 
 from xaa.runtime.cleanup import finish_cleanup
 from xaa.runtime.command_recovery import StoppedCommandRecovery
@@ -13,8 +14,14 @@ RECOVERY_INTERVAL_SECONDS = 2.0
 
 
 class RunSupervisor:
-    def __init__(self, coordinator: Coordinator) -> None:
+    def __init__(
+        self,
+        coordinator: Coordinator,
+        *,
+        on_run_finished: Callable[[str], None] | None = None,
+    ) -> None:
         self.coordinator = coordinator
+        self.on_run_finished = on_run_finished
         self.tasks: dict[str, asyncio.Task[None]] = {}
         self.recovery_task: asyncio.Task[None] | None = None
         self.closed = False
@@ -36,6 +43,12 @@ class RunSupervisor:
                     self.submit(run_id)
                 except Exception:  # noqa: BLE001 - isolate each recovered run dispatch.
                     logger.error("Could not dispatch recovered run %s", run_id)
+            if self.on_run_finished is not None:
+                try:
+                    for run_id in self.coordinator.store.completed_hermes_session_runs():
+                        self.on_run_finished(run_id)
+                except Exception:  # noqa: BLE001 - retry session persistence on the next scan.
+                    logger.error("Completed Hermes session reconciliation failed")
             try:
                 await commands.run_once()
             except Exception:  # noqa: BLE001 - retry command reconciliation on the next poll.
@@ -100,6 +113,11 @@ class RunSupervisor:
                     )
                 else:
                     logger.error("Coordinator failed for run %s (%s)", run_id, type(error).__name__)
+            if self.on_run_finished is not None:
+                try:
+                    self.on_run_finished(run_id)
+                except Exception:  # noqa: BLE001 - recovery loop retries durable chat persistence.
+                    logger.error("Could not persist completed Hermes session for run %s", run_id)
 
     async def stop(self, run_id: str) -> None:
         task = self.tasks.get(run_id)

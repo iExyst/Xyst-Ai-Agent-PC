@@ -4330,6 +4330,8 @@ export interface components {
             instructions?: string | null;
             /** Model */
             model?: string | null;
+            /** Session Id */
+            session_id?: string | null;
         };
         /** HermesRunSubmitResponse */
         HermesRunSubmitResponse: {

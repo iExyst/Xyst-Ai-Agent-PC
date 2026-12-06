@@ -1451,6 +1451,8 @@ class RunStore:
         client_request_id: str | None = None,
         request_digest: str | None = None,
         idempotency_replayed: list[bool] | None = None,
+        hermes_session_id: str | None = None,
+        hermes_session_input: str | None = None,
     ) -> dict[str, Any]:
         if approved_browser_submission and (not approved_browser or not approved_web_hosts):
             raise ValueError(
@@ -1476,6 +1478,15 @@ class RunStore:
             raise ValueError(
                 "Idempotent run requests require both a request ID and payload digest."
             )
+        if (hermes_session_id is None) != (hermes_session_input is None):
+            raise ValueError("Hermes session runs require both session identity and user input.")
+        if hermes_session_id is not None and (
+            re.fullmatch(r"[A-Za-z0-9._-]{1,64}", hermes_session_id) is None
+            or not hermes_session_input
+            or not hermes_session_input.strip()
+            or len(hermes_session_input.encode("utf-8")) > 8192
+        ):
+            raise ValueError("Hermes session identity or input is invalid.")
         document_ocr_usage = document_ocr_usage or []
         if document_ocr_usage and (model is None or not document_page_images):
             raise ValueError(
@@ -1905,6 +1916,16 @@ class RunStore:
                 ).fetchone()[0]
                 if latest != selected_trial.version:
                     raise ValueError("Model procedure edit requires the selected latest version.")
+            if hermes_session_id is not None:
+                active_session_run = connection.execute(
+                    "SELECT 1 FROM runs AS r JOIN run_events AS e ON e.run_id=r.id "
+                    "WHERE e.event_type='run.queued' "
+                    "AND json_extract(e.payload,'$.hermes_session_id')=? "
+                    "AND r.state NOT IN ('completed','failed','cancelled','blocked','paused') LIMIT 1",
+                    (hermes_session_id,),
+                ).fetchone()
+                if active_session_run is not None:
+                    raise ValueError("This Hermes session already has an active run.")
             connection.execute(
                 "INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL)",
                 (
@@ -1946,6 +1967,14 @@ class RunStore:
                     "api_function_tools": api_function_tools,
                     "pre_inference_token_reservations": pre_inference_token_reservations,
                     "memory_scope": memory_scope,
+                    **(
+                        {
+                            "hermes_session_id": hermes_session_id,
+                            "hermes_session_input": hermes_session_input,
+                        }
+                        if hermes_session_id is not None
+                        else {}
+                    ),
                 },
             )
             if api_function_transcript:
@@ -2645,6 +2674,35 @@ class RunStore:
             record["mode"] = "observe"
             record["command_grant"] = None
         return record
+
+    def completed_hermes_session_runs(self) -> list[str]:
+        """Return completed Hermes session runs whose transcript write needs retrying."""
+        with self._connection() as connection:
+            rows = connection.execute(
+                "SELECT r.id FROM runs AS r JOIN run_events AS e ON e.run_id=r.id "
+                "WHERE r.state='completed' AND e.event_type='run.queued' "
+                "AND json_extract(e.payload,'$.hermes_session_id') IS NOT NULL "
+                "AND EXISTS (SELECT 1 FROM sessions AS s "
+                "WHERE s.id=json_extract(e.payload,'$.hermes_session_id') "
+                "AND s.channel='cli' AND s.account_id='local-user') "
+                "AND NOT EXISTS (SELECT 1 FROM run_events AS p WHERE p.run_id=r.id "
+                "AND p.event_type='session.turn_persisted' "
+                "AND json_extract(p.payload,'$.session_id')=json_extract(e.payload,'$.hermes_session_id')) "
+                "ORDER BY r.created_at,r.id"
+            ).fetchall()
+        return [str(row["id"]) for row in rows]
+
+    def hermes_session_has_active_run(self, session_id: str) -> bool:
+        """Prevent two asynchronous runs from reading and extending one session at once."""
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT 1 FROM runs AS r JOIN run_events AS e ON e.run_id=r.id "
+                "WHERE e.event_type='run.queued' "
+                "AND json_extract(e.payload,'$.hermes_session_id')=? "
+                "AND r.state NOT IN ('completed','failed','cancelled','blocked','paused') LIMIT 1",
+                (session_id,),
+            ).fetchone()
+        return row is not None
 
     def get_idempotent_run(
         self, client_request_id: str, request_digest: str

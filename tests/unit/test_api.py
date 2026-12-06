@@ -2516,7 +2516,7 @@ def test_api_capabilities_reports_supported_and_deferred_routes(workspace_tmp_pa
         assert payload["features"]["local_files"] is True
         assert payload["features"]["native_run_submission"] is True
         assert payload["features"]["native_run_submission_text_only"] is True
-        assert payload["features"]["native_sessions"] is False
+        assert payload["features"]["native_sessions"] is True
         openapi_paths = client.get("/openapi.json").json()["paths"]
         for endpoint in payload["endpoints"].values():
             assert endpoint["path"] in openapi_paths
@@ -2581,7 +2581,7 @@ def test_hermes_native_run_submission_is_durable_text_only_and_idempotent(worksp
             client.post(
                 "/v1/runs",
                 headers={"Authorization": f"Bearer {TOKEN}"},
-                json={"input": "Text", "model": "fixture/model", "session_id": "unsupported"},
+                json={"input": "Text", "model": "fixture/model", "session_id": "invalid id!"},
             ).status_code
             == 422
         )
@@ -2595,6 +2595,111 @@ def test_hermes_native_run_submission_is_durable_text_only_and_idempotent(worksp
         )
         with store.connection() as connection:
             assert connection.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 1
+
+
+def test_hermes_native_run_session_restores_and_persists_completed_turns(workspace_tmp_path):
+    store = RunStore(workspace_tmp_path / "hermes-session.sqlite3")
+    headers = {"Authorization": f"Bearer {TOKEN}"}
+    idempotent_headers = {**headers, "Idempotency-Key": "session-turn-1"}
+    app = create_app(TextReplyProvider(), SecretStr(TOKEN), store=store)
+
+    async def exercise() -> None:
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as client,
+        ):
+            first = await client.post(
+                "/v1/runs",
+                headers=idempotent_headers,
+                json={
+                    "input": "Remember this topic",
+                    "model": "fixture/model",
+                    "session_id": "topic-1",
+                },
+            )
+            assert first.status_code == 202, first.text
+            first_run_id = first.json()["run_id"]
+            for _ in range(100):
+                core_run = (await client.get(f"/runs/{first_run_id}", headers=headers)).json()
+                if core_run["state"] in {"verifying", "failed", "cancelled"}:
+                    break
+                await asyncio.sleep(0.02)
+            assert core_run["state"] == "verifying"
+            active_conflict = await client.post(
+                "/v1/runs",
+                headers=headers,
+                json={
+                    "input": "Do not race",
+                    "model": "fixture/model",
+                    "session_id": "topic-1",
+                },
+            )
+            assert active_conflict.status_code == 409
+            reviewed = await client.post(
+                f"/runs/{first_run_id}/review",
+                headers=headers,
+                json={
+                    "decision": "accept",
+                    "expected_revision": core_run["revision"],
+                    "rationale": "Accept deterministic fixture response.",
+                    "objective_confirmed": True,
+                },
+            )
+            assert reviewed.status_code == 200, reviewed.text
+            saved = None
+            for _ in range(150):
+                saved = await client.get("/chat/sessions/topic-1", headers=headers)
+                if saved.status_code == 200 and saved.json()["messages"]:
+                    break
+                await asyncio.sleep(0.02)
+            saved = await client.get("/chat/sessions/topic-1", headers=headers)
+            assert saved.status_code == 200
+            assert [item["content"] for item in saved.json()["messages"]] == [
+                "Remember this topic",
+                "Hello from the shared coordinator.",
+            ]
+            replay = await client.post(
+                "/v1/runs",
+                headers=idempotent_headers,
+                json={
+                    "input": "Remember this topic",
+                    "model": "fixture/model",
+                    "session_id": "topic-1",
+                },
+            )
+            assert replay.status_code == 202
+            assert replay.json()["run_id"] == first_run_id
+            assert replay.json()["replayed"] is True
+            assert store.completed_hermes_session_runs() == []
+            replay_conflict = await client.post(
+                "/v1/runs",
+                headers=idempotent_headers,
+                json={
+                    "input": "Changed input",
+                    "model": "fixture/model",
+                    "session_id": "topic-1",
+                },
+            )
+            assert replay_conflict.status_code == 409
+
+            second = await client.post(
+                "/v1/runs",
+                headers=headers,
+                json={
+                    "input": "Continue",
+                    "model": "fixture/model",
+                    "session_id": "topic-1",
+                },
+            )
+            assert second.status_code == 202, second.text
+            record = store.get_run(second.json()["run_id"])
+            assert record is not None
+            assert "user: Remember this topic" in record["objective"]
+            assert "assistant: Hello from the shared coordinator." in record["objective"]
+
+    asyncio.run(exercise())
 
 
 def test_hermes_run_status_exposes_completed_output_and_usage(workspace_tmp_path):

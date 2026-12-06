@@ -376,6 +376,7 @@ class HermesRunSubmitRequest(BaseModel):
     input: StrictStr = Field(min_length=1, max_length=10_000)
     model: StrictStr | None = Field(default=None, min_length=1, max_length=256)
     instructions: StrictStr | None = Field(default=None, max_length=10_000)
+    session_id: StrictStr | None = Field(default=None, min_length=1, max_length=64)
 
 
 class HermesRunSubmitResponse(BaseModel):
@@ -1557,6 +1558,41 @@ def create_app(
     mcp_manager = MCPManager(run_store, credential_store)
     memory_store = MemoryStore(run_store)
     skill_store = SkillStore(run_store)
+
+    def persist_hermes_session_turn(run_id: str) -> None:
+        record = run_store.get_run(run_id)
+        if record is None or record["state"] != RunState.COMPLETED.value:
+            return
+        queued = next(
+            (
+                event
+                for event in run_store.list_events(run_id)
+                if event["event_type"] == "run.queued"
+            ),
+            None,
+        )
+        if queued is None:
+            return
+        session_id = queued["payload"].get("hermes_session_id")
+        user_input = queued["payload"].get("hermes_session_input")
+        if not isinstance(session_id, str) or not isinstance(user_input, str):
+            return
+        if cli_chat_store.get(session_id) is None:
+            return
+        assistant, _inference_id = final_assistant_text(run_store.public_events(run_id, 0))
+        if not assistant:
+            return
+        cli_chat_store.append_turn(
+            session_id,
+            run_id=run_id,
+            model=str(record["model"]),
+            workspace=None,
+            mode="observe",
+            user_message=user_input,
+            assistant_message=assistant[:16_000],
+            require_existing_session=True,
+        )
+
     supervisor = RunSupervisor(
         Coordinator(
             run_store,
@@ -1564,7 +1600,8 @@ def create_app(
             stream_responses=stream_responses,
             credential_store=credential_store,
             mcp_manager=mcp_manager,
-        )
+        ),
+        on_run_finished=persist_hermes_session_turn,
     )
     schedule_store = ScheduleStore(run_store)
     schedule_service = ScheduleService(run_store, supervisor.submit)
@@ -7838,6 +7875,8 @@ def create_app(
         api_function_tools: list[dict[str, Any]] | None = None,
         api_function_transcript: list[dict[str, Any]] | None = None,
         idempotency_replayed: list[bool] | None = None,
+        hermes_session_id: str | None = None,
+        hermes_session_input: str | None = None,
     ) -> dict[str, Any]:
         try:
             image_bytes: bytes | None = None
@@ -8146,6 +8185,8 @@ def create_app(
                     else None
                 ),
                 idempotency_replayed=idempotency_replayed,
+                hermes_session_id=hermes_session_id,
+                hermes_session_input=hermes_session_input,
             )
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -11015,7 +11056,7 @@ def create_app(
                 "native_run_submission_text_only": True,
                 "native_run_approval": False,
                 "native_run_steering": False,
-                "native_sessions": False,
+                "native_sessions": True,
                 "provider_hosted_files": False,
                 "realtime_voice": False,
             },
@@ -11097,6 +11138,14 @@ def create_app(
         )
         if len(objective) > 10_000:
             raise HTTPException(status_code=422, detail="Combined input exceeds 10,000 characters.")
+        if payload.session_id is not None and (
+            re.fullmatch(r"[A-Za-z0-9._-]{1,64}", payload.session_id) is None
+            or len(payload.input.encode("utf-8")) > 8192
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail="Session IDs must use 1–64 letters, numbers, '.', '_' or '-'; session input is limited to 8,192 UTF-8 bytes.",
+            )
         client_request_id = (
             "hermes:" + hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()
             if idempotency_key is not None
@@ -11148,9 +11197,46 @@ def create_app(
                 raise HTTPException(
                     status_code=409, detail="Selected model is not currently available."
                 )
+            session_objective = objective
+            if payload.session_id is not None:
+                if run_store.hermes_session_has_active_run(payload.session_id):
+                    raise HTTPException(
+                        status_code=409,
+                        detail="This session already has an active run. Wait for it to finish before continuing.",
+                    )
+                try:
+                    session = cli_chat_store.ensure_session(
+                        payload.session_id, model=selected_model, workspace=None, mode="observe"
+                    )
+                except ValueError as exc:
+                    raise HTTPException(status_code=409, detail=str(exc)) from exc
+                history = [
+                    f"{item['role']}: {item['content']}"
+                    for item in session["messages"]
+                    if item["role"] in {"user", "assistant"}
+                ]
+                context = "\n\n".join(history)[-8_000:]
+                latest_request = (
+                    f"Instructions:\n{payload.instructions.strip()}\n\nUser input:\n{payload.input}"
+                    if payload.instructions is not None
+                    else payload.input
+                )
+                history_prefix = "Saved conversation history for context only; the latest user input is the current request.\n\n"
+                available_context = max(0, 10_000 - len(history_prefix) - len(latest_request) - 2)
+                context = context[-available_context:] if available_context else ""
+                session_objective = (
+                    history_prefix + context + "\n\n" + latest_request
+                    if context
+                    else latest_request
+                )
+                if len(session_objective) > 10_000:
+                    raise HTTPException(
+                        status_code=422,
+                        detail="Session context exceeds the 10,000-character run limit.",
+                    )
             try:
                 run_payload = CreateRunRequest(
-                    objective=objective,
+                    objective=session_objective,
                     model=selected_model,
                     mode="observe",
                     client_request_id=client_request_id,
@@ -11162,6 +11248,8 @@ def create_app(
                     if client_request_id is not None
                     else None,
                     idempotency_replayed=store_replay,
+                    hermes_session_id=payload.session_id,
+                    hermes_session_input=payload.input if payload.session_id is not None else None,
                 )
                 replayed = replayed or store_replay[0]
             except sqlite3.IntegrityError:
