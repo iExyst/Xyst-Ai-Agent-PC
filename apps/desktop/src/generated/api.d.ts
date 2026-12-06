@@ -4329,7 +4329,7 @@ export interface components {
             /** Instructions */
             instructions?: string | null;
             /** Model */
-            model: string;
+            model?: string | null;
         };
         /** HermesRunSubmitResponse */
         HermesRunSubmitResponse: {

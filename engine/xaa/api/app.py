@@ -374,7 +374,7 @@ class HermesRunSubmitRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     input: StrictStr = Field(min_length=1, max_length=10_000)
-    model: StrictStr = Field(min_length=1, max_length=256)
+    model: StrictStr | None = Field(default=None, min_length=1, max_length=256)
     instructions: StrictStr | None = Field(default=None, max_length=10_000)
 
 
@@ -11124,14 +11124,34 @@ def create_app(
                 models = await provider.models()
             except ProviderError as exc:
                 raise HTTPException(status_code=503, detail=str(exc)) from exc
-            if payload.model not in {model.id for model in models}:
+            selected_model = payload.model
+            if selected_model is None:
+                with run_store.connection() as connection:
+                    configured = connection.execute(
+                        "SELECT selected_model FROM provider_profiles "
+                        "WHERE selected_model IS NOT NULL LIMIT 1"
+                    ).fetchone()
+                selected_model = (
+                    str(configured["selected_model"]) if configured is not None else None
+                )
+                if selected_model is None:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Provide a model or select a default model in X.A.A.",
+                    )
+                if selected_model not in {model.id for model in models}:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Configured default model is not currently available.",
+                    )
+            elif selected_model not in {model.id for model in models}:
                 raise HTTPException(
                     status_code=409, detail="Selected model is not currently available."
                 )
             try:
                 run_payload = CreateRunRequest(
                     objective=objective,
-                    model=payload.model,
+                    model=selected_model,
                     mode="observe",
                     client_request_id=client_request_id,
                 )

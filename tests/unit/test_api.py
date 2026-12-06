@@ -2642,6 +2642,42 @@ def test_hermes_run_status_exposes_completed_output_and_usage(workspace_tmp_path
         }
 
 
+def test_hermes_native_run_submission_uses_configured_default_model(workspace_tmp_path):
+    store = RunStore(workspace_tmp_path / "hermes-run-default-model.sqlite3")
+    headers = {"Authorization": f"Bearer {TOKEN}", "Idempotency-Key": "default-model-run"}
+    with TestClient(create_app(FakeProvider(), SecretStr(TOKEN), store=store)) as client:
+        missing_default = client.post("/v1/runs", headers=headers, json={"input": "Use default"})
+        assert missing_default.status_code == 409
+        with store.connection() as connection:
+            connection.execute(
+                "UPDATE provider_profiles SET selected_model='fixture/model' WHERE id='lm-studio'"
+            )
+        accepted = client.post("/v1/runs", headers=headers, json={"input": "Use default"})
+        assert accepted.status_code == 202
+        run_id = accepted.json()["run_id"]
+        record = store.get_run(run_id)
+        assert record is not None
+        assert record["model"] == "fixture/model"
+        with store.connection() as connection:
+            connection.execute(
+                "UPDATE provider_profiles SET selected_model='not-available' WHERE id='lm-studio'"
+            )
+        replay = client.post("/v1/runs", headers=headers, json={"input": "Use default"})
+        assert replay.status_code == 202
+        assert replay.json()["run_id"] == run_id
+        assert replay.json()["replayed"] is True
+        unavailable = client.post(
+            "/v1/runs",
+            json={"input": "Use default"},
+            headers={
+                "Authorization": f"Bearer {TOKEN}",
+                "Idempotency-Key": "unavailable-default-run",
+            },
+        )
+        assert unavailable.status_code == 409
+        assert "default model" in unavailable.json()["detail"]
+
+
 def test_hermes_run_stop_alias_cancels_durable_run(workspace_tmp_path):
     headers = {"Authorization": f"Bearer {TOKEN}"}
     with TestClient(

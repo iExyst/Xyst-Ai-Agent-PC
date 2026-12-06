@@ -2993,15 +2993,21 @@
             "title": "Instructions"
           },
           "model": {
-            "maxLength": 256,
-            "minLength": 1,
-            "title": "Model",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
           }
         },
         "required": [
-          "input",
-          "model"
+          "input"
         ],
         "title": "HermesRunSubmitRequest",
         "type": "object"
