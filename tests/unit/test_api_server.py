@@ -2814,6 +2814,14 @@ def test_hermes_session_fork_copies_a_local_transcript_independently(
             ).status_code
             == 409
         )
+        assert (
+            client.post(
+                "/api/sessions/source-session/chat",
+                headers=HEADERS,
+                json={"input": "A branched session cannot accept another turn."},
+            ).status_code
+            == 409
+        )
         with pytest.raises(ValueError, match="ended because it was branched"):
             store.create_run(
                 objective="A branched session cannot accept another turn.",
@@ -2887,6 +2895,100 @@ def test_hermes_session_fork_copies_a_local_transcript_independently(
         assert (
             client.post("/api/sessions/active-session/fork", headers=HEADERS, json={}).status_code
             == 409
+        )
+
+
+def test_hermes_session_chat_submits_a_durable_coordinator_run(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-hermes-session-chat.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    with TestClient(app) as client:
+        path = "/api/sessions/chat-session/chat"
+        assert client.post(path, json={"input": "Hello"}).status_code == 401
+        capabilities = client.get("/v1/capabilities", headers=HEADERS).json()
+        assert capabilities["features"]["native_session_chat_submit"] is True
+        assert capabilities["features"]["native_session_chat_sync"] is False
+        assert capabilities["features"]["native_session_chat_stream"] is False
+        assert capabilities["endpoints"]["session_chat_submit"] == {
+            "method": "POST",
+            "path": "/api/sessions/{session_id}/chat",
+        }
+        assert client.post(path, headers=HEADERS, json={"input": "Hello"}).status_code == 404
+        created = client.post(
+            "/api/sessions",
+            headers=HEADERS,
+            json={"id": "chat-session", "model": "fixture/model"},
+        )
+        assert created.status_code == 201
+
+        headers = {**HEADERS, "Idempotency-Key": "hermes-session-chat-1"}
+        response = client.post(
+            path,
+            headers=headers,
+            json={"input": "Hello from the session API", "instructions": "Be concise."},
+        )
+        assert response.status_code == 202
+        accepted = response.json()
+        assert accepted["object"] == "hermes.session.chat.submit"
+        assert accepted["session_id"] == "chat-session"
+        assert accepted["run_id"]
+        assert accepted["status"] == "accepted"
+        assert accepted["events_url"] == f"/v1/runs/{accepted['run_id']}/events"
+        assert accepted["replayed"] is False
+        replay = client.post(
+            path,
+            headers=headers,
+            json={"input": "Hello from the session API", "instructions": "Be concise."},
+        )
+        assert replay.status_code == 202
+        assert replay.json()["run_id"] == accepted["run_id"]
+        assert replay.json()["replayed"] is True
+        run = store.get_run(accepted["run_id"])
+        assert run is not None
+        assert run["model"] == "fixture/model"
+        events = store.list_events(accepted["run_id"])
+        queued = next(event for event in events if event["event_type"] == "run.queued")
+        assert queued["payload"]["hermes_session_id"] == "chat-session"
+        assert queued["payload"]["hermes_session_input"] == "Hello from the session API"
+
+        client.post(
+            "/api/sessions",
+            headers=HEADERS,
+            json={"id": "already-active-chat", "model": "fixture/model"},
+        )
+        store.create_run(
+            objective="Keep the session busy for the chat admission guard.",
+            acceptance_criteria=["A second turn is refused."],
+            workspace=None,
+            mode="observe",
+            model="fixture/model",
+            hermes_session_id="already-active-chat",
+            hermes_session_input="First turn",
+        )
+        assert (
+            client.post(
+                "/api/sessions/already-active-chat/chat",
+                headers=HEADERS,
+                json={"input": "Second turn"},
+            ).status_code
+            == 409
+        )
+
+        assert client.post(path, headers=HEADERS, json={}).status_code == 422
+        assert (
+            client.post(
+                path,
+                headers=HEADERS,
+                json={"input": "Hello", "message": "Hello"},
+            ).status_code
+            == 422
+        )
+        assert (
+            client.post(
+                path, headers=HEADERS, json={"input": "Hello", "model": "other"}
+            ).status_code
+            == 422
         )
 
 

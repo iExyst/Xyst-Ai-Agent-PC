@@ -158,6 +158,23 @@ export interface paths {
         patch: operations["update_hermes_session_title_api_sessions__session_id__patch"];
         trace?: never;
     };
+    "/api/sessions/{session_id}/chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit Hermes Session Chat */
+        post: operations["submit_hermes_session_chat_api_sessions__session_id__chat_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sessions/{session_id}/fork": {
         parameters: {
             query?: never;
@@ -4414,6 +4431,43 @@ export interface components {
             status: string;
         };
         /**
+         * HermesSessionChatRequest
+         * @description Text-only asynchronous turn submission for a saved local Hermes session.
+         */
+        HermesSessionChatRequest: {
+            /** Input */
+            input?: string | null;
+            /** Instructions */
+            instructions?: string | null;
+            /** Message */
+            message?: string | null;
+        };
+        /** HermesSessionChatSubmitResponse */
+        HermesSessionChatSubmitResponse: {
+            /** Events Url */
+            events_url: string;
+            /**
+             * Object
+             * @default hermes.session.chat.submit
+             * @constant
+             */
+            object: "hermes.session.chat.submit";
+            /** Replayed */
+            replayed: boolean;
+            /** Run Id */
+            run_id: string;
+            /** Run Status */
+            run_status: string;
+            /** Session Id */
+            session_id: string;
+            /**
+             * Status
+             * @default accepted
+             * @constant
+             */
+            status: "accepted";
+        };
+        /**
          * HermesSessionCreateRequest
          * @description Supported empty-session subset of Hermes session creation.
          */
@@ -7349,6 +7403,41 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_hermes_session_chat_api_sessions__session_id__chat_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HermesSessionChatRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HermesSessionChatSubmitResponse"];
                 };
             };
             /** @description Validation Error */

@@ -417,6 +417,27 @@ class HermesSessionForkRequest(BaseModel):
         return self
 
 
+class HermesSessionChatRequest(BaseModel):
+    """Text-only asynchronous turn submission for a saved local Hermes session."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    input: StrictStr | None = Field(default=None, min_length=1, max_length=8192)
+    message: StrictStr | None = Field(default=None, min_length=1, max_length=8192)
+    instructions: StrictStr | None = Field(default=None, max_length=10_000)
+
+    @model_validator(mode="after")
+    def validate_message_aliases(self) -> HermesSessionChatRequest:
+        if (self.input is None) == (self.message is None):
+            raise ValueError("Provide exactly one of input or message.")
+        user_input = self.input if self.input is not None else self.message
+        if user_input is None or not user_input.strip():
+            raise ValueError("Session chat input must contain text.")
+        if self.instructions is not None and not self.instructions.strip():
+            raise ValueError("Instructions must contain text when provided.")
+        return self
+
+
 class HermesRunSubmitResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -436,6 +457,18 @@ class HermesRunStatusResponse(BaseModel):
     updated_at: str
     output: str | None = None
     usage: dict[str, int] = Field(default_factory=dict)
+
+
+class HermesSessionChatSubmitResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    object: Literal["hermes.session.chat.submit"] = "hermes.session.chat.submit"
+    session_id: str
+    run_id: str
+    status: Literal["accepted"] = "accepted"
+    run_status: str
+    events_url: str
+    replayed: bool
 
 
 def hermes_run_status(state: str) -> str:
@@ -11102,6 +11135,9 @@ def create_app(
                 "native_session_delete": True,
                 "native_session_create": True,
                 "native_session_fork": True,
+                "native_session_chat_submit": True,
+                "native_session_chat_stream": False,
+                "native_session_chat_sync": False,
                 "native_session_update": False,
                 "native_session_title_update": True,
                 "native_session_messages": True,
@@ -11128,6 +11164,9 @@ def create_app(
                 "sessions_create": ApiCapabilityEndpoint(method="POST", path="/api/sessions"),
                 "session_fork": ApiCapabilityEndpoint(
                     method="POST", path="/api/sessions/{session_id}/fork"
+                ),
+                "session_chat_submit": ApiCapabilityEndpoint(
+                    method="POST", path="/api/sessions/{session_id}/chat"
                 ),
                 "session_get": ApiCapabilityEndpoint(
                     method="GET", path="/api/sessions/{session_id}"
@@ -11526,6 +11565,46 @@ def create_app(
             supervisor.submit(record["id"])
         return HermesRunSubmitResponse(
             run_id=record["id"], status=hermes_run_status(record["state"]), replayed=replayed
+        )
+
+    @app.post(
+        "/api/sessions/{session_id}/chat",
+        response_model=HermesSessionChatSubmitResponse,
+        status_code=status.HTTP_202_ACCEPTED,
+    )
+    async def submit_hermes_session_chat(
+        session_id: str,
+        payload: HermesSessionChatRequest,
+        request: Request,
+        _: None = Depends(authenticate),
+    ) -> HermesSessionChatSubmitResponse:
+        try:
+            session = cli_chat_store.get_session_summary(session_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if session is None:
+            raise HTTPException(status_code=404, detail="Session not found.")
+        if session.get("end_reason") is not None:
+            raise HTTPException(status_code=409, detail="This session has already ended.")
+        user_input = payload.input if payload.input is not None else payload.message
+        assert user_input is not None
+        submitted = await submit_compat_run(
+            HermesRunSubmitRequest(
+                input=user_input,
+                model=session["model"],
+                instructions=payload.instructions,
+                session_id=session_id,
+            ),
+            request,
+            idempotency_key=request.headers.get("Idempotency-Key"),
+            _=None,
+        )
+        return HermesSessionChatSubmitResponse(
+            session_id=session_id,
+            run_id=submitted.run_id,
+            run_status=submitted.status,
+            events_url=f"/v1/runs/{submitted.run_id}/events",
+            replayed=submitted.replayed,
         )
 
     return app
