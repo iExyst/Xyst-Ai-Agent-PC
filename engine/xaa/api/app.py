@@ -11373,13 +11373,20 @@ def create_app(
         offset: int = Query(default=0, ge=0, le=1_000_000),
         title: str | None = Query(default=None, min_length=1, max_length=80),
         include_hidden: bool = False,
+        archived: str = "exclude",
         _: None = Depends(authenticate),
     ) -> dict[str, Any]:
+        if archived not in {"exclude", "only", "include"}:
+            raise HTTPException(
+                status_code=400,
+                detail="archived must be one of: exclude, only, include",
+            )
         sessions = cli_chat_store.list_session_summaries(
             limit=limit + 1,
             offset=offset,
             title=title.strip() if title is not None else None,
             include_hidden=include_hidden,
+            archived=archived,
         )
         return {
             "object": "list",

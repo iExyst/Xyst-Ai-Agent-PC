@@ -3148,6 +3148,24 @@ def test_hermes_session_metadata_can_close_an_idle_session_atomically(
         assert pinned.json()["session"]["pinned"] is True
         assert pinned.json()["session"]["hidden"] is False
         assert client.get("/api/sessions", headers=HEADERS).json()["data"] == []
+        archived = client.patch(
+            path,
+            headers=HEADERS,
+            json={"pinned": False, "archived": True, "hidden": False},
+        )
+        assert archived.status_code == 200
+        assert [
+            session["id"]
+            for session in client.get("/api/sessions?archived=only", headers=HEADERS).json()["data"]
+        ] == ["metadata-session"]
+        assert client.get("/api/sessions?archived=invalid", headers=HEADERS).status_code == 400
+        assert [
+            session["id"]
+            for session in client.get("/api/sessions?archived=include", headers=HEADERS).json()[
+                "data"
+            ]
+        ] == ["metadata-session"]
+        client.patch(path, headers=HEADERS, json={"archived": False})
         unpinned = client.patch(
             path,
             headers=HEADERS,

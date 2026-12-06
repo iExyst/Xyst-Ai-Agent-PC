@@ -11415,6 +11415,16 @@
               "title": "Include Hidden",
               "type": "boolean"
             }
+          },
+          {
+            "in": "query",
+            "name": "archived",
+            "required": false,
+            "schema": {
+              "default": "exclude",
+              "title": "Archived",
+              "type": "string"
+            }
           }
         ],
         "responses": {

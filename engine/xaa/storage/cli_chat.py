@@ -130,15 +130,21 @@ class CLIChatStore:
         offset: int = 0,
         title: str | None = None,
         include_hidden: bool = False,
+        archived: str = "exclude",
     ) -> list[dict[str, Any]]:
         """List bounded Hermes-facing summaries without changing the CLI record contract."""
         if not 1 <= limit <= 101 or not 0 <= offset <= 1_000_000:
             raise ValueError("Session page size must be 1–100 and offset 0–1,000,000.")
+        if archived not in {"exclude", "only", "include"}:
+            raise ValueError("archived must be one of: exclude, only, include")
         filters = [
             "s.channel='cli'",
             "s.account_id='local-user'",
-            "s.archived=0",
         ]
+        if archived == "exclude":
+            filters.append("s.archived=0")
+        elif archived == "only":
+            filters.append("s.archived=1")
         parameters: list[Any] = []
         if title is not None:
             filters.append("s.title=?")

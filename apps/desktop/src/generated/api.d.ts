@@ -7340,6 +7340,7 @@ export interface operations {
                 offset?: number;
                 title?: string | null;
                 include_hidden?: boolean;
+                archived?: string;
             };
             header?: never;
             path?: never;
