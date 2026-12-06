@@ -989,6 +989,7 @@ class HermesJobCreateRequest(BaseModel):
     skills: list[str] | None = Field(default=None, max_length=50)
     skill: str | None = Field(default=None, max_length=200)
     paused: bool = False
+    paused_reason: StrictStr | None = None
 
 
 class HermesJobRunRequest(BaseModel):
@@ -6245,6 +6246,7 @@ def create_app(
             "deliver": deliver,
             "enabled": schedule["enabled"],
             "state": "scheduled" if schedule["enabled"] else "paused",
+            "paused_reason": recurrence.get("paused_reason"),
             "repeat": {"times": repeat.get("times"), "completed": int(repeat.get("completed", 0))},
             "skill": selected_skills[0] if len(selected_skills) == 1 else None,
             "skills": selected_skills,
@@ -6433,6 +6435,8 @@ def create_app(
     ) -> dict[str, Any]:
         if payload.repeat is not None and (type(payload.repeat) is not int or payload.repeat < 1):
             raise HTTPException(status_code=400, detail="Repeat must be a positive integer.")
+        if payload.paused_reason is not None and not payload.paused:
+            raise HTTPException(status_code=400, detail="A paused reason requires paused=true.")
         delivery_destination, failure_destination, _deliver = resolve_job_delivery(payload.deliver)
         procedure_trials = resolve_job_skills(payload.skill, payload.skills)
         if not payload.name.strip() or not payload.prompt.strip():
@@ -6471,6 +6475,12 @@ def create_app(
                 job_id=secrets.token_hex(6),
                 repeat_limit=parse_hermes_repeat_limit(payload.repeat),
                 enabled=not payload.paused,
+                paused_reason=(
+                    (payload.paused_reason or "").strip()
+                    or "Created paused; awaiting operator approval."
+                    if payload.paused
+                    else None
+                ),
                 objective=payload.prompt.strip(),
                 acceptance_criteria=[],
                 workspace=None,

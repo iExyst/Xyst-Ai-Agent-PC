@@ -4006,6 +4006,8 @@ export interface components {
              * @default false
              */
             paused: boolean;
+            /** Paused Reason */
+            paused_reason?: string | null;
             /** Prompt */
             prompt: string;
             /** Repeat */

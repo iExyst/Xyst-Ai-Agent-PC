@@ -116,6 +116,7 @@ class ScheduleStore:
         job_id: str | None = None,
         repeat_limit: int | None = None,
         enabled: bool = True,
+        paused_reason: str | None = None,
         objective: str,
         acceptance_criteria: list[str],
         workspace: str | None,
@@ -145,6 +146,8 @@ class ScheduleStore:
             raise ValueError("Job ID must be 12 lowercase hexadecimal characters.")
         if repeat_limit is not None and repeat_limit < 1:
             raise ValueError("Repeat limit must be at least one.")
+        if paused_reason is not None and enabled:
+            raise ValueError("A paused reason is valid only for a disabled schedule.")
         if procedure_trial is not None and procedure_trials is not None:
             raise ValueError("Choose either one legacy procedure or a procedure list.")
         if procedure_trials is not None and len(procedure_trials) > 50:
@@ -262,12 +265,16 @@ class ScheduleStore:
             "max_iterations": max_iterations,
             "max_seconds": max_seconds,
         }
+        if paused_reason is not None:
+            request_payload["paused_reason"] = paused_reason
         if procedure_trial is not None:
             recurrence["procedure_trial"] = procedure_trial
         if procedure_trials is not None:
             recurrence["procedure_trials"] = procedure_trials
         if job_id is not None or repeat_limit is not None:
             recurrence["repeat"] = {"times": repeat_limit, "completed": 0}
+        if paused_reason is not None:
+            recurrence["paused_reason"] = paused_reason
         if cron_expression is not None:
             recurrence["cron_expression"] = cron_expression
         if interval_minutes is not None:
@@ -722,6 +729,7 @@ class ScheduleStore:
             if row is None:
                 return False
             recurrence = json.loads(row["recurrence"])
+            recurrence.pop("paused_reason", None)
             repeat = recurrence.get("repeat", {})
             if (
                 enabled
@@ -730,8 +738,8 @@ class ScheduleStore:
             ):
                 return False
             cursor = connection.execute(
-                "UPDATE schedules SET enabled=?,updated_at=? WHERE id=?",
-                (int(enabled), utc_now(), schedule_id),
+                "UPDATE schedules SET recurrence=?,enabled=?,updated_at=? WHERE id=?",
+                (json.dumps(recurrence), int(enabled), utc_now(), schedule_id),
             )
         return cursor.rowcount == 1
 
