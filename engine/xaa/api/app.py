@@ -985,7 +985,7 @@ class HermesJobCreateRequest(BaseModel):
     model: str | None = Field(default=None, min_length=1, max_length=256)
     deliver: str = Field(default="local", min_length=1, max_length=200)
     timezone: str = Field(default="UTC", min_length=1, max_length=128)
-    repeat: StrictInt | StrictStr | None = None
+    repeat: StrictInt | None = None
     skills: list[str] | None = Field(default=None, max_length=50)
     skill: str | None = Field(default=None, max_length=200)
     paused: bool = False
@@ -6431,6 +6431,8 @@ def create_app(
         payload: HermesJobCreateRequest,
         _: None = Depends(authenticate),
     ) -> dict[str, Any]:
+        if payload.repeat is not None and (type(payload.repeat) is not int or payload.repeat < 1):
+            raise HTTPException(status_code=400, detail="Repeat must be a positive integer.")
         delivery_destination, failure_destination, _deliver = resolve_job_delivery(payload.deliver)
         procedure_trials = resolve_job_skills(payload.skill, payload.skills)
         if not payload.name.strip() or not payload.prompt.strip():

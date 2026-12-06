@@ -1281,6 +1281,19 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
         assert created.status_code == 200, created.text
         job = created.json()["job"]
         job_id = job["id"]
+        for invalid_repeat, expected_status in (("1x", 422), ("2", 422), (0, 400), (-1, 400)):
+            response = client.post(
+                "/api/jobs",
+                headers=HEADERS,
+                json={
+                    "name": "Invalid repeat",
+                    "schedule": "*/15 * * * *",
+                    "prompt": "This job must not be created.",
+                    "repeat": invalid_repeat,
+                },
+            )
+            assert response.status_code == expected_status, response.text
+        assert client.get("/api/jobs", headers=HEADERS).json() == {"jobs": [job]}
         malicious_patch = client.patch(
             f"/api/jobs/{job_id}",
             headers=HEADERS,
@@ -1468,7 +1481,7 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
                 "name": "Finite status",
                 "schedule": "0 9 * * *",
                 "prompt": "Summarize once.",
-                "repeat": "1x",
+                "repeat": 1,
             },
         )
         assert finite.status_code == 200, finite.text

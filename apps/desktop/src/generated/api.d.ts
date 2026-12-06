@@ -4009,7 +4009,7 @@ export interface components {
             /** Prompt */
             prompt: string;
             /** Repeat */
-            repeat?: number | string | null;
+            repeat?: number | null;
             /** Schedule */
             schedule: string;
             /** Skill */
