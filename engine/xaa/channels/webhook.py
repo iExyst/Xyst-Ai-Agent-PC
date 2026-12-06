@@ -81,6 +81,7 @@ def parse_delivery(
     return parsed, event_id, hashlib.sha256(body).hexdigest()
 
 
-def request_identity(event_id: str) -> str:
+def request_identity(event_id: str, route_id: str = "inbound") -> str:
     """Derive a bounded SQLite idempotency identity without storing sender data."""
-    return "webhook:" + hashlib.sha256(event_id.encode("ascii")).hexdigest()
+    identity = event_id if route_id == "inbound" else f"{route_id}:{event_id}"
+    return "webhook:" + hashlib.sha256(identity.encode("ascii")).hexdigest()

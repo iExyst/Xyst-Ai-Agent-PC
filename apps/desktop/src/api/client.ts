@@ -31,6 +31,9 @@ export type EmailChannelStatus = components['schemas']['EmailCredentialStatus'];
 export type NtfyChannelStatus = components['schemas']['NtfyCredentialStatus'];
 export type WebhookChannelStatus = components['schemas']['WebhookChannelStatus'];
 export type WebhookCredential = components['schemas']['WebhookCredentialRecord'];
+export type WebhookRoute = components['schemas']['WebhookRouteRecord'];
+export type WebhookRouteCredential = components['schemas']['WebhookRouteCredentialRecord'];
+export type WebhookDelivery = components['schemas']['WebhookDeliveryRecord'];
 export type A2ACredential = components['schemas']['A2ACredentialRecord'];
 export type A2AListenerSettings = components['schemas']['A2AListenerSettings'];
 export type A2AListenerStatus = components['schemas']['A2AListenerStatus'];
@@ -428,6 +431,24 @@ export class EngineClient {
   emailStatus(): Promise<EmailChannelStatus> { return this.#request('/channels/email'); }
 
   webhookStatus(): Promise<WebhookChannelStatus> { return this.#request('/channels/webhook'); }
+
+  webhookRoutes(): Promise<WebhookRoute[]> { return this.#request('/channels/webhook/routes'); }
+
+  createWebhookRoute(input:components['schemas']['WebhookRouteCreate']): Promise<WebhookRouteCredential> {
+    return this.#request('/channels/webhook/routes',{method:'POST',body:JSON.stringify(input)});
+  }
+
+  rotateWebhookRouteCredential(routeId:string): Promise<WebhookRouteCredential> {
+    return this.#request(`/channels/webhook/routes/${encodeURIComponent(routeId)}/credential`,{method:'POST'});
+  }
+
+  deleteWebhookRoute(routeId:string): Promise<void> {
+    return this.#request(`/channels/webhook/routes/${encodeURIComponent(routeId)}`,{method:'DELETE'});
+  }
+
+  webhookDelivery(runId:string): Promise<WebhookDelivery> {
+    return this.#request(`/runs/${encodeURIComponent(runId)}/webhook-delivery`);
+  }
 
   a2aStatus(): Promise<{configured:boolean}> { return this.#request('/channels/a2a'); }
 

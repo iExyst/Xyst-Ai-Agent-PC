@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {open} from '@tauri-apps/plugin-dialog';
-import type {A2AListenerStatus,A2AOutboundPeer,A2AOutboundTask,ChannelIdentityBinding,EmailChannelStatus,EngineClient,NtfyChannelStatus,TelegramChannelStatus,WebhookChannelStatus} from './api/client.ts';
+import type {A2AListenerStatus,A2AOutboundPeer,A2AOutboundTask,ChannelIdentityBinding,EmailChannelStatus,EngineClient,NtfyChannelStatus,TelegramChannelStatus,WebhookChannelStatus,WebhookRoute} from './api/client.ts';
 import {InlineConfirmation} from './InlineConfirmation.tsx';
 
 function canCancelA2ATask(task:A2AOutboundTask): boolean {
@@ -26,6 +26,11 @@ export function ChannelsPanel({client}:{client:EngineClient}) {
   const [ntfyPublishToken,setNtfyPublishToken]=useState('');
   const [ntfyReconcileChoice,setNtfyReconcileChoice]=useState<{messageId:string;resolution:'delivered'|'retry'}>();
   const [webhook,setWebhook]=useState<WebhookChannelStatus>();
+  const [webhookRoutes,setWebhookRoutes]=useState<WebhookRoute[]>([]);
+  const [webhookRouteId,setWebhookRouteId]=useState('');
+  const [webhookRouteName,setWebhookRouteName]=useState('');
+  const [webhookCallbackUrl,setWebhookCallbackUrl]=useState('');
+  const [webhookRouteSecret,setWebhookRouteSecret]=useState('');
   const [a2a,setA2a]=useState<{configured:boolean}>();
   const [a2aListener,setA2aListener]=useState<A2AListenerStatus>();
   const [a2aSecret,setA2aSecret]=useState('');
@@ -71,7 +76,7 @@ export function ChannelsPanel({client}:{client:EngineClient}) {
 
   async function refresh() {
     try {
-      setStatus(await client.telegramStatus());setWebhook(await client.webhookStatus());setA2a(await client.a2aStatus());
+      setStatus(await client.telegramStatus());setWebhook(await client.webhookStatus());setWebhookRoutes(await client.webhookRoutes());setA2a(await client.a2aStatus());
       const listener=await client.a2aListenerStatus();setA2aListener(listener);setA2aNetwork(listener.allow_network);setA2aPort(String(listener.port));setA2aTlsCertPath(listener.tls_cert_path??'');setA2aTlsKeyPath(listener.tls_key_path??'');
       const peers=await client.a2aOutboundPeers();setA2aOutboundPeers(peers);setA2aSelectedPeerId(current=>peers.some(peer=>peer.id===current)?current:(peers[0]?.id??''));setA2aOutboundTasks(await client.a2aOutboundTasks());
       setIdentityBindings(await client.channelIdentityBindings());setError('');
@@ -202,6 +207,29 @@ export function ChannelsPanel({client}:{client:EngineClient}) {
     setBusy(true);setError('');
     try {setWebhook(await client.clearWebhookCredential());setWebhookSecret('');}
     catch(failure) {setError(failure instanceof Error?failure.message:'Could not disable webhook ingress.');}
+    finally {setBusy(false);}
+  }
+
+  async function createWebhookRoute() {
+    setBusy(true);setError('');
+    try {
+      const route=await client.createWebhookRoute({id:webhookRouteId.trim(),name:webhookRouteName.trim(),callback_url:webhookCallbackUrl.trim()});
+      setWebhookRouteSecret(route.secret);setWebhookRouteId('');setWebhookRouteName('');setWebhookCallbackUrl('');setWebhookRoutes(await client.webhookRoutes());
+    } catch(failure) {setError(failure instanceof Error?failure.message:'Could not create the webhook route.');}
+    finally {setBusy(false);}
+  }
+
+  async function deleteWebhookRoute(routeId:string) {
+    setBusy(true);setError('');
+    try {await client.deleteWebhookRoute(routeId);setWebhookRoutes(await client.webhookRoutes());}
+    catch(failure) {setError(failure instanceof Error?failure.message:'Could not remove the webhook route.');}
+    finally {setBusy(false);}
+  }
+
+  async function rotateWebhookRouteCredential(routeId:string) {
+    setBusy(true);setError('');
+    try {const route=await client.rotateWebhookRouteCredential(routeId);setWebhookRouteSecret(route.secret);setWebhookRoutes(await client.webhookRoutes());}
+    catch(failure) {setError(failure instanceof Error?failure.message:'Could not rotate the webhook route secret.');}
     finally {setBusy(false);}
   }
 
@@ -474,10 +502,16 @@ export function ChannelsPanel({client}:{client:EngineClient}) {
       </section>}
     </>}
     <h3>Generic webhook (signed text ingress)</h3>
-    <p>Creates an inbound-only callback key in Windows Credential Manager. Any system holding the shared key can submit text events; X.A.A. treats message text as untrusted and starts an Observe-mode run with no workspace, command, browser, search or MCP grants. Sign the exact request body with HMAC-SHA256 over <code>timestamp.event-id.body</code>. The local API remains loopback-only unless remote access is deliberately configured.</p>
+    <p>Configure named routes with an owner-selected HTTPS reply destination. Each route gets its own Windows Credential Manager secret. Signed events create Observe-mode runs without workspace or tool grants; replies go only to the saved callback after you accept the final run response. Event text cannot choose a destination. Sign the exact request body with HMAC-SHA256 over <code>timestamp.event-id.body</code>.</p>
     <div className="controls"><button type="button" onClick={()=>void rotateWebhookSecret()} disabled={busy}>{webhook?.configured?'Rotate webhook secret':'Create webhook secret'}</button>{webhook?.configured&&<button type="button" onClick={()=>void clearWebhook()} disabled={busy}>Disable webhook ingress</button>}</div>
     {webhook&&<p role="status">{webhook.configured?'Signed webhook ingress is configured.':'Signed webhook ingress is disabled.'}</p>}
     {webhookSecret&&<div aria-label="New webhook secret"><p>Copy this secret to the configured sender now. It is shown only once; rotate it if lost.</p><code>{webhookSecret}</code><button type="button" onClick={()=>void navigator.clipboard.writeText(webhookSecret).catch(()=>setError('Clipboard access failed; copy the displayed secret manually.'))} disabled={busy}>Copy secret</button></div>}
+    <label htmlFor="webhook-route-id">Route ID</label><input id="webhook-route-id" value={webhookRouteId} onChange={event=>setWebhookRouteId(event.target.value)} placeholder="support-inbox" disabled={busy}/>
+    <label htmlFor="webhook-route-name">Route name</label><input id="webhook-route-name" value={webhookRouteName} onChange={event=>setWebhookRouteName(event.target.value)} placeholder="Support inbox" disabled={busy}/>
+    <label htmlFor="webhook-callback-url">Owner-selected HTTPS reply callback</label><input id="webhook-callback-url" type="url" value={webhookCallbackUrl} onChange={event=>setWebhookCallbackUrl(event.target.value)} placeholder="https://example.com/xaa-replies" disabled={busy}/>
+    <div className="controls"><button type="button" onClick={()=>void createWebhookRoute()} disabled={busy||!webhookRouteId.trim()||!webhookRouteName.trim()||!webhookCallbackUrl.trim()}>Add webhook route</button></div>
+    {webhookRoutes.length>0&&<ul aria-label="Configured webhook routes">{webhookRoutes.map(route=><li key={route.id}><strong>{route.name}</strong> ({route.id}) — {route.callback_url} <span>{route.configured?'credential ready':'credential missing'}</span> <button type="button" onClick={()=>void rotateWebhookRouteCredential(route.id)} disabled={busy}>Rotate route secret</button> <button type="button" onClick={()=>void deleteWebhookRoute(route.id)} disabled={busy}>Remove route</button></li>)}</ul>}
+    {webhookRouteSecret&&<div aria-label="New webhook route secret"><p>Copy this route secret to its sender now; it is shown once.</p><code>{webhookRouteSecret}</code><button type="button" onClick={()=>void navigator.clipboard.writeText(webhookRouteSecret).catch(()=>setError('Clipboard access failed; copy the displayed route secret manually.'))} disabled={busy}>Copy route secret</button></div>}
     <h3>Email (authorized senders)</h3>
     <p>Email uses IMAP over verified TLS and SMTP STARTTLS. Only exact allowed senders with a passing DMARC result from the configured receiving mail server can start Observe-mode runs. Replies are text only; ambiguous SMTP outcomes are never retried automatically.</p>
     <label htmlFor="email-address">Mailbox address</label><input id="email-address" type="email" autoComplete="username" value={emailAddress} onChange={event=>setEmailAddress(event.target.value)} disabled={busy}/>

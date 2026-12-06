@@ -26,7 +26,7 @@ from xaa.channels.webhook import sign_webhook
 from xaa.providers.lm_studio import LMStudioProvider, ModelCapabilities, ModelInfo, ProviderError
 from xaa.runtime.states import RunState
 from xaa.runtime.task_graph import TaskDefinition
-from xaa.storage.runs import RunStore
+from xaa.storage.runs import RunStore, utc_now
 from xaa.storage.tasks import TaskStore
 from xaa.version import APP_VERSION
 
@@ -462,6 +462,230 @@ def test_signed_webhook_creates_one_observe_run_and_rejects_replay_changes(works
             "SELECT COUNT(*) FROM runs WHERE objective LIKE '%Do this'"
         ).fetchone()[0]
     assert count == 1
+
+
+def test_configured_webhook_route_pins_destination_and_secret_to_owner_config(workspace_tmp_path):
+    class Credentials:
+        def __init__(self):
+            self.values: dict[str, str] = {}
+
+        def get(self, profile="lm-studio"):
+            return self.values.get(profile)
+
+        def set(self, token, profile="lm-studio"):
+            self.values[profile] = token
+
+        def delete(self, profile="lm-studio"):
+            self.values.pop(profile, None)
+
+    store = RunStore(workspace_tmp_path / "webhook-routes.sqlite3")
+    credentials = Credentials()
+    headers = {"Authorization": f"Bearer {TOKEN}"}
+    app = create_app(FakeProvider(), SecretStr(TOKEN), store=store, credential_store=credentials)
+    with store.connection() as connection:
+        connection.execute(
+            "UPDATE provider_profiles SET selected_model='fixture/model' WHERE id='lm-studio'"
+        )
+    with TestClient(app) as client:
+        created = client.post(
+            "/channels/webhook/routes",
+            headers=headers,
+            json={
+                "id": "support-inbox",
+                "name": "Support inbox",
+                "callback_url": "https://hooks.example.test/xaa-replies",
+            },
+        )
+        assert created.status_code == 201, created.text
+        route = created.json()
+        assert route["configured"] is True
+        assert credentials.get("generic-webhook-route:support-inbox") == route["secret"]
+        assert client.get("/channels/webhook/routes", headers=headers).json() == [
+            {key: value for key, value in route.items() if key != "secret"}
+        ]
+        rotated = client.post("/channels/webhook/routes/support-inbox/credential", headers=headers)
+        assert rotated.status_code == 200
+        assert rotated.json()["secret"] != route["secret"]
+        route = rotated.json()
+        assert (
+            client.post(
+                "/channels/webhook/routes",
+                headers=headers,
+                json={
+                    "id": "unsafe",
+                    "name": "Unsafe target",
+                    "callback_url": "http://127.0.0.1/admin",
+                },
+            ).status_code
+            == 422
+        )
+        timestamp = str(int(time.time()))
+        event_id = "ticket-42"
+        body = b'{"sender_id":"customer-7","text":"I need help"}'
+        signed = {
+            **headers,
+            "X-XAA-Timestamp": timestamp,
+            "X-XAA-Event-Id": event_id,
+            "X-XAA-Signature": sign_webhook(route["secret"], timestamp, event_id, body),
+        }
+        injected_destination = b'{"sender_id":"customer-7","text":"I need help","callback_url":"https://attacker.example"}'
+        injected_headers = {
+            **signed,
+            "X-XAA-Event-Id": "ticket-injected-target",
+            "X-XAA-Signature": sign_webhook(
+                route["secret"], timestamp, "ticket-injected-target", injected_destination
+            ),
+        }
+        injected = client.post(
+            "/webhooks/routes/support-inbox", headers=injected_headers, content=injected_destination
+        )
+        unknown = client.post("/webhooks/routes/not-configured", headers=signed, content=body)
+        accepted = client.post("/webhooks/routes/support-inbox", headers=signed, content=body)
+        repeated = client.post("/webhooks/routes/support-inbox", headers=signed, content=body)
+        assert unknown.status_code == 404
+        assert injected.status_code == 401
+        assert accepted.status_code == 202, accepted.text
+        assert repeated.json()["run_id"] == accepted.json()["run_id"]
+        delivery = client.get(
+            f"/runs/{accepted.json()['run_id']}/webhook-delivery", headers=headers
+        )
+        assert delivery.status_code == 200
+        assert delivery.json()["state"] == "awaiting_review"
+        with store.connection() as connection:
+            row = connection.execute(
+                "SELECT callback_url,payload FROM webhook_deliveries WHERE run_id=?",
+                (accepted.json()["run_id"],),
+            ).fetchone()
+        assert row["callback_url"] == "https://hooks.example.test/xaa-replies"
+        assert row["payload"] is None
+        assert (
+            client.delete("/channels/webhook/routes/support-inbox", headers=headers).status_code
+            == 409
+        )
+
+
+def test_webhook_callback_is_sent_once_only_after_owner_accepts_candidate(workspace_tmp_path):
+    class Credentials:
+        def __init__(self):
+            self.values: dict[str, str] = {}
+
+        def get(self, profile="lm-studio"):
+            return self.values.get(profile)
+
+        def set(self, token, profile="lm-studio"):
+            self.values[profile] = token
+
+        def delete(self, profile="lm-studio"):
+            self.values.pop(profile, None)
+
+    store = RunStore(workspace_tmp_path / "webhook-callback.sqlite3")
+    credentials = Credentials()
+    route_secret = "fixture-route-secret-12345678901234567890"
+    credentials.set(route_secret, "generic-webhook-route:alerts")
+    run = store.create_run(
+        objective="Reply to approved webhook sender",
+        acceptance_criteria=["Provide a response"],
+        workspace=None,
+        mode="observe",
+        model="fixture/model",
+    )
+    run_id = str(run["id"])
+    lease = store.acquire_lease(run_id, "fixture-coordinator")
+    assert lease is not None
+    store.transition(run_id, RunState.PLANNING, owner=lease)
+    store.append_worker_event(
+        run_id,
+        lease,
+        "model.message",
+        {"message": {"role": "assistant", "content": "Approved response."}},
+    )
+    store.transition(run_id, RunState.RUNNING, owner=lease)
+    store.transition(run_id, RunState.VERIFYING, owner=lease)
+    store.release_lease(run_id, lease)
+    now = utc_now()
+    with store.connection() as connection:
+        connection.execute(
+            "INSERT INTO webhook_routes(id,name,callback_url,created_at) VALUES(?,?,?,?)",
+            ("alerts", "Alerts", "https://callbacks.example.test/agent", now),
+        )
+        connection.execute(
+            "INSERT INTO webhook_deliveries "
+            "(id,run_id,route_id,event_id,callback_url,state,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,'awaiting_review',?,?)",
+            (
+                "delivery-1",
+                run_id,
+                "alerts",
+                "event-1",
+                "https://callbacks.example.test/agent",
+                now,
+                now,
+            ),
+        )
+
+    requests: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(204)
+
+    app = create_app(
+        FakeProvider(),
+        SecretStr(TOKEN),
+        store=store,
+        credential_store=credentials,
+        webhook_http_transport=httpx.MockTransport(handle),
+    )
+    headers = {"Authorization": f"Bearer {TOKEN}"}
+    with TestClient(app) as client:
+        assert (
+            client.get(f"/runs/{run_id}/webhook-delivery", headers=headers).json()["state"]
+            == "awaiting_review"
+        )
+        reviewed = client.post(
+            f"/runs/{run_id}/review",
+            headers=headers,
+            json={
+                "decision": "accept",
+                "expected_revision": store.get_run(run_id)["revision"],
+                "rationale": "Reviewed the response and acceptance criterion.",
+                "objective_confirmed": True,
+                "confirmed_criteria": [0],
+            },
+        )
+        assert reviewed.status_code == 200, reviewed.text
+        delivery = client.get(f"/runs/{run_id}/webhook-delivery", headers=headers)
+        assert delivery.status_code == 200
+        assert delivery.json()["state"] == "sent"
+        assert delivery.json()["response_status"] == 204
+        assert (
+            client.post(
+                f"/runs/{run_id}/review",
+                headers=headers,
+                json={
+                    "decision": "accept",
+                    "expected_revision": store.get_run(run_id)["revision"],
+                    "rationale": "Repeated review must not repeat delivery.",
+                    "objective_confirmed": True,
+                    "confirmed_criteria": [0],
+                },
+            ).status_code
+            == 409
+        )
+
+    assert len(requests) == 1
+    request = requests[0]
+    callback_body = json.loads(request.content)
+    assert callback_body == {
+        "event_id": "event-1",
+        "run_id": run_id,
+        "text": "Approved response.",
+    }
+    timestamp = request.headers["X-XAA-Timestamp"]
+    event_id = request.headers["X-XAA-Event-Id"]
+    assert request.headers["X-XAA-Signature"] == sign_webhook(
+        route_secret, timestamp, event_id, request.content
+    )
 
 
 def test_blocked_lost_specialist_can_be_inspected_and_explicitly_closed(workspace_tmp_path):

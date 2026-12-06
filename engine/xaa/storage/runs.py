@@ -24,7 +24,7 @@ from xaa.runtime.states import ALLOWED_TRANSITIONS, RunState
 from xaa.storage.artifact_names import safe_upload_filename
 from xaa.storage.conversation_index import install_index
 
-DATABASE_SCHEMA_VERSION = 55
+DATABASE_SCHEMA_VERSION = 56
 
 
 def _is_normalized_relative_workspace_path(path: str) -> bool:
@@ -1240,6 +1240,40 @@ class RunStore:
                 )
             if "cancel_error" not in outbound_task_columns:
                 connection.execute("ALTER TABLE a2a_outbound_tasks ADD COLUMN cancel_error TEXT")
+            connection.execute(
+                """CREATE TABLE IF NOT EXISTS webhook_routes (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 80),
+                    callback_url TEXT NOT NULL CHECK(length(callback_url) BETWEEN 1 AND 2048),
+                    created_at TEXT NOT NULL
+                )"""
+            )
+            connection.execute(
+                """CREATE TABLE IF NOT EXISTS webhook_deliveries (
+                    id TEXT PRIMARY KEY,
+                    run_id TEXT NOT NULL UNIQUE REFERENCES runs(id) ON DELETE CASCADE,
+                    route_id TEXT NOT NULL,
+                    event_id TEXT NOT NULL,
+                    callback_url TEXT NOT NULL,
+                    state TEXT NOT NULL CHECK(state IN
+                        ('awaiting_review','pending','sending','sent','unknown','failed','cancelled')),
+                    payload TEXT,
+                    payload_sha256 TEXT,
+                    response_status INTEGER,
+                    error TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )"""
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS webhook_deliveries_pending "
+                "ON webhook_deliveries(state,created_at)"
+            )
+            connection.execute(
+                "UPDATE webhook_deliveries SET state='unknown',error='Process stopped during callback delivery.',updated_at=? "
+                "WHERE state='sending'",
+                (utc_now(),),
+            )
             connection.execute(f"PRAGMA user_version={DATABASE_SCHEMA_VERSION}")
 
     @contextmanager

@@ -24,6 +24,7 @@ test('save Telegram token securely, pair an account and clear the credential',as
   let emailStatus:any={configured:false,address:null,processed_messages:0,deliveries:{},unknown_deliveries:[]};
   let ntfyStatus:any={configured:false,server_url:null,topic:null,publish_topic:null,deliveries:{},unknown_deliveries:[]};
   let webhookStatus:any={configured:false};
+  let webhookRoutes:any[]=[];
   let a2aStatus:any={configured:false};
   let a2aListener:any={enabled:false,bind_address:'127.0.0.1',port:8766,allow_network:false,listening:false};
   let a2aOutboundPeers:any[]=[];
@@ -132,6 +133,18 @@ test('save Telegram token securely, pair an account and clear the credential',as
       ntfyStatus={configured:false,server_url:null,topic:null,publish_topic:null,deliveries:{},unknown_deliveries:[]};return route.fulfill({json:ntfyStatus,headers});
     }
     if(path==='/channels/webhook'&&request.method()==='GET')return route.fulfill({json:webhookStatus,headers});
+    if(path==='/channels/webhook/routes'&&request.method()==='GET')return route.fulfill({json:webhookRoutes,headers});
+    if(path==='/channels/webhook/routes'&&request.method()==='POST'){
+      const body=request.postDataJSON();const created={...body,configured:true,created_at:new Date().toISOString(),secret:'route-specific-secret-that-is-long-enough'};webhookRoutes=[created];
+      return route.fulfill({status:201,json:created,headers});
+    }
+    if(path==='/channels/webhook/routes/support-inbox/credential'&&request.method()==='POST'){
+      const rotated={...webhookRoutes[0],secret:'rotated-route-secret-that-is-long-enough'};webhookRoutes=[rotated];
+      return route.fulfill({json:rotated,headers});
+    }
+    if(path.startsWith('/channels/webhook/routes/')&&request.method()==='DELETE'){
+      webhookRoutes=webhookRoutes.filter(item=>`/channels/webhook/routes/${item.id}`!==path);return route.fulfill({status:204,headers});
+    }
     if(path==='/channels/webhook/credential'&&request.method()==='POST'){
       webhookStatus={configured:true};
       return route.fulfill({json:{configured:true,secret:'one-time-webhook-secret-which-is-long-enough'},headers});
@@ -319,6 +332,16 @@ test('save Telegram token securely, pair an account and clear the credential',as
   await expect(panel.getByLabel('New webhook secret')).toContainText('one-time-webhook-secret-which-is-long-enough');
   await panel.getByRole('button',{name:'Disable webhook ingress',exact:true}).click();
   await expect(panel.getByText('Signed webhook ingress is disabled.')).toBeVisible();
+  await panel.getByLabel('Route ID').fill('support-inbox');
+  await panel.getByLabel('Route name').fill('Support inbox');
+  await panel.getByLabel('Owner-selected HTTPS reply callback').fill('https://hooks.example.test/replies');
+  await panel.getByRole('button',{name:'Add webhook route',exact:true}).click();
+  await expect(panel.getByLabel('New webhook route secret')).toContainText('route-specific-secret-that-is-long-enough');
+  await expect(panel.getByRole('list',{name:'Configured webhook routes'})).toContainText('https://hooks.example.test/replies');
+  await panel.getByRole('button',{name:'Rotate route secret',exact:true}).click();
+  await expect(panel.getByLabel('New webhook route secret')).toContainText('rotated-route-secret-that-is-long-enough');
+  await panel.getByRole('button',{name:'Remove route',exact:true}).click();
+  await expect(panel.getByRole('list',{name:'Configured webhook routes'})).toHaveCount(0);
   await panel.getByLabel('Mailbox address').fill('agent@example.test');
   await panel.getByLabel('Mailbox password or app password').fill('email-app-password');
   await panel.getByLabel('IMAP server').fill('imap.example.test');

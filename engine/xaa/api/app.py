@@ -80,7 +80,11 @@ from xaa.api.contracts import (
     UsageReport,
     WebhookChannelStatus,
     WebhookCredentialRecord,
+    WebhookDeliveryRecord,
     WebhookReceipt,
+    WebhookRouteCreate,
+    WebhookRouteCredentialRecord,
+    WebhookRouteRecord,
     WorkspaceWriteReconciliationDecision,
     WorkspaceWriteReconciliationItem,
 )
@@ -110,7 +114,13 @@ from xaa.channels.api_server import (
 from xaa.channels.email import EmailConfig, EmailService, EmailStore
 from xaa.channels.ntfy import NtfyConfig, NtfyService, NtfyStore
 from xaa.channels.telegram import TelegramApiError, TelegramBotApi, TelegramService, TelegramStore
-from xaa.channels.webhook import InvalidWebhook, parse_delivery, request_identity
+from xaa.channels.webhook import (
+    MAX_WEBHOOK_BYTES,
+    InvalidWebhook,
+    parse_delivery,
+    request_identity,
+    sign_webhook,
+)
 from xaa.credentials import CREDENTIAL_PROFILES_FOR_EXPORT_REDACTION, CredentialStore
 from xaa.extensions.agent_plugins import (
     PluginDataListing,
@@ -1475,6 +1485,7 @@ def create_app(
     stream_responses: bool = False,
     credential_store: CredentialStore | None = None,
     a2a_outbound_client: A2AOutboundClient | None = None,
+    webhook_http_transport: httpx.AsyncBaseTransport | None = None,
 ) -> FastAPI:
     """Create a fail-closed service; caller controls token and provider lifecycle."""
     expected = api_token.get_secret_value()
@@ -4327,6 +4338,129 @@ def create_app(
             ) from exc
         return WebhookChannelStatus(configured=False)
 
+    @app.get("/channels/webhook/routes", response_model=list[WebhookRouteRecord])
+    def list_webhook_routes(_: None = Depends(authenticate)) -> list[dict[str, Any]]:
+        if credential_store is None:
+            raise HTTPException(status_code=503, detail="OS credential storage is unavailable.")
+        with run_store.connection() as connection:
+            rows = connection.execute(
+                "SELECT id,name,callback_url,created_at FROM webhook_routes ORDER BY created_at,id"
+            ).fetchall()
+        try:
+            return [
+                {
+                    **dict(row),
+                    "configured": credential_store.get(f"generic-webhook-route:{row['id']}")
+                    is not None,
+                }
+                for row in rows
+            ]
+        except (KeyringError, OSError, RuntimeError, ValueError) as exc:
+            raise HTTPException(
+                status_code=503, detail="Could not read webhook route credentials."
+            ) from exc
+
+    @app.post(
+        "/channels/webhook/routes",
+        response_model=WebhookRouteCredentialRecord,
+        status_code=status.HTTP_201_CREATED,
+    )
+    def create_webhook_route(
+        payload: WebhookRouteCreate, _: None = Depends(authenticate)
+    ) -> dict[str, Any]:
+        if credential_store is None:
+            raise HTTPException(status_code=503, detail="OS credential storage is unavailable.")
+        secret = secrets.token_urlsafe(48)
+        now = utc_now()
+        try:
+            with run_store.connection() as connection:
+                connection.execute(
+                    "INSERT INTO webhook_routes(id,name,callback_url,created_at) VALUES(?,?,?,?)",
+                    (payload.id, payload.name, payload.callback_url, now),
+                )
+            credential_store.set(secret, f"generic-webhook-route:{payload.id}")
+        except sqlite3.IntegrityError as exc:
+            raise HTTPException(status_code=409, detail="Webhook route id already exists.") from exc
+        except (KeyringError, OSError, RuntimeError, ValueError) as exc:
+            with run_store.connection() as connection:
+                connection.execute("DELETE FROM webhook_routes WHERE id=?", (payload.id,))
+            raise HTTPException(
+                status_code=503, detail="Could not save webhook route credentials."
+            ) from exc
+        return {
+            "id": payload.id,
+            "name": payload.name,
+            "callback_url": payload.callback_url,
+            "configured": True,
+            "created_at": now,
+            "secret": secret,
+        }
+
+    @app.post(
+        "/channels/webhook/routes/{route_id}/credential",
+        response_model=WebhookRouteCredentialRecord,
+    )
+    def rotate_webhook_route_credential(
+        route_id: str, _: None = Depends(authenticate)
+    ) -> dict[str, Any]:
+        if credential_store is None:
+            raise HTTPException(status_code=503, detail="OS credential storage is unavailable.")
+        with run_store.connection() as connection:
+            route = connection.execute(
+                "SELECT id,name,callback_url,created_at FROM webhook_routes WHERE id=?", (route_id,)
+            ).fetchone()
+        if route is None:
+            raise HTTPException(status_code=404, detail="Webhook route not found.")
+        secret = secrets.token_urlsafe(48)
+        try:
+            credential_store.set(secret, f"generic-webhook-route:{route_id}")
+        except (KeyringError, OSError, RuntimeError, ValueError) as exc:
+            raise HTTPException(
+                status_code=503, detail="Could not save webhook route credentials."
+            ) from exc
+        return {**dict(route), "configured": True, "secret": secret}
+
+    @app.delete("/channels/webhook/routes/{route_id}", status_code=status.HTTP_204_NO_CONTENT)
+    def delete_webhook_route(route_id: str, _: None = Depends(authenticate)) -> Response:
+        with run_store.connection() as connection:
+            exists = connection.execute(
+                "SELECT 1 FROM webhook_routes WHERE id=?", (route_id,)
+            ).fetchone()
+            if exists is None:
+                raise HTTPException(status_code=404, detail="Webhook route not found.")
+            outstanding = connection.execute(
+                "SELECT 1 FROM webhook_deliveries WHERE route_id=? "
+                "AND state IN ('awaiting_review','pending','sending') LIMIT 1",
+                (route_id,),
+            ).fetchone()
+            if outstanding is not None:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Resolve the route's reviewed or pending callbacks before deleting it.",
+                )
+        if credential_store is not None:
+            try:
+                credential_store.delete(f"generic-webhook-route:{route_id}")
+            except (KeyringError, OSError, RuntimeError, ValueError) as exc:
+                raise HTTPException(
+                    status_code=503, detail="Could not remove webhook route credentials."
+                ) from exc
+        with run_store.connection() as connection:
+            connection.execute("DELETE FROM webhook_routes WHERE id=?", (route_id,))
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.get("/runs/{run_id}/webhook-delivery", response_model=WebhookDeliveryRecord)
+    def get_webhook_delivery(run_id: str, _: None = Depends(authenticate)) -> dict[str, Any]:
+        with run_store.connection() as connection:
+            row = connection.execute(
+                "SELECT run_id,route_id,state,response_status,error,created_at,updated_at "
+                "FROM webhook_deliveries WHERE run_id=?",
+                (run_id,),
+            ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Webhook delivery not found.")
+        return dict(row)
+
     @app.post(
         "/webhooks/inbound", status_code=status.HTTP_202_ACCEPTED, response_model=WebhookReceipt
     )
@@ -4390,6 +4524,98 @@ def create_app(
             raise HTTPException(
                 status_code=409, detail="Webhook event ID was reused with different content."
             ) from exc
+        if record["state"] == "queued" and record["model"]:
+            supervisor.submit(str(record["id"]))
+        return {"run_id": str(record["id"]), "state": str(record["state"])}
+
+    @app.post(
+        "/webhooks/routes/{route_id}",
+        status_code=status.HTTP_202_ACCEPTED,
+        response_model=WebhookReceipt,
+    )
+    async def receive_configured_webhook(
+        route_id: str,
+        request: Request,
+        x_xaa_timestamp: str | None = Header(default=None, alias="X-XAA-Timestamp"),
+        x_xaa_event_id: str | None = Header(default=None, alias="X-XAA-Event-Id"),
+        x_xaa_signature: str | None = Header(default=None, alias="X-XAA-Signature"),
+    ) -> dict[str, str]:
+        with run_store.connection() as connection:
+            route = connection.execute(
+                "SELECT id,callback_url FROM webhook_routes WHERE id=?", (route_id,)
+            ).fetchone()
+        if route is None:
+            raise HTTPException(status_code=404, detail="Webhook route is not configured.")
+        if credential_store is None:
+            raise HTTPException(status_code=503, detail="OS credential storage is unavailable.")
+        try:
+            secret = credential_store.get(f"generic-webhook-route:{route_id}")
+        except (KeyringError, OSError, RuntimeError, ValueError) as exc:
+            raise HTTPException(
+                status_code=503, detail="Could not read webhook route credentials."
+            ) from exc
+        if secret is None:
+            raise HTTPException(status_code=404, detail="Webhook route is not configured.")
+
+        body = bytearray()
+        async for chunk in request.stream():
+            body.extend(chunk)
+            if len(body) > 64 * 1024:
+                raise HTTPException(status_code=413, detail="Webhook body exceeds 64 KiB.")
+        try:
+            event, event_id, body_digest = parse_delivery(
+                secret=secret,
+                timestamp=x_xaa_timestamp,
+                event_id=x_xaa_event_id,
+                signature=x_xaa_signature,
+                body=bytes(body),
+            )
+        except InvalidWebhook as exc:
+            raise HTTPException(status_code=401, detail=str(exc)) from exc
+
+        with run_store.connection() as connection:
+            selected = connection.execute(
+                "SELECT selected_model FROM provider_profiles WHERE selected_model IS NOT NULL LIMIT 1"
+            ).fetchone()
+        if selected is None:
+            raise HTTPException(
+                status_code=409, detail="Select a model before accepting webhook messages."
+            )
+        source = event.sender_id
+        if event.conversation_id is not None:
+            source += f" in conversation {event.conversation_id}"
+        objective = f"Respond to this signed generic webhook message from {source}:\n\n{event.text}"
+        try:
+            record = run_store.create_run(
+                objective=objective,
+                acceptance_criteria=["Respond to the webhook message and report the result."],
+                workspace=None,
+                mode="observe",
+                model=str(selected["selected_model"]),
+                memory_scope=None,
+                client_request_id=request_identity(event_id, route_id),
+                request_digest=body_digest,
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=409, detail="Webhook event ID was reused with different content."
+            ) from exc
+        now = utc_now()
+        with run_store.connection() as connection:
+            connection.execute(
+                "INSERT OR IGNORE INTO webhook_deliveries "
+                "(id,run_id,route_id,event_id,callback_url,state,created_at,updated_at) "
+                "VALUES(?,?,?,?,?,'awaiting_review',?,?)",
+                (
+                    str(uuid4()),
+                    str(record["id"]),
+                    route_id,
+                    event_id,
+                    route["callback_url"],
+                    now,
+                    now,
+                ),
+            )
         if record["state"] == "queued" and record["model"]:
             supervisor.submit(str(record["id"]))
         return {"run_id": str(record["id"]), "state": str(record["state"])}
@@ -8034,6 +8260,10 @@ def create_app(
                     str(row["id"])
                     for row in connection.execute("SELECT id FROM a2a_outbound_peers").fetchall()
                 ]
+                webhook_route_ids = [
+                    str(row["id"])
+                    for row in connection.execute("SELECT id FROM webhook_routes").fetchall()
+                ]
                 compatible_profile_secrets = [
                     str(row["secret_reference"] or f"xaa-provider-profile:{row['id']}")
                     for row in connection.execute(
@@ -8045,6 +8275,7 @@ def create_app(
                 *CREDENTIAL_PROFILES_FOR_EXPORT_REDACTION,
                 *compatible_profile_secrets,
                 *(a2a_outbound_profile(peer_id) for peer_id in a2a_peer_ids),
+                *(f"generic-webhook-route:{route_id}" for route_id in webhook_route_ids),
             )
             for profile in profiles:
                 value = credential_store.get(profile)
@@ -8538,12 +8769,132 @@ def create_app(
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return get_plan(run_id, None)
 
+    async def send_approved_webhook_delivery(run_id: str) -> None:
+        with run_store.connection() as connection:
+            delivery = connection.execute(
+                "SELECT route_id,event_id,callback_url,state FROM webhook_deliveries WHERE run_id=?",
+                (run_id,),
+            ).fetchone()
+        if delivery is None or delivery["state"] != "awaiting_review":
+            return
+        run = run_store.get_run(run_id)
+        history = run_store.conversation_messages(run_id)
+        if run is None or run["state"] != RunState.COMPLETED.value or not history:
+            return
+        final = history[-1]
+        text = final.get("content") if final.get("role") == "assistant" else None
+        if not isinstance(text, str) or not text.strip() or final.get("tool_calls"):
+            with run_store.connection() as connection:
+                connection.execute(
+                    "UPDATE webhook_deliveries SET state='failed',error=?,updated_at=? "
+                    "WHERE run_id=? AND state='awaiting_review'",
+                    ("Accepted run has no plain-text final response.", utc_now(), run_id),
+                )
+            return
+        payload_bytes = json.dumps(
+            {"event_id": delivery["event_id"], "run_id": run_id, "text": text},
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        if len(payload_bytes) > MAX_WEBHOOK_BYTES:
+            with run_store.connection() as connection:
+                connection.execute(
+                    "UPDATE webhook_deliveries SET state='failed',error=?,updated_at=? "
+                    "WHERE run_id=? AND state='awaiting_review'",
+                    ("Accepted response exceeds the 64 KiB callback limit.", utc_now(), run_id),
+                )
+            return
+        with run_store.connection() as connection:
+            changed = connection.execute(
+                "UPDATE webhook_deliveries SET state='sending',payload=?,payload_sha256=?,updated_at=? "
+                "WHERE run_id=? AND state='awaiting_review'",
+                (
+                    payload_bytes.decode("utf-8"),
+                    hashlib.sha256(payload_bytes).hexdigest(),
+                    utc_now(),
+                    run_id,
+                ),
+            ).rowcount
+        if changed != 1:
+            return
+        try:
+            secret = (
+                credential_store.get(f"generic-webhook-route:{delivery['route_id']}")
+                if credential_store is not None
+                else None
+            )
+        except (KeyringError, OSError, RuntimeError, ValueError):
+            secret = None
+        if secret is None:
+            with run_store.connection() as connection:
+                connection.execute(
+                    "UPDATE webhook_deliveries SET state='failed',error=?,updated_at=? "
+                    "WHERE run_id=? AND state='sending'",
+                    (
+                        "The configured route credential is unavailable; no callback was sent.",
+                        utc_now(),
+                        run_id,
+                    ),
+                )
+            return
+        try:
+            timestamp = str(int(time.time()))
+            event_id = (
+                "reply-" + hashlib.sha256(str(delivery["event_id"]).encode("ascii")).hexdigest()
+            )
+            headers = {
+                "Content-Type": "application/json",
+                "X-XAA-Timestamp": timestamp,
+                "X-XAA-Event-Id": event_id,
+                "X-XAA-Signature": sign_webhook(secret, timestamp, event_id, payload_bytes),
+            }
+            async with (
+                httpx.AsyncClient(
+                    timeout=httpx.Timeout(8.0),
+                    follow_redirects=False,
+                    trust_env=False,
+                    transport=webhook_http_transport,
+                ) as client,
+                client.stream(
+                    "POST",
+                    str(delivery["callback_url"]),
+                    content=payload_bytes,
+                    headers=headers,
+                ) as response,
+            ):
+                response_status = response.status_code
+            state = "sent" if 200 <= response_status < 300 else "failed"
+            error = None if state == "sent" else f"Callback returned HTTP {response_status}."
+            with run_store.connection() as connection:
+                connection.execute(
+                    "UPDATE webhook_deliveries SET state=?,response_status=?,error=?,updated_at=? "
+                    "WHERE run_id=? AND state='sending'",
+                    (state, response_status, error, utc_now(), run_id),
+                )
+        except (httpx.HTTPError, OSError, RuntimeError, ValueError) as exc:
+            with run_store.connection() as connection:
+                connection.execute(
+                    "UPDATE webhook_deliveries SET state='unknown',error=?,updated_at=? "
+                    "WHERE run_id=? AND state='sending'",
+                    (f"Callback outcome is unknown ({type(exc).__name__}).", utc_now(), run_id),
+                )
+
     @app.post("/runs/{run_id}/review", response_model=RunRecord)
     async def decide_run(
         run_id: str, payload: RunReviewDecision, _: None = Depends(authenticate)
     ) -> dict[str, Any]:
         try:
-            return await review_run(run_store, run_id, payload)
+            record = await review_run(run_store, run_id, payload)
+            if payload.decision == "accept" and record["state"] == RunState.COMPLETED.value:
+                await send_approved_webhook_delivery(run_id)
+            elif payload.decision == "reject":
+                with run_store.connection() as connection:
+                    connection.execute(
+                        "UPDATE webhook_deliveries SET state='cancelled',updated_at=? "
+                        "WHERE run_id=? AND state='awaiting_review'",
+                        (utc_now(), run_id),
+                    )
+            return record
         except FilesystemWorkerError as exc:
             raise HTTPException(
                 status_code=409,

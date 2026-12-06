@@ -9856,6 +9856,74 @@
         "title": "WebhookCredentialRecord",
         "type": "object"
       },
+      "WebhookDeliveryRecord": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "response_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Response Status"
+          },
+          "route_id": {
+            "title": "Route Id",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "awaiting_review",
+              "pending",
+              "sending",
+              "sent",
+              "unknown",
+              "failed",
+              "cancelled"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "route_id",
+          "state",
+          "response_status",
+          "error",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "WebhookDeliveryRecord",
+        "type": "object"
+      },
       "WebhookReceipt": {
         "properties": {
           "run_id": {
@@ -9871,6 +9939,110 @@
           "state"
         ],
         "title": "WebhookReceipt",
+        "type": "object"
+      },
+      "WebhookRouteCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "callback_url": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Callback Url",
+            "type": "string"
+          },
+          "id": {
+            "pattern": "^[a-z][a-z0-9_-]{0,31}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "callback_url"
+        ],
+        "title": "WebhookRouteCreate",
+        "type": "object"
+      },
+      "WebhookRouteCredentialRecord": {
+        "properties": {
+          "callback_url": {
+            "title": "Callback Url",
+            "type": "string"
+          },
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "secret": {
+            "maxLength": 128,
+            "minLength": 32,
+            "title": "Secret",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "callback_url",
+          "configured",
+          "created_at",
+          "secret"
+        ],
+        "title": "WebhookRouteCredentialRecord",
+        "type": "object"
+      },
+      "WebhookRouteRecord": {
+        "properties": {
+          "callback_url": {
+            "title": "Callback Url",
+            "type": "string"
+          },
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "callback_url",
+          "configured",
+          "created_at"
+        ],
+        "title": "WebhookRouteRecord",
         "type": "object"
       },
       "WorkspaceWriteReconciliationDecision": {
@@ -11909,6 +12081,155 @@
           }
         ],
         "summary": "Create Webhook Credential"
+      }
+    },
+    "/channels/webhook/routes": {
+      "get": {
+        "operationId": "list_webhook_routes_channels_webhook_routes_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/WebhookRouteRecord"
+                  },
+                  "title": "Response List Webhook Routes Channels Webhook Routes Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Webhook Routes"
+      },
+      "post": {
+        "operationId": "create_webhook_route_channels_webhook_routes_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookRouteCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookRouteCredentialRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Webhook Route"
+      }
+    },
+    "/channels/webhook/routes/{route_id}": {
+      "delete": {
+        "operationId": "delete_webhook_route_channels_webhook_routes__route_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "route_id",
+            "required": true,
+            "schema": {
+              "title": "Route Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Webhook Route"
+      }
+    },
+    "/channels/webhook/routes/{route_id}/credential": {
+      "post": {
+        "operationId": "rotate_webhook_route_credential_channels_webhook_routes__route_id__credential_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "route_id",
+            "required": true,
+            "schema": {
+              "title": "Route Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookRouteCredentialRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Rotate Webhook Route Credential"
       }
     },
     "/chat/acp-sessions": {
@@ -16971,6 +17292,50 @@
         "summary": "Reconcile Project Validation"
       }
     },
+    "/runs/{run_id}/webhook-delivery": {
+      "get": {
+        "operationId": "get_webhook_delivery_runs__run_id__webhook_delivery_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookDeliveryRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Webhook Delivery"
+      }
+    },
     "/runs/{run_id}/workspace-changes": {
       "get": {
         "operationId": "get_run_workspace_changes_runs__run_id__workspace_changes_get",
@@ -21248,6 +21613,93 @@
           }
         },
         "summary": "Receive Webhook"
+      }
+    },
+    "/webhooks/routes/{route_id}": {
+      "post": {
+        "operationId": "receive_configured_webhook_webhooks_routes__route_id__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "route_id",
+            "required": true,
+            "schema": {
+              "title": "Route Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-XAA-Timestamp",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Xaa-Timestamp"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-XAA-Event-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Xaa-Event-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-XAA-Signature",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Xaa-Signature"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookReceipt"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Receive Configured Webhook"
       }
     }
   }

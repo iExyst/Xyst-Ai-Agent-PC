@@ -122,6 +122,77 @@ class WebhookCredentialRecord(BaseModel):
     secret: str = Field(min_length=32, max_length=128)
 
 
+class WebhookRouteCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    id: str = Field(pattern=r"^[a-z][a-z0-9_-]{0,31}$")
+    name: str = Field(min_length=1, max_length=80)
+    callback_url: str = Field(min_length=1, max_length=2048)
+
+    @field_validator("id")
+    @classmethod
+    def reserved_id(cls, value: str) -> str:
+        if value == "inbound":
+            raise ValueError("The route id 'inbound' is reserved for legacy webhook ingress.")
+        return value
+
+    @field_validator("name")
+    @classmethod
+    def non_blank_name(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Route name cannot be blank.")
+        return value.strip()
+
+    @field_validator("callback_url")
+    @classmethod
+    def secure_callback(cls, value: str) -> str:
+        from urllib.parse import urlsplit
+
+        parsed = urlsplit(value)
+        try:
+            port = parsed.port
+        except ValueError as exc:
+            raise ValueError("Webhook callback URL contains an invalid port.") from exc
+        if (
+            parsed.scheme != "https"
+            or not parsed.hostname
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.fragment
+            or parsed.query
+            or port is not None
+            and not 1 <= port <= 65535
+        ):
+            raise ValueError(
+                "Webhook callback URL must be HTTPS and omit user info, query, or fragment."
+            )
+        return value.rstrip("/")
+
+
+class WebhookRouteRecord(BaseModel):
+    id: str
+    name: str
+    callback_url: str
+    configured: bool
+    created_at: datetime
+
+
+class WebhookRouteCredentialRecord(WebhookRouteRecord):
+    secret: str = Field(min_length=32, max_length=128)
+
+
+class WebhookDeliveryRecord(BaseModel):
+    run_id: str
+    route_id: str
+    state: Literal[
+        "awaiting_review", "pending", "sending", "sent", "unknown", "failed", "cancelled"
+    ]
+    response_status: int | None
+    error: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
 class A2ACredentialRecord(BaseModel):
     configured: bool
     secret: str = Field(min_length=32, max_length=128)

@@ -673,6 +673,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/channels/webhook/routes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Webhook Routes */
+        get: operations["list_webhook_routes_channels_webhook_routes_get"];
+        put?: never;
+        /** Create Webhook Route */
+        post: operations["create_webhook_route_channels_webhook_routes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/channels/webhook/routes/{route_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Webhook Route */
+        delete: operations["delete_webhook_route_channels_webhook_routes__route_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/channels/webhook/routes/{route_id}/credential": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Rotate Webhook Route Credential */
+        post: operations["rotate_webhook_route_credential_channels_webhook_routes__route_id__credential_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/chat/acp-sessions": {
         parameters: {
             query?: never;
@@ -2223,6 +2275,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/runs/{run_id}/webhook-delivery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Webhook Delivery */
+        get: operations["get_webhook_delivery_runs__run_id__webhook_delivery_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/runs/{run_id}/workspace-changes": {
         parameters: {
             query?: never;
@@ -3099,6 +3168,23 @@ export interface paths {
         put?: never;
         /** Receive Webhook */
         post: operations["receive_webhook_webhooks_inbound_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/webhooks/routes/{route_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Receive Configured Webhook */
+        post: operations["receive_configured_webhook_webhooks_routes__route_id__post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6343,11 +6429,80 @@ export interface components {
             /** Secret */
             secret: string;
         };
+        /** WebhookDeliveryRecord */
+        WebhookDeliveryRecord: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Error */
+            error: string | null;
+            /** Response Status */
+            response_status: number | null;
+            /** Route Id */
+            route_id: string;
+            /** Run Id */
+            run_id: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "awaiting_review" | "pending" | "sending" | "sent" | "unknown" | "failed" | "cancelled";
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
         /** WebhookReceipt */
         WebhookReceipt: {
             /** Run Id */
             run_id: string;
             state: components["schemas"]["RunState"];
+        };
+        /** WebhookRouteCreate */
+        WebhookRouteCreate: {
+            /** Callback Url */
+            callback_url: string;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /** WebhookRouteCredentialRecord */
+        WebhookRouteCredentialRecord: {
+            /** Callback Url */
+            callback_url: string;
+            /** Configured */
+            configured: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Secret */
+            secret: string;
+        };
+        /** WebhookRouteRecord */
+        WebhookRouteRecord: {
+            /** Callback Url */
+            callback_url: string;
+            /** Configured */
+            configured: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
         };
         /** WorkspaceWriteReconciliationDecision */
         WorkspaceWriteReconciliationDecision: {
@@ -7796,6 +7951,119 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WebhookChannelStatus"];
+                };
+            };
+        };
+    };
+    list_webhook_routes_channels_webhook_routes_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookRouteRecord"][];
+                };
+            };
+        };
+    };
+    create_webhook_route_channels_webhook_routes_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebhookRouteCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookRouteCredentialRecord"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_webhook_route_channels_webhook_routes__route_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                route_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rotate_webhook_route_credential_channels_webhook_routes__route_id__credential_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                route_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookRouteCredentialRecord"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -11185,6 +11453,37 @@ export interface operations {
             };
         };
     };
+    get_webhook_delivery_runs__run_id__webhook_delivery_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookDeliveryRecord"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_run_workspace_changes_runs__run_id__workspace_changes_get: {
         parameters: {
             query?: {
@@ -13483,6 +13782,41 @@ export interface operations {
                 "X-XAA-Signature"?: string | null;
             };
             path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookReceipt"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    receive_configured_webhook_webhooks_routes__route_id__post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-XAA-Timestamp"?: string | null;
+                "X-XAA-Event-Id"?: string | null;
+                "X-XAA-Signature"?: string | null;
+            };
+            path: {
+                route_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;

@@ -16,6 +16,56 @@ from xaa.storage.schedules import ScheduleStore, parse_local_time
 from xaa.storage.tasks import TaskStore
 
 
+def test_schema_fifty_five_adds_webhook_route_and_delivery_tables(workspace_tmp_path):
+    database = workspace_tmp_path / "schema-fifty-five-webhook-routes.sqlite3"
+    store = RunStore(database)
+    with store.connection() as connection:
+        connection.execute("DROP TABLE webhook_deliveries")
+        connection.execute("DROP TABLE webhook_routes")
+        connection.execute("PRAGMA user_version=55")
+
+    migrated = RunStore(database)
+    with migrated.connection() as connection:
+        tables = {
+            row["name"]
+            for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
+        }
+        assert {"webhook_routes", "webhook_deliveries"}.issubset(tables)
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == DATABASE_SCHEMA_VERSION
+        assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+    run_id = migrated.create_run(
+        objective="Callback migration recovery",
+        acceptance_criteria=[],
+        workspace=None,
+        mode="observe",
+        model=None,
+    )["id"]
+    now = utc_now()
+    with migrated.connection() as connection:
+        connection.execute(
+            "INSERT INTO webhook_deliveries "
+            "(id,run_id,route_id,event_id,callback_url,state,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,'sending',?,?)",
+            (
+                "interrupted-callback",
+                run_id,
+                "alerts",
+                "event-1",
+                "https://callback.example.test/",
+                now,
+                now,
+            ),
+        )
+    recovered = RunStore(database)
+    with recovered.connection() as connection:
+        delivery = connection.execute(
+            "SELECT state,error FROM webhook_deliveries WHERE run_id=?", (run_id,)
+        ).fetchone()
+    assert delivery["state"] == "unknown"
+    assert "Process stopped" in delivery["error"]
+
+
 def test_schema_fifty_two_adds_local_files_table_without_losing_history(workspace_tmp_path):
     database = workspace_tmp_path / "schema-fifty-two-openai-files.sqlite3"
     store = RunStore(database)

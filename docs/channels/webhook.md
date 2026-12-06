@@ -1,24 +1,17 @@
-# Signed generic webhook ingress
+# Signed generic webhook routes
 
-The generic webhook is a text-only, inbound channel. In **Messaging channels → Generic webhook**, create a shared HMAC key and copy it to the sending service immediately; X.A.A. stores the key in Windows Credential Manager and never returns it again. Rotating the key invalidates the previous sender configuration. Disabling ingress removes the saved key.
+In **Messaging channels → Generic webhook**, create a named route with an owner-selected HTTPS callback URL. Route IDs use lowercase letters, digits, `_` or `-`; `inbound` is reserved for the legacy single-secret endpoint. Each route gets its own HMAC-SHA256 secret stored in Windows Credential Manager. The secret is shown only once. The callback URL cannot contain user information, query parameters, or a fragment, and route deletion is refused while a callback is awaiting review or delivery.
 
-The endpoint is `POST /webhooks/inbound` on the authenticated local API. It accepts at most 64 KiB and requires these headers:
+A named route accepts `POST /webhooks/routes/{route_id}`. The owner registers the route and callback before a sender can use it. The inbound body is at most 64 KiB of UTF-8 JSON with `sender_id`, optional `conversation_id`, and `text`; extra fields are rejected. Text is limited to 10,000 characters; identifiers are each limited to 256 characters. The endpoint requires these headers:
 
-- `X-XAA-Timestamp`: Unix time in seconds, within five minutes of the engine clock.
+- `X-XAA-Timestamp`: Unix seconds within five minutes of the engine clock.
 - `X-XAA-Event-Id`: 1–128 ASCII letters, digits, `.`, `_`, `:`, or `-`.
-- `X-XAA-Signature`: `sha256=` followed by lowercase hexadecimal HMAC-SHA256.
+- `X-XAA-Signature`: lowercase `sha256=` HMAC over the exact timestamp, event ID, and body bytes.
 
-The body is UTF-8 JSON with `sender_id`, optional `conversation_id`, and `text`. Extra fields are rejected. Text is limited to 10,000 characters; sender and conversation identifiers are each limited to 256 characters.
+Each signed route event starts an isolated Observe-mode run with no workspace or channel-granted tools. Event data cannot select a route, destination, model, tool, or credential. Repeated event IDs with identical content return the same run; changed content returns HTTP 409. Invalid signatures and invalid payloads return HTTP 401. Unknown route IDs return HTTP 404.
 
-The signature covers the exact body bytes and both identity headers, in this format:
+A candidate remains local until the owner accepts the run in X.A.A. Only after acceptance does X.A.A. POST a JSON object containing `event_id`, `run_id`, and the accepted `text` to the route’s saved HTTPS callback. The request is capped at 64 KiB and uses a route-scoped HMAC signature in the same headers. Redirects and ambient proxy settings are disabled; the response body is not read or retained. HTTP 2xx is recorded as sent, a definite non-2xx status as failed, and transport uncertainty as unknown. Sending is never automatically retried after an ambiguous result. A delivery interrupted in `sending` is marked unknown on database reopen. The authenticated `GET /runs/{run_id}/webhook-delivery` endpoint reports the durable delivery state without exposing the callback URL or secret.
 
-```python
-message = timestamp.encode("ascii") + b"." + event_id.encode("ascii") + b"." + body
-signature = "sha256=" + hmac.new(secret.encode("utf-8"), message, hashlib.sha256).hexdigest()
-```
+The legacy `/webhooks/inbound` endpoint and its single shared secret remain available for existing integrations. It creates Observe-mode runs but has no configured reply destination.
 
-For example, a sender can construct `body` with compact JSON separators and send the unchanged bytes it signed. A successful delivery returns HTTP 202 and a run ID. Repeating the same event ID and body returns that same run; reusing the event ID with different body bytes returns HTTP 409. Invalid or stale signatures return HTTP 401.
-
-Each event starts a separate Observe-mode run with the currently selected model, no workspace, and no channel-granted tools. Event text and identifiers remain untrusted input. The shared key establishes one configured sender trust boundary; anyone who receives the key can submit messages. The endpoint does not send replies, link cross-channel identities, or process attachments. X.A.A.'s API binds to loopback by default; any remote exposure must be deliberately configured and protected at the network boundary.
-
-Fixture coverage verifies authenticated credential configuration, forged and stale signature rejection, body size limits, event deduplication, changed-content conflicts, and the no-workspace/no-tool run scope. It does not establish interoperability with any particular webhook provider or a publicly exposed deployment.
+Fixture coverage verifies route allowlisting, distinct vault credentials, HTTPS callback validation, payload destination rejection, event idempotency, owner-review gating, signed callback output, non-replay after review, and schema migration. This does not establish interoperability with a particular provider or public deployment. The local API binds to loopback by default; remote exposure requires deliberate network configuration.
