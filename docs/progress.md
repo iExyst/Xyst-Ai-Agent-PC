@@ -1,6 +1,6 @@
 ## Resolve Hermes latest-descendant requests for local sessions (2026-12-06)
 
-Added authenticated `GET /api/sessions/{session_id}/latest-descendant`. It validates session ownership and returns the requested local session as the sole path item; an X.A.A. fork is a separate conversation, not a continuation target. Auth, not-found, and branch-preservation regression coverage is in place. API/CLI regressions pass (**97 tests**); Ruff, strict Pyright, OpenAPI/type generation, desktop typecheck, and 22 client tests pass locally. Exact-head Windows source acceptance is pending. Overall progress remains partial at approximately **74%**.
+Added authenticated `GET /api/sessions/{session_id}/latest-descendant`. It validates session ownership and returns the requested local session as the sole path item; an X.A.A. fork is a separate conversation, not a continuation target. Auth, not-found, and branch-preservation regression coverage is in place. API/CLI regressions pass (**97 tests**); Ruff, strict Pyright, OpenAPI/type generation, desktop typecheck, and 22 client tests pass locally. Exact-head Windows source acceptance [47732487797](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47732487797) passed on `e9827b91`: **2,150 passed, 51 skipped in 913.27 seconds**, including desktop/browser, A2A, and recovery checks. Reports are preserved in [`.acceptance/hosted-source-47732487797/`](../.acceptance/hosted-source-47732487797/). Overall progress remains partial at approximately **74%**.
 
 ## Report Hermes-compatible local session statistics (2026-12-06)
 
