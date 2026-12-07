@@ -527,6 +527,7 @@ class CLIChatStore:
         offset: int,
         order: Literal["oldest", "latest"],
         include_compacted: bool = False,
+        include_protocol: bool = False,
     ) -> list[dict[str, Any]] | None:
         """Return one chronologically ordered page of messages from an owned CLI session."""
         self.validate_id(session_id)
@@ -545,16 +546,16 @@ class CLIChatStore:
                 return None
             if include_compacted:
                 rows = connection.execute(
-                    "SELECT id,session_id,role,content,created_at,sequence,1 AS compacted "
+                    "SELECT id,session_id,role,content,created_at,sequence,protocol_data,1 AS compacted "
                     "FROM session_message_archive WHERE session_id=? UNION ALL "
-                    "SELECT id,session_id,role,content,created_at,sequence,0 AS compacted "
+                    "SELECT id,session_id,role,content,created_at,sequence,protocol_data,0 AS compacted "
                     "FROM messages WHERE session_id=? "
                     f"ORDER BY sequence {direction} LIMIT ? OFFSET ?",
                     (session_id, session_id, limit, offset),
                 ).fetchall()
             else:
                 rows = connection.execute(
-                    "SELECT id,session_id,role,content,created_at,sequence,0 AS compacted "
+                    "SELECT id,session_id,role,content,created_at,sequence,protocol_data,0 AS compacted "
                     "FROM messages "
                     f"WHERE session_id=? ORDER BY sequence {direction} LIMIT ? OFFSET ?",
                     (session_id, limit, offset),
@@ -562,8 +563,9 @@ class CLIChatStore:
         records = [dict(row) for row in rows]
         if order == "latest":
             records.reverse()
-        return [
-            {
+        result: list[dict[str, Any]] = []
+        for record in records:
+            item: dict[str, Any] = {
                 "id": record["id"],
                 "session_id": record["session_id"],
                 "role": record["role"],
@@ -571,8 +573,10 @@ class CLIChatStore:
                 "timestamp": record["created_at"],
                 **({"compacted": True} if record["compacted"] else {}),
             }
-            for record in records
-        ]
+            if include_protocol and record["role"] == "assistant":
+                item.update(self._public_protocol_projection(record["protocol_data"]))
+            result.append(item)
+        return result
 
     def get_session_tool_calls(
         self, session_id: str, *, limit: int, offset: int
@@ -708,6 +712,7 @@ class CLIChatStore:
         *,
         row_id: int,
         limit: int,
+        include_protocol: bool = False,
     ) -> dict[str, Any] | None:
         """Read a bounded transcript page starting at a saved user-message cursor."""
         self.validate_id(session_id)
@@ -747,10 +752,10 @@ class CLIChatStore:
                 ).fetchone()[0]
             )
             rows = connection.execute(
-                "SELECT id,session_id,role,content,created_at,sequence,compacted FROM ("
-                "SELECT id,session_id,role,content,created_at,sequence,1 AS compacted "
+                "SELECT id,session_id,role,content,created_at,sequence,protocol_data,compacted FROM ("
+                "SELECT id,session_id,role,content,created_at,sequence,protocol_data,1 AS compacted "
                 "FROM session_message_archive WHERE session_id=? UNION ALL "
-                "SELECT id,session_id,role,content,created_at,sequence,0 AS compacted "
+                "SELECT id,session_id,role,content,created_at,sequence,protocol_data,0 AS compacted "
                 "FROM messages WHERE session_id=? ) WHERE sequence>=? ORDER BY sequence LIMIT ?",
                 (session_id, session_id, row_id, limit),
             ).fetchall()
@@ -762,6 +767,11 @@ class CLIChatStore:
                 "content": row["content"],
                 "timestamp": row["created_at"],
                 **({"compacted": True} if row["compacted"] else {}),
+                **(
+                    self._public_protocol_projection(row["protocol_data"])
+                    if include_protocol and row["role"] == "assistant"
+                    else {}
+                ),
             }
             for row in rows
         ]
@@ -778,6 +788,32 @@ class CLIChatStore:
                 "has_newer": offset + len(messages) < total,
             },
         }
+
+    @staticmethod
+    def _public_protocol_projection(raw: str | None) -> dict[str, Any]:
+        if not raw:
+            return {}
+        try:
+            saved: Any = json.loads(raw)
+        except (TypeError, json.JSONDecodeError):
+            return {}
+        if not isinstance(saved, dict):
+            return {}
+        saved_dict = cast(dict[str, Any], saved)
+        projection: dict[str, Any] = {}
+        messages = saved_dict.get("messages")
+        if isinstance(messages, list):
+            bounded: list[dict[str, Any]] = []
+            for raw_message in cast(list[Any], messages):
+                if isinstance(raw_message, dict):
+                    item = cast(dict[str, Any], raw_message)
+                    if item.get("role") in {"assistant", "tool"}:
+                        bounded.append(item)
+            if bounded:
+                projection["protocol_messages"] = bounded
+        if saved_dict.get("truncated") is True:
+            projection["protocol_truncated"] = True
+        return projection
 
     def iter_session_export_messages(self, session_id: str) -> Iterator[dict[str, Any]]:
         """Yield an owned text transcript in bounded batches for JSON export."""

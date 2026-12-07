@@ -2845,6 +2845,7 @@ def test_hermes_session_message_history_is_bounded_and_paginated(workspace_tmp_p
         assert capabilities["features"]["native_session_messages"] is True
         assert capabilities["features"]["native_session_compacted_history"] is False
         assert capabilities["features"]["session_compacted_history_local_subset"] is True
+        assert capabilities["features"]["session_protocol_history_local_subset"] is True
         assert capabilities["features"]["native_session_timeline"] is True
         assert capabilities["features"]["native_session_messages_around"] is True
         assert capabilities["endpoints"]["session_messages"] == {
@@ -2917,6 +2918,52 @@ def test_hermes_session_message_history_is_bounded_and_paginated(workspace_tmp_p
         assert oldest_page["data"][0]["content"] == "first answer"
         newest_page = client.get(f"{path}?limit=1&order=latest", headers=HEADERS).json()
         assert newest_page["data"][0]["content"] == "second answer"
+        protocol_messages = [
+            {
+                "role": "assistant",
+                "tool_calls": [
+                    {
+                        "id": "call-1",
+                        "type": "function",
+                        "function": {"name": "read_file", "arguments": "{}"},
+                    }
+                ],
+            },
+            {"role": "tool", "tool_call_id": "call-1", "content": "ok"},
+            {"role": "assistant", "content": "second answer"},
+        ]
+        with store.connection() as connection:
+            connection.execute(
+                "UPDATE messages SET protocol_data=? WHERE id='history-4'",
+                (json.dumps({"messages": protocol_messages}),),
+            )
+        protocol_page = client.get(
+            f"{path}?limit=4&order=oldest&include_protocol=true", headers=HEADERS
+        )
+        assert protocol_page.status_code == 200
+        assert "protocol_messages" not in protocol_page.json()["data"][0]
+        assert protocol_page.json()["data"][3]["protocol_messages"] == protocol_messages
+        assert protocol_page.json()["pagination"]["include_protocol"] is True
+        around_protocol = client.get(
+            f"{around_path}?row_id=3&limit=2&include_protocol=true", headers=HEADERS
+        )
+        assert around_protocol.status_code == 200
+        assert around_protocol.json()["messages"][1]["protocol_messages"] == protocol_messages
+        assert client.get(f"{path}?include_protocol=1", headers=HEADERS).status_code == 400
+        assert (
+            client.get(f"{path}?limit=101&include_protocol=true", headers=HEADERS).status_code
+            == 400
+        )
+        assert (
+            client.get(
+                f"{around_path}?row_id=3&limit=101&include_protocol=true", headers=HEADERS
+            ).status_code
+            == 400
+        )
+        assert (
+            client.get(f"{around_path}?row_id=3&include_protocol=yes", headers=HEADERS).status_code
+            == 400
+        )
         first_timeline_page = client.get(f"{timeline_path}?limit=1", headers=HEADERS)
         assert first_timeline_page.status_code == 200
         assert first_timeline_page.json() == {
@@ -2986,12 +3033,19 @@ def test_hermes_session_message_history_is_bounded_and_paginated(workspace_tmp_p
         assert exported.status_code == 200
         assert exported.headers["content-type"].startswith("application/json")
         assert exported.json()["id"] == "history-session"
-        assert [message["content"] for message in exported.json()["messages"]] == [
-            "first request",
-            "first answer",
-            "second request",
-            "second answer",
+        exported_messages = exported.json()["messages"]
+        assert [message["role"] for message in exported_messages] == [
+            "user",
+            "assistant",
+            "user",
+            "assistant",
+            "tool",
+            "assistant",
         ]
+        assert exported_messages[3]["tool_calls"] == protocol_messages[0]["tool_calls"]
+        assert exported_messages[4]["tool_call_id"] == "call-1"
+        assert exported_messages[4]["content"] == "ok"
+        assert exported_messages[5]["content"] == "second answer"
         with store.connection() as connection:
             connection.execute(
                 "INSERT INTO session_message_archive "

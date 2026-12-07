@@ -11377,6 +11377,7 @@ def create_app(
                 "native_session_messages": True,
                 "native_session_compacted_history": False,
                 "session_compacted_history_local_subset": True,
+                "session_protocol_history_local_subset": True,
                 "native_session_tool_call_details": False,
                 "session_tool_calls_local_subset": True,
                 "native_session_timeline": True,
@@ -11861,6 +11862,12 @@ def create_app(
                 status_code=400, detail="include_compacted must be 'true' or 'false'"
             )
         include_compacted = raw_include_compacted == "true"
+        raw_include_protocol = query.get("include_protocol", "false")
+        if raw_include_protocol not in {"true", "false"}:
+            raise HTTPException(
+                status_code=400, detail="include_protocol must be 'true' or 'false'"
+            )
+        include_protocol = raw_include_protocol == "true"
         if order not in (None, "oldest", "latest"):
             raise HTTPException(status_code=400, detail="order must be one of: oldest, latest")
         try:
@@ -11874,9 +11881,14 @@ def create_app(
             raise HTTPException(
                 status_code=400, detail="limit and offset must be non-negative integers"
             )
+        if include_protocol and requested_limit is not None and requested_limit > 100:
+            raise HTTPException(
+                status_code=400,
+                detail="limit must be at most 100 when include_protocol is true",
+            )
         default_page = requested_limit is None
         resolved_order = order or ("latest" if default_page else "oldest")
-        limit = 500 if default_page else min(requested_limit, 500)
+        limit = (100 if include_protocol else 500) if default_page else min(requested_limit, 500)
         try:
             messages = cli_chat_store.get_session_messages(
                 session_id,
@@ -11884,6 +11896,7 @@ def create_app(
                 offset=offset,
                 order=resolved_order,
                 include_compacted=include_compacted,
+                include_protocol=include_protocol,
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -11899,6 +11912,7 @@ def create_app(
                 "order": resolved_order,
                 "returned": len(messages),
                 **({"include_compacted": True} if include_compacted else {}),
+                **({"include_protocol": True} if include_protocol else {}),
             },
         }
 
@@ -11937,13 +11951,25 @@ def create_app(
     @app.get("/api/sessions/{session_id}/messages/around", response_model=dict[str, Any])
     async def get_hermes_session_messages_around(
         session_id: str,
+        request: Request,
         row_id: int = Query(ge=1),
         limit: int = Query(default=120, ge=1, le=120),
         _: None = Depends(authenticate),
     ) -> dict[str, Any]:
+        raw_include_protocol = request.query_params.get("include_protocol", "false")
+        if raw_include_protocol not in {"true", "false"}:
+            raise HTTPException(
+                status_code=400, detail="include_protocol must be 'true' or 'false'"
+            )
+        include_protocol = raw_include_protocol == "true"
+        if include_protocol and limit > 100:
+            raise HTTPException(
+                status_code=400,
+                detail="limit must be at most 100 when include_protocol is true",
+            )
         try:
             page = cli_chat_store.get_session_messages_around(
-                session_id, row_id=row_id, limit=limit
+                session_id, row_id=row_id, limit=limit, include_protocol=include_protocol
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
