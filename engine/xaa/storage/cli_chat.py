@@ -458,6 +458,70 @@ class CLIChatStore:
             for record in records
         ]
 
+    def get_session_tool_calls(
+        self, session_id: str, *, limit: int, offset: int
+    ) -> dict[str, Any] | None:
+        """Return bounded completed public tool-call details for an owned CLI session."""
+        self.validate_id(session_id)
+        if not 0 <= limit <= 100 or offset < 0:
+            raise ValueError("Tool-call page limit must be 0–100 and offset non-negative.")
+        with self.runs.connection() as connection:
+            owned = connection.execute(
+                "SELECT 1 FROM sessions AS s JOIN cli_chat_config AS c ON c.session_id=s.id "
+                "WHERE s.id=? AND s.channel='cli' AND s.account_id='local-user'",
+                (session_id,),
+            ).fetchone()
+            if owned is None:
+                return None
+            eligible = (
+                "FROM tool_calls AS t WHERE t.provider_call_id IS NOT NULL "
+                "AND t.state IN ('completed','failed') "
+                "AND EXISTS (SELECT 1 FROM messages AS m WHERE m.session_id=? "
+                "AND m.run_id=t.run_id AND m.role='assistant') "
+                "AND EXISTS (SELECT 1 FROM run_events AS e WHERE e.run_id=t.run_id "
+                "AND e.event_type='tool.intended' "
+                "AND json_extract(e.payload,'$.call_id')=t.provider_call_id "
+                "AND json_extract(e.payload,'$.internal')=0)"
+            )
+            parameters = (session_id,)
+            total = int(connection.execute("SELECT COUNT(*) " + eligible, parameters).fetchone()[0])
+            rows = connection.execute(
+                "SELECT t.provider_call_id,t.run_id,t.tool_name,t.tool_version,t.arguments,"
+                "t.state,t.result,t.updated_at "
+                + eligible
+                + " ORDER BY t.created_at,t.id LIMIT ? OFFSET ?",
+                (*parameters, limit, offset),
+            ).fetchall()
+
+        def bounded_json(value: str | None, max_bytes: int) -> Any:
+            if value is None:
+                return None
+            if len(value.encode("utf-8")) > max_bytes:
+                preview = value.encode("utf-8")[:max_bytes].decode("utf-8", errors="ignore")
+                return {"truncated": True, "preview": preview}
+            try:
+                return json.loads(value)
+            except (TypeError, ValueError):
+                preview = value.encode("utf-8")[:max_bytes].decode("utf-8", errors="ignore")
+                return {"unparsed": True, "preview": preview}
+
+        return {
+            "data": [
+                {
+                    "id": row["provider_call_id"],
+                    "run_id": row["run_id"],
+                    "name": row["tool_name"],
+                    "version": row["tool_version"],
+                    "arguments": bounded_json(row["arguments"], 16 * 1024),
+                    "state": row["state"],
+                    "result": bounded_json(row["result"], 32 * 1024),
+                    "timestamp": row["updated_at"],
+                }
+                for row in rows
+            ],
+            "pagination": {"limit": limit, "offset": offset, "total": total},
+        }
+
     def get_session_timeline(
         self,
         session_id: str,

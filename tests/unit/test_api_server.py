@@ -3166,6 +3166,120 @@ def test_hermes_session_fork_copies_a_local_transcript_independently(
         )
 
 
+def test_hermes_session_tool_call_history_is_bounded_and_excludes_internal_tools(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-hermes-session-tool-calls.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    with TestClient(app) as client:
+        assert client.get("/api/sessions/tool-session/tool-calls").status_code == 401
+        created = client.post(
+            "/api/sessions",
+            headers=HEADERS,
+            json={"id": "tool-session", "model": "fixture/model"},
+        )
+        assert created.status_code == 201
+        capabilities = client.get("/v1/capabilities", headers=HEADERS).json()
+        assert capabilities["features"]["native_session_tool_call_details"] is False
+        assert capabilities["features"]["session_tool_calls_local_subset"] is True
+        assert capabilities["endpoints"]["session_tool_calls"] == {
+            "method": "GET",
+            "path": "/api/sessions/{session_id}/tool-calls",
+        }
+
+        run = store.create_run(
+            objective="Test the session tool history projection.",
+            acceptance_criteria=["Only public completed call details are returned."],
+            workspace=None,
+            mode="observe",
+            model="fixture/model",
+            hermes_session_id="tool-session",
+            hermes_session_input="List the requested item.",
+        )
+        run_id = run["id"]
+        now = "2026-12-07T12:00:00+00:00"
+        with store.connection() as connection:
+            connection.execute(
+                "INSERT INTO messages(id,session_id,run_id,sequence,role,content,created_at) "
+                "VALUES('tool-history-assistant','tool-session',?,1,'assistant','Done.',?)",
+                (run_id, now),
+            )
+            for call_id, name, internal, result in (
+                (
+                    "a-public-call",
+                    "workspace.list_files",
+                    False,
+                    '{"ok":true,"items":["README.md"]}',
+                ),
+                (
+                    "z-large-call",
+                    "workspace.read_file",
+                    False,
+                    json.dumps({"content": "é" * 18_000}),
+                ),
+                (
+                    "internal-call",
+                    "verification.inspect",
+                    True,
+                    '{"ok":true,"items":["README.md"]}',
+                ),
+            ):
+                connection.execute(
+                    "INSERT INTO tool_calls(id,task_id,run_id,tool_name,tool_version,arguments,"
+                    "idempotency_key,state,result,error,created_at,updated_at,provider_call_id) "
+                    "VALUES(?,NULL,?,?, '1',?,?,'completed',?,NULL,?,?,?)",
+                    (
+                        f"row-{call_id}",
+                        run_id,
+                        name,
+                        '{"path":"."}',
+                        f"key-{call_id}",
+                        result,
+                        now,
+                        now,
+                        call_id,
+                    ),
+                )
+                RunStore.record_event(
+                    connection,
+                    run_id,
+                    "tool.intended",
+                    {"call_id": call_id, "tool": name, "internal": internal},
+                )
+
+        page = client.get("/api/sessions/tool-session/tool-calls?limit=1", headers=HEADERS)
+        assert page.status_code == 200
+        assert page.json() == {
+            "object": "list",
+            "session_id": "tool-session",
+            "data": [
+                {
+                    "id": "a-public-call",
+                    "run_id": run_id,
+                    "name": "workspace.list_files",
+                    "version": "1",
+                    "arguments": {"path": "."},
+                    "state": "completed",
+                    "result": {"ok": True, "items": ["README.md"]},
+                    "timestamp": now,
+                }
+            ],
+            "pagination": {"limit": 1, "offset": 0, "total": 2},
+        }
+        large_result = client.get(
+            "/api/sessions/tool-session/tool-calls?limit=1&offset=1", headers=HEADERS
+        ).json()["data"][0]["result"]
+        assert large_result["truncated"] is True
+        assert len(large_result["preview"].encode("utf-8")) <= 32 * 1024
+        assert client.get("/api/sessions/missing/tool-calls", headers=HEADERS).status_code == 404
+        assert (
+            client.get(
+                "/api/sessions/tool-session/tool-calls?limit=101", headers=HEADERS
+            ).status_code
+            == 422
+        )
+
+
 def test_hermes_session_chat_submits_a_durable_coordinator_run(
     workspace_tmp_path: Path,
 ) -> None:

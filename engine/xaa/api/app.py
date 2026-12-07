@@ -11372,6 +11372,8 @@ def create_app(
                 "native_session_end_reason_update": True,
                 "native_session_sidebar_metadata_update": True,
                 "native_session_messages": True,
+                "native_session_tool_call_details": False,
+                "session_tool_calls_local_subset": True,
                 "native_session_timeline": True,
                 "native_session_messages_around": True,
                 "native_session_export": True,
@@ -11457,6 +11459,9 @@ def create_app(
                 ),
                 "session_messages": ApiCapabilityEndpoint(
                     method="GET", path="/api/sessions/{session_id}/messages"
+                ),
+                "session_tool_calls": ApiCapabilityEndpoint(
+                    method="GET", path="/api/sessions/{session_id}/tool-calls"
                 ),
                 "session_timeline": ApiCapabilityEndpoint(
                     method="GET", path="/api/sessions/{session_id}/timeline"
@@ -11880,6 +11885,21 @@ def create_app(
                 "returned": len(messages),
             },
         }
+
+    @app.get("/api/sessions/{session_id}/tool-calls", response_model=dict[str, Any])
+    async def get_hermes_session_tool_calls(
+        session_id: str,
+        limit: int = Query(default=100, ge=0, le=100),
+        offset: int = Query(default=0, ge=0),
+        _: None = Depends(authenticate),
+    ) -> dict[str, Any]:
+        try:
+            page = cli_chat_store.get_session_tool_calls(session_id, limit=limit, offset=offset)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if page is None:
+            raise HTTPException(status_code=404, detail="Session not found.")
+        return {"object": "list", "session_id": session_id, **page}
 
     @app.get("/api/sessions/{session_id}/timeline", response_model=dict[str, Any])
     async def get_hermes_session_timeline(
