@@ -11211,6 +11211,7 @@ def create_app(
                 "native_session_list": True,
                 "native_session_search": True,
                 "native_session_stats": True,
+                "native_session_latest_descendant": True,
                 "native_session_get": True,
                 "native_session_delete": True,
                 "native_session_create": True,
@@ -11247,6 +11248,9 @@ def create_app(
                 "sessions_list": ApiCapabilityEndpoint(method="GET", path="/api/sessions"),
                 "sessions_search": ApiCapabilityEndpoint(method="GET", path="/api/sessions/search"),
                 "sessions_stats": ApiCapabilityEndpoint(method="GET", path="/api/sessions/stats"),
+                "session_latest_descendant": ApiCapabilityEndpoint(
+                    method="GET", path="/api/sessions/{session_id}/latest-descendant"
+                ),
                 "sessions_create": ApiCapabilityEndpoint(method="POST", path="/api/sessions"),
                 "session_fork": ApiCapabilityEndpoint(
                     method="POST", path="/api/sessions/{session_id}/fork"
@@ -11471,6 +11475,24 @@ def create_app(
     @app.get("/api/sessions/stats", response_model=dict[str, Any])
     async def get_hermes_session_stats(_: None = Depends(authenticate)) -> dict[str, Any]:
         return cli_chat_store.get_session_stats()
+
+    @app.get("/api/sessions/{session_id}/latest-descendant", response_model=dict[str, Any])
+    async def get_hermes_session_latest_descendant(
+        session_id: str, _: None = Depends(authenticate)
+    ) -> dict[str, Any]:
+        try:
+            record = cli_chat_store.get_session_summary(session_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if record is None:
+            raise HTTPException(status_code=404, detail="Session not found.")
+        # Local forks are alternate conversations, not continuation sessions.
+        return {
+            "requested_session_id": session_id,
+            "session_id": session_id,
+            "path": [session_id],
+            "changed": False,
+        }
 
     @app.get("/api/sessions/{session_id}", response_model=dict[str, Any])
     async def get_hermes_session(

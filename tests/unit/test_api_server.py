@@ -2552,6 +2552,7 @@ def test_hermes_session_list_get_and_delete_are_authenticated(workspace_tmp_path
     with TestClient(app) as client:
         assert client.get("/api/sessions").status_code == 401
         assert client.get("/api/sessions/stats").status_code == 401
+        assert client.get("/api/sessions/source-session/latest-descendant").status_code == 401
         assert client.get("/api/sessions/parity-session").status_code == 401
         assert client.delete("/api/sessions/parity-session").status_code == 401
         assert (
@@ -2901,6 +2902,7 @@ def test_hermes_session_fork_copies_a_local_transcript_independently(
         assert client.post(fork_path, json={}).status_code == 401
         capabilities = client.get("/v1/capabilities", headers=HEADERS).json()
         assert capabilities["features"]["native_session_fork"] is True
+        assert capabilities["features"]["native_session_latest_descendant"] is True
         assert capabilities["endpoints"]["session_fork"] == {
             "method": "POST",
             "path": "/api/sessions/{session_id}/fork",
@@ -2912,6 +2914,14 @@ def test_hermes_session_fork_copies_a_local_transcript_independently(
             json={"id": "source-session", "model": "fixture/model", "title": "Source"},
         )
         assert source.status_code == 201
+        assert client.get(
+            "/api/sessions/source-session/latest-descendant", headers=HEADERS
+        ).json() == {
+            "requested_session_id": "source-session",
+            "session_id": "source-session",
+            "path": ["source-session"],
+            "changed": False,
+        }
         with store.connection() as connection:
             for sequence, role, content in (
                 (1, "user", "first request"),
@@ -2942,6 +2952,23 @@ def test_hermes_session_fork_copies_a_local_transcript_independently(
         assert fork.json()["session"]["model"] == "fixture/model"
         assert fork.json()["session"]["title"] == "Independent branch"
         assert fork.json()["session"]["message_count"] == 2
+        source_descendant = client.get(
+            "/api/sessions/source-session/latest-descendant", headers=HEADERS
+        ).json()
+        assert source_descendant["session_id"] == "source-session"
+        assert source_descendant["changed"] is False
+        assert (
+            client.get("/api/sessions/child-session/latest-descendant", headers=HEADERS).json()[
+                "session_id"
+            ]
+            == "child-session"
+        )
+        assert (
+            client.get(
+                "/api/sessions/missing-session/latest-descendant", headers=HEADERS
+            ).status_code
+            == 404
+        )
         source_session = client.get("/api/sessions/source-session", headers=HEADERS).json()[
             "session"
         ]

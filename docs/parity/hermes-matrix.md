@@ -1,3 +1,7 @@
+## Resolve Hermes latest-descendant requests for local sessions (2026-12-06)
+
+The pinned API returns the newest eligible continuation leaf and its path. X.A.A. has no continuation-child session type: its saved child sessions are explicit forks and must remain independent. The authenticated route validates the local session and returns that ID with a one-item path and `changed=false`, so resuming a parent never redirects into a fork. API/CLI regressions pass (**97 tests**); Ruff, strict Pyright, OpenAPI/type generation, desktop typecheck, and 22 client tests pass locally. Exact-head Windows source acceptance is pending. Multi-step continuation chains are unsupported.
+
 ## Report Hermes-compatible session statistics (2026-12-06)
 
 The pinned session API exposes total, active, archived, message, and source counts. X.A.A. adds authenticated `GET /api/sessions/stats` for its own saved CLI sessions, counting forked branches as distinct sessions and only persisted text messages. API/CLI regressions pass (**97 tests**); Ruff, strict Pyright, OpenAPI/type generation, desktop typecheck, and 22 client tests pass locally. Exact-head Windows source acceptance [47730397138](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47730397138) passed on `52389e2e`: **2,150 passed, 51 skipped in 570.42 seconds**, including desktop/browser, A2A, and recovery checks; reports are preserved in [`.acceptance/hosted-source-47730397138/`](../../.acceptance/hosted-source-47730397138/). Counts for other Hermes sources and compression-chain collapsing are unsupported.
