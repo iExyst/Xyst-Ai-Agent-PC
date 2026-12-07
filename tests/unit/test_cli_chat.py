@@ -231,6 +231,76 @@ def test_pruned_session_messages_remain_available_as_compacted_history(workspace
     ]
 
 
+def test_session_search_indexes_public_tool_names_but_not_arguments_or_results(
+    workspace_tmp_path,
+):
+    database = workspace_tmp_path / "cli-chat-tool-search.sqlite3"
+    store = RunStore(database)
+    chat = CLIChatStore(store)
+    for turn in range(7):
+        run_id = store.create_run(
+            objective=f"Search archive turn {turn}",
+            acceptance_criteria=[],
+            workspace=None,
+            mode="observe",
+            model="local/model",
+        )["id"]
+        protocol_messages = None
+        if turn == 0:
+            protocol_messages = [
+                {
+                    "role": "assistant",
+                    "tool_calls": [
+                        {
+                            "id": "call-search-1",
+                            "type": "function",
+                            "function": {
+                                "name": "archivedlookup",
+                                "arguments": '{"query":"ARGUMENT_ONLY_93X"}',
+                            },
+                        }
+                    ],
+                },
+                {
+                    "role": "tool",
+                    "tool_call_id": "call-search-1",
+                    "content": "TOOL_RESULT_ONLY_93X",
+                },
+            ]
+        chat.append_turn(
+            "tool-search-session",
+            run_id=run_id,
+            model="local/model",
+            workspace=None,
+            mode="observe",
+            user_message=f"Archive lookup question {turn}",
+            assistant_message=f"Ordinary answer {turn}",
+            protocol_messages=protocol_messages,
+        )
+
+    assert chat.search_session_summaries("archivedlookup", limit=10)[0]["session_id"] == (
+        "tool-search-session"
+    )
+    assert chat.search_session_summaries("ARGUMENT_ONLY_93X", limit=10) == []
+    assert chat.search_session_summaries("TOOL_RESULT_ONLY_93X", limit=10) == []
+
+    # Rebuild from a version-2 index to verify existing profiles upgrade their FTS projection.
+    with store.connection() as connection:
+        connection.execute("UPDATE cli_session_search_meta SET version=2 WHERE id=1")
+        connection.execute(
+            "DELETE FROM cli_session_fts WHERE message_id=("
+            "SELECT id FROM session_message_archive WHERE session_id=? AND role='assistant' "
+            "ORDER BY sequence LIMIT 1)",
+            ("tool-search-session",),
+        )
+    reopened = CLIChatStore(RunStore(database))
+    assert reopened.search_session_summaries("archivedlookup", limit=10)[0]["session_id"] == (
+        "tool-search-session"
+    )
+    assert reopened.search_session_summaries("ARGUMENT_ONLY_93X", limit=10) == []
+    assert reopened.search_session_summaries("TOOL_RESULT_ONLY_93X", limit=10) == []
+
+
 @pytest.mark.parametrize(
     ("media_type", "source_media_type"),
     [("image/png", None), ("image/png", "image/gif"), ("image/png", "image/webp")],

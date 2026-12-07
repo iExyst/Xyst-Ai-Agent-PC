@@ -1311,6 +1311,15 @@ def test_schema_sixty_two_adds_saved_session_protocol_data(workspace_tmp_path):
             "VALUES('legacy-message','protocol-session',1,'assistant','Legacy text',?)",
             (now,),
         )
+        for trigger_name in (
+            "cli_session_message_insert",
+            "cli_session_message_update",
+            "cli_session_message_delete",
+            "cli_session_archive_insert",
+            "cli_session_archive_update",
+            "cli_session_archive_delete",
+        ):
+            connection.execute(f"DROP TRIGGER IF EXISTS {trigger_name}")
         connection.execute("ALTER TABLE messages DROP COLUMN protocol_data")
         connection.execute("PRAGMA user_version=62")
 

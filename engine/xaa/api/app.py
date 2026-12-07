@@ -11377,6 +11377,7 @@ def create_app(
                 "native_session_messages": True,
                 "native_session_compacted_history": False,
                 "session_compacted_history_local_subset": True,
+                "session_protocol_search_local_subset": True,
                 "session_protocol_history_local_subset": True,
                 "native_session_tool_call_details": False,
                 "session_tool_calls_local_subset": True,

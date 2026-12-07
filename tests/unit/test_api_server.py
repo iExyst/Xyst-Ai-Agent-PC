@@ -2563,6 +2563,7 @@ def test_hermes_session_list_get_and_delete_are_authenticated(workspace_tmp_path
         capabilities = client.get("/v1/capabilities", headers=HEADERS).json()
         assert capabilities["features"]["native_session_list"] is True
         assert capabilities["features"]["native_session_search"] is True
+        assert capabilities["features"]["session_protocol_search_local_subset"] is True
         assert capabilities["features"]["native_session_stats"] is True
         assert capabilities["features"]["native_session_create"] is True
         assert capabilities["features"]["native_session_title_update"] is True
