@@ -227,6 +227,23 @@ class CLIChatStore:
             ).fetchone()
         return dict(row) if row is not None else None
 
+    def get_mutation_snapshot(self, session_id: str) -> dict[str, Any]:
+        """Return the durable revision identity for an owned local session."""
+        self.validate_id(session_id)
+        with self.runs.connection() as connection:
+            row = connection.execute(
+                "SELECT s.runtime_revision,s.runtime_generation FROM sessions AS s "
+                "JOIN cli_chat_config AS c ON c.session_id=s.id "
+                "WHERE s.id=? AND s.channel='cli' AND s.account_id='local-user'",
+                (session_id,),
+            ).fetchone()
+        return {
+            "session_id": session_id,
+            "exists": row is not None,
+            "runtime_revision": int(row["runtime_revision"]) if row is not None else 0,
+            "runtime_generation": str(row["runtime_generation"]) if row is not None else None,
+        }
+
     def get_session_stats(self) -> dict[str, Any]:
         """Count locally stored CLI sessions and their saved text messages."""
         with self.runs.connection() as connection:

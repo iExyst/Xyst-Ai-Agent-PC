@@ -11333,6 +11333,7 @@ def create_app(
                 "native_session_export": True,
                 "native_session_import": False,
                 "session_import_local_text_subset": True,
+                "native_session_mutation_snapshot": True,
                 "provider_hosted_files": False,
                 "realtime_voice": False,
             },
@@ -11368,6 +11369,9 @@ def create_app(
                     method="GET", path="/api/sessions/{session_id}/latest-descendant"
                 ),
                 "sessions_create": ApiCapabilityEndpoint(method="POST", path="/api/sessions"),
+                "session_mutation_snapshot": ApiCapabilityEndpoint(
+                    method="GET", path="/api/sessions/{session_id}/mutation-snapshot"
+                ),
                 "session_fork": ApiCapabilityEndpoint(
                     method="POST", path="/api/sessions/{session_id}/fork"
                 ),
@@ -11702,6 +11706,15 @@ def create_app(
             raise HTTPException(status_code=404, detail="Session not found.")
         summary = hermes_session_summary(record)
         return {"object": "hermes.session", "session": summary}
+
+    @app.get("/api/sessions/{session_id}/mutation-snapshot", response_model=dict[str, Any])
+    async def get_hermes_session_mutation_snapshot(
+        session_id: str, _: None = Depends(authenticate)
+    ) -> dict[str, Any]:
+        try:
+            return cli_chat_store.get_mutation_snapshot(session_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @app.patch("/api/sessions/{session_id}", response_model=dict[str, Any])
     async def update_hermes_session_metadata(

@@ -130,6 +130,7 @@ def test_schema_fifty_seven_adds_session_parent_link_without_losing_sessions(wor
             "VALUES('legacy-session','cli','local-user','Legacy',?,?)",
             (now, now),
         )
+        connection.execute("DROP TRIGGER sessions_runtime_revision_update")
         connection.execute("ALTER TABLE sessions DROP COLUMN parent_session_id")
         connection.execute("ALTER TABLE sessions DROP COLUMN ended_at")
         connection.execute("ALTER TABLE sessions DROP COLUMN end_reason")
@@ -159,6 +160,7 @@ def test_schema_sixty_adds_unread_sidebar_flag_without_losing_metadata(
             "VALUES('sidebar-session','cli','local-user','Saved title',?,?,?,?)",
             (now, now, now, "finished"),
         )
+        connection.execute("DROP TRIGGER sessions_runtime_revision_update")
         for column in ("pinned", "archived", "hidden", "unread"):
             connection.execute(f"ALTER TABLE sessions DROP COLUMN {column}")
         connection.execute("PRAGMA user_version=60")
@@ -170,6 +172,55 @@ def test_schema_sixty_adds_unread_sidebar_flag_without_losing_metadata(
             "WHERE id='sidebar-session'"
         ).fetchone()
         assert tuple(session) == ("Saved title", now, "finished", 0, 0, 0, 0)
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == DATABASE_SCHEMA_VERSION
+        assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_schema_sixty_one_adds_session_mutation_identity_and_revision_triggers(
+    workspace_tmp_path,
+):
+    database = workspace_tmp_path / "schema-sixty-one-session-snapshot.sqlite3"
+    store = RunStore(database)
+    now = utc_now()
+    with store.connection() as connection:
+        connection.execute(
+            "INSERT INTO sessions(id,channel,account_id,title,created_at,updated_at) "
+            "VALUES('snapshot-legacy','cli','local-user','Saved title',?,?)",
+            (now, now),
+        )
+        for trigger in (
+            "sessions_runtime_generation_insert",
+            "sessions_runtime_revision_update",
+            "messages_runtime_revision_insert",
+            "messages_runtime_revision_update",
+            "messages_runtime_revision_delete",
+        ):
+            connection.execute(f"DROP TRIGGER {trigger}")
+        connection.execute("ALTER TABLE sessions DROP COLUMN runtime_revision")
+        connection.execute("ALTER TABLE sessions DROP COLUMN runtime_generation")
+        connection.execute("PRAGMA user_version=61")
+
+    migrated = RunStore(database)
+    with migrated.connection() as connection:
+        session = connection.execute(
+            "SELECT title,runtime_revision,runtime_generation FROM sessions "
+            "WHERE id='snapshot-legacy'"
+        ).fetchone()
+        assert session["title"] == "Saved title"
+        assert session["runtime_revision"] == 0
+        assert len(session["runtime_generation"]) == 32
+        generation = session["runtime_generation"]
+        connection.execute("UPDATE sessions SET title='Changed title' WHERE id='snapshot-legacy'")
+        connection.execute(
+            "INSERT INTO messages(id,session_id,sequence,role,content,created_at) "
+            "VALUES('snapshot-legacy:1','snapshot-legacy',1,'user','hello',?)",
+            (now,),
+        )
+        updated = connection.execute(
+            "SELECT runtime_revision,runtime_generation FROM sessions WHERE id='snapshot-legacy'"
+        ).fetchone()
+        assert tuple(updated) == (2, generation)
         assert connection.execute("PRAGMA user_version").fetchone()[0] == DATABASE_SCHEMA_VERSION
         assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []

@@ -24,7 +24,7 @@ from xaa.runtime.states import ALLOWED_TRANSITIONS, RunState
 from xaa.storage.artifact_names import safe_upload_filename
 from xaa.storage.conversation_index import install_cli_session_index, install_index
 
-DATABASE_SCHEMA_VERSION = 61
+DATABASE_SCHEMA_VERSION = 62
 
 
 def _is_normalized_relative_workspace_path(path: str) -> bool:
@@ -1318,6 +1318,64 @@ class RunStore:
                         f"ALTER TABLE sessions ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0 "
                         f"CHECK({column} IN (0,1))"
                     )
+            if "runtime_revision" not in session_columns:
+                connection.execute(
+                    "ALTER TABLE sessions ADD COLUMN runtime_revision INTEGER NOT NULL DEFAULT 0 "
+                    "CHECK(runtime_revision >= 0)"
+                )
+            if "runtime_generation" not in session_columns:
+                connection.execute(
+                    "ALTER TABLE sessions ADD COLUMN runtime_generation TEXT NOT NULL DEFAULT ''"
+                )
+            connection.execute(
+                "UPDATE sessions SET runtime_generation=lower(hex(randomblob(16))) "
+                "WHERE runtime_generation=''"
+            )
+            # These triggers make snapshots cover writes from every session API and
+            # storage path, including transcript rows written in the same transaction.
+            for trigger in (
+                """CREATE TRIGGER IF NOT EXISTS sessions_runtime_generation_insert
+                AFTER INSERT ON sessions WHEN NEW.runtime_generation=''
+                BEGIN
+                    UPDATE sessions SET runtime_generation=lower(hex(randomblob(16)))
+                    WHERE id=NEW.id;
+                END""",
+                """CREATE TRIGGER IF NOT EXISTS sessions_runtime_revision_update
+                AFTER UPDATE ON sessions
+                WHEN NEW.runtime_revision=OLD.runtime_revision AND (
+                    NEW.parent_session_id IS NOT OLD.parent_session_id OR
+                    NEW.ended_at IS NOT OLD.ended_at OR NEW.end_reason IS NOT OLD.end_reason OR
+                    NEW.channel IS NOT OLD.channel OR NEW.account_id IS NOT OLD.account_id OR
+                    NEW.title IS NOT OLD.title OR NEW.pinned IS NOT OLD.pinned OR
+                    NEW.archived IS NOT OLD.archived OR NEW.hidden IS NOT OLD.hidden OR
+                    NEW.unread IS NOT OLD.unread OR NEW.updated_at IS NOT OLD.updated_at OR
+                    NEW.schema_version IS NOT OLD.schema_version
+                )
+                BEGIN
+                    UPDATE sessions SET runtime_revision=OLD.runtime_revision+1 WHERE id=NEW.id;
+                END""",
+                """CREATE TRIGGER IF NOT EXISTS messages_runtime_revision_insert
+                AFTER INSERT ON messages
+                BEGIN
+                    UPDATE sessions SET runtime_revision=runtime_revision+1 WHERE id=NEW.session_id;
+                END""",
+                """CREATE TRIGGER IF NOT EXISTS messages_runtime_revision_update
+                AFTER UPDATE ON messages
+                WHEN NEW.session_id IS NOT OLD.session_id OR NEW.sequence IS NOT OLD.sequence OR
+                     NEW.role IS NOT OLD.role OR NEW.content IS NOT OLD.content OR
+                     NEW.created_at IS NOT OLD.created_at OR NEW.run_id IS NOT OLD.run_id
+                BEGIN
+                    UPDATE sessions SET runtime_revision=runtime_revision+1 WHERE id=OLD.session_id;
+                    UPDATE sessions SET runtime_revision=runtime_revision+1
+                    WHERE id=NEW.session_id AND NEW.session_id IS NOT OLD.session_id;
+                END""",
+                """CREATE TRIGGER IF NOT EXISTS messages_runtime_revision_delete
+                AFTER DELETE ON messages
+                BEGIN
+                    UPDATE sessions SET runtime_revision=runtime_revision+1 WHERE id=OLD.session_id;
+                END""",
+            ):
+                connection.execute(trigger)
             install_cli_session_index(connection)
             connection.execute(f"PRAGMA user_version={DATABASE_SCHEMA_VERSION}")
 

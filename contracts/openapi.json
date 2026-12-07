@@ -12541,6 +12541,52 @@
         "summary": "Lock Hermes Session Model"
       }
     },
+    "/api/sessions/{session_id}/mutation-snapshot": {
+      "get": {
+        "operationId": "get_hermes_session_mutation_snapshot_api_sessions__session_id__mutation_snapshot_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Hermes Session Mutation Snapshot Api Sessions  Session Id  Mutation Snapshot Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Hermes Session Mutation Snapshot"
+      }
+    },
     "/api/sessions/{session_id}/timeline": {
       "get": {
         "operationId": "get_hermes_session_timeline_api_sessions__session_id__timeline_get",

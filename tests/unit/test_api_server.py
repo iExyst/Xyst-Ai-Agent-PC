@@ -3526,6 +3526,61 @@ def test_v1_cors_allows_configured_desktop_origin_only(workspace_tmp_path: Path)
         assert "access-control-allow-origin" not in denied.headers
 
 
+def test_hermes_session_mutation_snapshot_tracks_changes_and_recreation(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "session-snapshot.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    with TestClient(app) as client:
+        assert client.get("/api/sessions/snapshot/mutation-snapshot").status_code == 401
+        missing = client.get("/api/sessions/snapshot/mutation-snapshot", headers=HEADERS).json()
+        assert missing == {
+            "session_id": "snapshot",
+            "exists": False,
+            "runtime_revision": 0,
+            "runtime_generation": None,
+        }
+        created = client.post(
+            "/api/sessions",
+            headers=HEADERS,
+            json={"id": "snapshot", "model": "fixture/model"},
+        )
+        assert created.status_code == 201
+        path = "/api/sessions/snapshot/mutation-snapshot"
+        first = client.get(path, headers=HEADERS).json()
+        assert first["exists"] is True
+        assert first["runtime_revision"] == 0
+        assert isinstance(first["runtime_generation"], str)
+        assert first["runtime_generation"]
+
+        changed = client.patch("/api/sessions/snapshot", headers=HEADERS, json={"title": "Renamed"})
+        assert changed.status_code == 200
+        second = client.get(path, headers=HEADERS).json()
+        assert second["runtime_revision"] == 1
+        assert second["runtime_generation"] == first["runtime_generation"]
+
+        with store.connection() as connection:
+            connection.execute(
+                "INSERT INTO messages(id,session_id,run_id,sequence,role,content,created_at) "
+                "VALUES('snapshot:1','snapshot',NULL,1,'user','hello','2026-12-07T00:00:00Z')"
+            )
+        third = client.get(path, headers=HEADERS).json()
+        assert third["runtime_revision"] == 2
+
+        assert client.delete("/api/sessions/snapshot", headers=HEADERS).status_code == 200
+        assert (
+            client.post(
+                "/api/sessions",
+                headers=HEADERS,
+                json={"id": "snapshot", "model": "fixture/model"},
+            ).status_code
+            == 201
+        )
+        recreated = client.get(path, headers=HEADERS).json()
+        assert recreated["runtime_revision"] == 0
+        assert recreated["runtime_generation"] != first["runtime_generation"]
+
+
 def test_chat_completion_request_schema_is_published_in_openapi(workspace_tmp_path: Path) -> None:
     app = create_app(
         FixtureProvider(),
