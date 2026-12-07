@@ -3757,3 +3757,130 @@ def test_hermes_bulk_session_delete_is_owned_bounded_and_skips_active_runs(
             json={"ids": ["invalid id"]},
         )
         assert invalid_id.status_code == 422
+
+
+def test_hermes_session_import_round_trips_text_without_runtime_grants(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-session-import.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    with TestClient(app) as client:
+        assert client.post("/api/sessions/import", json={"sessions": []}).status_code == 401
+        capabilities = client.get("/v1/capabilities", headers=HEADERS).json()
+        assert capabilities["features"]["session_import_local_text_subset"] is True
+        assert capabilities["features"]["native_session_import"] is False
+        assert capabilities["endpoints"]["sessions_import_local_text_subset"] == {
+            "method": "POST",
+            "path": "/api/sessions/import",
+        }
+
+        created = client.post(
+            "/chat/sessions/import-source",
+            headers=HEADERS,
+            json={"model": "fixture/model", "workspace": None, "mode": "observe"},
+        )
+        assert created.status_code == 200
+        with store.connection() as connection:
+            for sequence, role, content in (
+                (1, "user", "Imported question"),
+                (2, "assistant", "Imported answer"),
+            ):
+                connection.execute(
+                    "INSERT INTO messages(id,session_id,run_id,sequence,role,content,created_at) "
+                    "VALUES(?, 'import-source', NULL, ?, ?, ?, '2026-12-07T12:00:00+00:00')",
+                    (f"import-source:{sequence}", sequence, role, content),
+                )
+        exported_response = client.get("/api/sessions/import-source/export", headers=HEADERS)
+        assert exported_response.status_code == 200
+        exported = exported_response.json()
+        exported["id"] = "import-copy"
+        exported["workspace"] = str(workspace_tmp_path)
+        exported["mode"] = "workspace"
+        imported_response = client.post(
+            "/api/sessions/import",
+            headers=HEADERS,
+            json={"sessions": [exported], "request_id": "ignored-upstream-receipt"},
+        )
+        assert imported_response.status_code == 201
+        assert imported_response.json()["imported"] == 1
+        assert imported_response.json()["data"][0]["id"] == "import-copy"
+        messages = client.get("/api/sessions/import-copy/messages", headers=HEADERS)
+        assert [item["content"] for item in messages.json()["data"]] == [
+            "Imported question",
+            "Imported answer",
+        ]
+        with store.connection() as connection:
+            config = connection.execute(
+                "SELECT model,workspace,mode FROM cli_chat_config WHERE session_id='import-copy'"
+            ).fetchone()
+            assert tuple(config) == ("fixture/model", None, "observe")
+
+        duplicate = client.post(
+            "/api/sessions/import", headers=HEADERS, json={"sessions": [exported]}
+        )
+        assert duplicate.status_code == 409
+        atomic_batch = client.post(
+            "/api/sessions/import",
+            headers=HEADERS,
+            json={
+                "sessions": [
+                    {"id": "must-not-partially-import", "model": "fixture/model"},
+                    exported,
+                ]
+            },
+        )
+        assert atomic_batch.status_code == 409
+        assert (
+            client.get("/api/sessions/must-not-partially-import", headers=HEADERS).status_code
+            == 404
+        )
+        malformed_role = {
+            **exported,
+            "id": "import-bad-role",
+            "messages": [{"role": "tool", "content": "ignored?"}],
+        }
+        invalid = client.post(
+            "/api/sessions/import",
+            headers=HEADERS,
+            json={"sessions": [malformed_role]},
+        )
+        assert invalid.status_code == 422
+        naive_timestamp = {
+            **exported,
+            "id": "import-naive-timestamp",
+            "messages": [
+                {"role": "user", "content": "timestamp", "timestamp": "2026-12-07T12:00:00"}
+            ],
+        }
+        invalid_timestamp = client.post(
+            "/api/sessions/import",
+            headers=HEADERS,
+            json={"sessions": [naive_timestamp]},
+        )
+        assert invalid_timestamp.status_code == 422
+        valid_batch = client.post(
+            "/api/sessions/import",
+            headers=HEADERS,
+            json={
+                "sessions": [
+                    {"id": "import-batch-one", "model": "fixture/model"},
+                    {"id": "import-batch-two", "model": "fixture/model"},
+                ]
+            },
+        )
+        assert valid_batch.status_code == 201
+        assert valid_batch.json()["imported"] == 2
+        oversized = client.post(
+            "/api/sessions/import",
+            headers=HEADERS,
+            json={
+                "sessions": [
+                    {
+                        "id": "import-large",
+                        "model": "fixture/model",
+                        "messages": [{"role": "user", "content": "x" * (4 * 1024 * 1024)}],
+                    }
+                ]
+            },
+        )
+        assert oversized.status_code == 413

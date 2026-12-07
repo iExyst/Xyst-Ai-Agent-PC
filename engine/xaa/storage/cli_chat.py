@@ -7,6 +7,7 @@ import os
 import re
 import unicodedata
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import uuid4
 
@@ -660,6 +661,95 @@ class CLIChatStore:
         if record is None:
             raise RuntimeError("New chat session disappeared after it was created.")
         return record
+
+    def import_sessions(self, sessions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Import bounded text transcripts as new, unprivileged local sessions."""
+        if not 1 <= len(sessions) <= 50:
+            raise ValueError("Import must contain 1–50 sessions.")
+        prepared: list[dict[str, Any]] = []
+        total_bytes = 0
+        seen_ids: set[str] = set()
+        for session in sessions:
+            session_id = session["id"]
+            model = session["model"]
+            title = session.get("title") or session_id
+            messages = session.get("messages", [])
+            self.validate_id(session_id)
+            if session_id in seen_ids:
+                raise ValueError("Import contains duplicate session IDs.")
+            seen_ids.add(session_id)
+            self._validate_settings(model, None, "observe")
+            title = title.strip()
+            if (
+                not title
+                or len(title) > 80
+                or any(unicodedata.category(character) in {"Cc", "Cs"} for character in title)
+            ):
+                raise ValueError("Imported chat title must contain 1–80 printable characters.")
+            if len(messages) > 500:
+                raise ValueError("Each imported session may contain at most 500 messages.")
+            normalized_messages: list[tuple[int, str, str, str]] = []
+            for sequence, message in enumerate(messages, start=1):
+                role, content = message["role"], message["content"]
+                total_bytes += len(content.encode("utf-8"))
+                if total_bytes > 2 * 1024 * 1024:
+                    raise ValueError("Imported transcripts exceed the 2 MiB total limit.")
+                timestamp = message.get("timestamp")
+                if timestamp is None:
+                    created_at = utc_now()
+                else:
+                    try:
+                        parsed = datetime.fromisoformat(timestamp)
+                    except ValueError as exc:
+                        raise ValueError("Imported message timestamps must be ISO 8601.") from exc
+                    if parsed.tzinfo is None:
+                        raise ValueError("Imported message timestamps must include a timezone.")
+                    created_at = parsed.astimezone(UTC).isoformat(timespec="microseconds")
+                normalized_messages.append((sequence, role, content, created_at))
+            prepared.append(
+                {"id": session_id, "model": model, "title": title, "messages": normalized_messages}
+            )
+
+        now = utc_now()
+        with self.runs.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            placeholders = ",".join("?" for _ in seen_ids)
+            existing = connection.execute(
+                f"SELECT id FROM sessions WHERE id IN ({placeholders})", tuple(seen_ids)
+            ).fetchall()
+            if existing:
+                raise ValueError("An imported session ID already exists.")
+            for session in prepared:
+                session_id = session["id"]
+                connection.execute(
+                    "INSERT INTO sessions(id,channel,account_id,title,created_at,updated_at) "
+                    "VALUES(?,'cli','local-user',?,?,?)",
+                    (session_id, session["title"], now, now),
+                )
+                connection.execute(
+                    "INSERT INTO cli_chat_config(session_id,model,workspace,mode) "
+                    "VALUES(?,?,NULL,'observe')",
+                    (session_id, session["model"]),
+                )
+                connection.executemany(
+                    "INSERT INTO messages(id,session_id,run_id,sequence,role,content,created_at) "
+                    "VALUES(?,?,NULL,?,?,?,?)",
+                    [
+                        (
+                            f"{session_id}:{sequence}",
+                            session_id,
+                            sequence,
+                            role,
+                            content,
+                            created_at,
+                        )
+                        for sequence, role, content, created_at in session["messages"]
+                    ],
+                )
+        records = [self.get_session_summary(session["id"]) for session in prepared]
+        if any(record is None for record in records):
+            raise RuntimeError("An imported chat session disappeared after it was created.")
+        return [record for record in records if record is not None]
 
     def fork_session(
         self, session_id: str, fork_id: str, *, title: str | None = None

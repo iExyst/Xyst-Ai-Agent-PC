@@ -411,6 +411,46 @@ class HermesBulkDeleteSessionsRequest(BaseModel):
     ids: list[StrictStr] = Field(max_length=500)
 
 
+class HermesSessionImportMessage(BaseModel):
+    """Plain text transcript row accepted by the bounded session importer."""
+
+    model_config = ConfigDict(extra="ignore", strict=True)
+
+    role: Literal["user", "assistant"]
+    content: StrictStr = Field(max_length=65_536)
+    timestamp: StrictStr | None = Field(default=None, max_length=64)
+
+
+class HermesSessionImportDocument(BaseModel):
+    """Importable session fields; runtime grants and other source metadata are ignored."""
+
+    model_config = ConfigDict(extra="ignore", strict=True)
+
+    id: StrictStr | None = Field(default=None, min_length=1, max_length=64)
+    session_id: StrictStr | None = Field(default=None, min_length=1, max_length=64)
+    model: StrictStr = Field(min_length=1, max_length=256)
+    title: StrictStr | None = Field(default=None, max_length=80)
+    messages: list[HermesSessionImportMessage] = Field(
+        default_factory=lambda: list[HermesSessionImportMessage](), max_length=500
+    )
+
+    @model_validator(mode="after")
+    def validate_identifier_aliases(self) -> HermesSessionImportDocument:
+        if self.id is not None and self.session_id is not None:
+            raise ValueError("Provide either id or session_id, not both.")
+        if self.id is None and self.session_id is None:
+            raise ValueError("Each imported session requires an id or session_id.")
+        return self
+
+
+class HermesSessionImportRequest(BaseModel):
+    """Bounded subset of Hermes JSON session imports."""
+
+    model_config = ConfigDict(extra="ignore", strict=True)
+
+    sessions: list[HermesSessionImportDocument] = Field(min_length=1, max_length=50)
+
+
 class HermesSessionForkRequest(BaseModel):
     """Supported session-ID and title subset of Hermes session forking."""
 
@@ -574,6 +614,58 @@ def validate_attachment_filenames(payload: CreateRunRequest) -> None:
 
 MAX_TRANSCRIPTION_REQUEST_BYTES = MAX_AUDIO_BYTES + 64 * 1024
 MAX_OPENAI_FILE_REQUEST_BYTES = MAX_OPENAI_FILE_BYTES + 64 * 1024
+MAX_SESSION_IMPORT_REQUEST_BYTES = 4 * 1024 * 1024
+_SESSION_IMPORT_MESSAGE_SCHEMA = {
+    "type": "object",
+    "required": ["role", "content"],
+    "properties": {
+        "role": {"type": "string", "enum": ["user", "assistant"]},
+        "content": {"type": "string", "maxLength": 65536},
+        "timestamp": {"type": "string", "maxLength": 64},
+    },
+    "additionalProperties": True,
+}
+_SESSION_IMPORT_DOCUMENT_PROPERTIES = {
+    "id": {"type": "string", "minLength": 1, "maxLength": 64},
+    "session_id": {"type": "string", "minLength": 1, "maxLength": 64},
+    "model": {"type": "string", "minLength": 1, "maxLength": 256},
+    "title": {"type": "string", "maxLength": 80},
+    "messages": {
+        "type": "array",
+        "maxItems": 500,
+        "items": _SESSION_IMPORT_MESSAGE_SCHEMA,
+    },
+}
+_SESSION_IMPORT_DOCUMENT_SCHEMA = {
+    "type": "object",
+    "required": ["model"],
+    "properties": _SESSION_IMPORT_DOCUMENT_PROPERTIES,
+    "additionalProperties": True,
+}
+_SESSION_IMPORT_REQUEST_SCHEMA = {
+    "type": "object",
+    "required": ["sessions"],
+    "properties": {
+        "sessions": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+                "oneOf": [
+                    {
+                        **_SESSION_IMPORT_DOCUMENT_SCHEMA,
+                        "required": ["id", "model"],
+                    },
+                    {
+                        **_SESSION_IMPORT_DOCUMENT_SCHEMA,
+                        "required": ["session_id", "model"],
+                    },
+                ]
+            },
+        }
+    },
+    "additionalProperties": True,
+}
 OPENAI_FILE_MEDIA_BY_SUFFIX = {
     ".pdf": "application/pdf",
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -11239,6 +11331,8 @@ def create_app(
                 "native_session_timeline": True,
                 "native_session_messages_around": True,
                 "native_session_export": True,
+                "native_session_import": False,
+                "session_import_local_text_subset": True,
                 "provider_hosted_files": False,
                 "realtime_voice": False,
             },
@@ -11310,6 +11404,9 @@ def create_app(
                 "session_export": ApiCapabilityEndpoint(
                     method="GET", path="/api/sessions/{session_id}/export"
                 ),
+                "sessions_import_local_text_subset": ApiCapabilityEndpoint(
+                    method="POST", path="/api/sessions/import"
+                ),
                 "jobs_list": ApiCapabilityEndpoint(method="GET", path="/api/jobs"),
                 "jobs_create": ApiCapabilityEndpoint(method="POST", path="/api/jobs"),
             },
@@ -11350,6 +11447,57 @@ def create_app(
             summary["workspace"] = record["workspace"]
             summary["mode"] = record["mode"]
         return summary
+
+    @app.post(
+        "/api/sessions/import",
+        response_model=dict[str, Any],
+        status_code=201,
+        openapi_extra={
+            "requestBody": {
+                "required": True,
+                "content": {"application/json": {"schema": _SESSION_IMPORT_REQUEST_SCHEMA}},
+            }
+        },
+    )
+    async def import_hermes_sessions(
+        request: Request, _: None = Depends(authenticate)
+    ) -> dict[str, Any]:
+        raw_length = request.headers.get("content-length")
+        if raw_length is not None:
+            try:
+                if int(raw_length) > MAX_SESSION_IMPORT_REQUEST_BYTES:
+                    raise HTTPException(status_code=413, detail="Session import exceeds 4 MiB.")
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=400, detail="Invalid Content-Length header."
+                ) from exc
+        raw_body = await request.body()
+        if len(raw_body) > MAX_SESSION_IMPORT_REQUEST_BYTES:
+            raise HTTPException(status_code=413, detail="Session import exceeds 4 MiB.")
+        try:
+            payload = HermesSessionImportRequest.model_validate_json(raw_body)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="Invalid session import payload.") from exc
+        records_to_import = [
+            {
+                "id": document.id or document.session_id,
+                "model": document.model,
+                "title": document.title,
+                "messages": [message.model_dump() for message in document.messages],
+            }
+            for document in payload.sessions
+        ]
+        try:
+            records = cli_chat_store.import_sessions(records_to_import)
+        except ValueError as exc:
+            detail = str(exc)
+            code = 409 if "already exists" in detail else 422
+            raise HTTPException(status_code=code, detail=detail) from exc
+        return {
+            "object": "list",
+            "data": [hermes_session_summary(record) for record in records],
+            "imported": len(records),
+        }
 
     @app.post("/api/sessions", response_model=dict[str, Any], status_code=201)
     async def create_hermes_session(

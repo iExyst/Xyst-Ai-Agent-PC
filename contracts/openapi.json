@@ -11729,6 +11729,172 @@
         "summary": "Count Empty Hermes Sessions"
       }
     },
+    "/api/sessions/import": {
+      "post": {
+        "operationId": "import_hermes_sessions_api_sessions_import_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "properties": {
+                  "sessions": {
+                    "items": {
+                      "oneOf": [
+                        {
+                          "additionalProperties": true,
+                          "properties": {
+                            "id": {
+                              "maxLength": 64,
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "messages": {
+                              "items": {
+                                "additionalProperties": true,
+                                "properties": {
+                                  "content": {
+                                    "maxLength": 65536,
+                                    "type": "string"
+                                  },
+                                  "role": {
+                                    "enum": [
+                                      "user",
+                                      "assistant"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  "timestamp": {
+                                    "maxLength": 64,
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "role",
+                                  "content"
+                                ],
+                                "type": "object"
+                              },
+                              "maxItems": 500,
+                              "type": "array"
+                            },
+                            "model": {
+                              "maxLength": 256,
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "session_id": {
+                              "maxLength": 64,
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "title": {
+                              "maxLength": 80,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "model"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": true,
+                          "properties": {
+                            "id": {
+                              "maxLength": 64,
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "messages": {
+                              "items": {
+                                "additionalProperties": true,
+                                "properties": {
+                                  "content": {
+                                    "maxLength": 65536,
+                                    "type": "string"
+                                  },
+                                  "role": {
+                                    "enum": [
+                                      "user",
+                                      "assistant"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  "timestamp": {
+                                    "maxLength": 64,
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "role",
+                                  "content"
+                                ],
+                                "type": "object"
+                              },
+                              "maxItems": 500,
+                              "type": "array"
+                            },
+                            "model": {
+                              "maxLength": 256,
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "session_id": {
+                              "maxLength": 64,
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "title": {
+                              "maxLength": 80,
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "session_id",
+                            "model"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    "maxItems": 50,
+                    "minItems": 1,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "sessions"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Import Hermes Sessions Api Sessions Import Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Import Hermes Sessions"
+      }
+    },
     "/api/sessions/search": {
       "get": {
         "operationId": "search_hermes_sessions_api_sessions_search_get",

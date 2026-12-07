@@ -190,6 +190,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sessions/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import Hermes Sessions */
+        post: operations["import_hermes_sessions_api_sessions_import_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sessions/search": {
         parameters: {
             query?: never;
@@ -7649,6 +7666,66 @@ export interface operations {
                 content: {
                     "application/json": {
                         [key: string]: number;
+                    };
+                };
+            };
+        };
+    };
+    import_hermes_sessions_api_sessions_import_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    sessions: (({
+                        id: string;
+                        messages?: ({
+                            content: string;
+                            /** @enum {string} */
+                            role: "user" | "assistant";
+                            timestamp?: string;
+                        } & {
+                            [key: string]: unknown;
+                        })[];
+                        model: string;
+                        session_id?: string;
+                        title?: string;
+                    } & {
+                        [key: string]: unknown;
+                    }) | ({
+                        id?: string;
+                        messages?: ({
+                            content: string;
+                            /** @enum {string} */
+                            role: "user" | "assistant";
+                            timestamp?: string;
+                        } & {
+                            [key: string]: unknown;
+                        })[];
+                        model: string;
+                        session_id: string;
+                        title?: string;
+                    } & {
+                        [key: string]: unknown;
+                    }))[];
+                } & {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
                     };
                 };
             };
