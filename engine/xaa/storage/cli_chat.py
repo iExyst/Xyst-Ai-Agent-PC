@@ -261,6 +261,8 @@ class CLIChatStore:
             return []
         if not 1 <= limit <= 100:
             raise ValueError("Session search limit must be 1–100.")
+        search_tokens = re.findall(r"[^\W_]+", query, flags=re.UNICODE)
+        fts_query = " ".join(f'"{token}"*' for token in search_tokens)
         included_sources = [source] if source is not None else (sources or [])
         if included_sources and "xaa" not in included_sources:
             return []
@@ -293,22 +295,26 @@ class CLIChatStore:
                 results.append(item)
                 seen.add(item["session_id"])
 
-            if len(results) < limit:
+            if len(results) < limit and fts_query:
                 matches = connection.execute(
                     "SELECT "
                     + summary_columns.replace(
                         "(SELECT content FROM messages AS preview_m "
                         "WHERE preview_m.session_id=s.id ORDER BY sequence DESC LIMIT 1) AS preview ",
-                        "m.content AS search_snippet,m.role AS search_role ",
+                        "matched.content AS search_snippet,matched.role AS search_role ",
                     )
-                    + "FROM (SELECT session_id,MAX(sequence) AS sequence FROM messages "
-                    "WHERE instr(lower(content),lower(?))>0 GROUP BY session_id) AS hit "
+                    + "FROM (SELECT session_id,MAX(sequence) AS sequence FROM ("
+                    "SELECT f.session_id,m.sequence FROM cli_session_fts AS f "
+                    "JOIN messages AS m ON m.id=f.message_id "
+                    "WHERE cli_session_fts MATCH ? GROUP BY f.session_id,m.sequence) "
+                    "GROUP BY session_id) AS hit "
                     "JOIN messages AS m ON m.session_id=hit.session_id "
                     "AND m.sequence=hit.sequence JOIN sessions AS s ON s.id=m.session_id "
                     "JOIN cli_chat_config AS c ON c.session_id=s.id "
+                    "JOIN cli_session_fts AS matched ON matched.message_id=m.id "
                     "WHERE s.channel='cli' AND s.account_id='local-user' "
                     "ORDER BY s.updated_at DESC,m.sequence DESC LIMIT ?",
-                    (query, limit),
+                    (fts_query, limit),
                 ).fetchall()
                 for row in matches:
                     item = dict(row)

@@ -22,7 +22,7 @@ from xaa.providers.contracts import public_assistant_message, public_run_event
 from xaa.runtime.file_handles import opened_file_path
 from xaa.runtime.states import ALLOWED_TRANSITIONS, RunState
 from xaa.storage.artifact_names import safe_upload_filename
-from xaa.storage.conversation_index import install_index
+from xaa.storage.conversation_index import install_cli_session_index, install_index
 
 DATABASE_SCHEMA_VERSION = 61
 
@@ -1318,6 +1318,7 @@ class RunStore:
                         f"ALTER TABLE sessions ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0 "
                         f"CHECK({column} IN (0,1))"
                     )
+            install_cli_session_index(connection)
             connection.execute(f"PRAGMA user_version={DATABASE_SCHEMA_VERSION}")
 
     @contextmanager

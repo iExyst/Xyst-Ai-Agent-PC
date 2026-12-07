@@ -2586,13 +2586,23 @@ def test_hermes_session_list_get_and_delete_are_authenticated(workspace_tmp_path
             )
 
         assert client.get("/api/sessions/search?q=cobalt").status_code == 401
-        content_search = client.get("/api/sessions/search?q=cobalt", headers=HEADERS)
+        content_search = client.get("/api/sessions/search?q=coba", headers=HEADERS)
         assert content_search.status_code == 200
         content_result = content_search.json()["results"][0]
         assert content_result["session_id"] == "parity-session"
         assert content_result["lineage_root"] == "parity-session"
         assert content_result["snippet"] == "Find the cobalt lantern in the transcript"
         assert content_result["role"] == "user"
+        assert (
+            client.get("/api/sessions/search?q=cobalt+lantern", headers=HEADERS).json()["results"][
+                0
+            ]["session_id"]
+            == "parity-session"
+        )
+        assert (
+            client.get("/api/sessions/search?q=cobalt+missing", headers=HEADERS).json()["results"]
+            == []
+        )
         assert (
             client.get("/api/sessions/search?q=cobalt&source=telegram", headers=HEADERS).json()[
                 "results"
@@ -2625,6 +2635,19 @@ def test_hermes_session_list_get_and_delete_are_authenticated(workspace_tmp_path
             "messages": 1,
             "by_source": {"xaa": 2},
         }
+        with store.connection() as connection:
+            connection.execute(
+                "UPDATE messages SET content=? WHERE id='search-message'",
+                ("Find the violet canoe in the transcript",),
+            )
+        assert client.get("/api/sessions/search?q=coba", headers=HEADERS).json()["results"] == []
+        assert (
+            client.get("/api/sessions/search?q=cano", headers=HEADERS).json()["results"][0]["role"]
+            == "user"
+        )
+        with store.connection() as connection:
+            connection.execute("DELETE FROM messages WHERE id='search-message'")
+        assert client.get("/api/sessions/search?q=cano", headers=HEADERS).json()["results"] == []
 
         listed = client.get("/api/sessions?limit=1&offset=0", headers=HEADERS)
         assert listed.status_code == 200
