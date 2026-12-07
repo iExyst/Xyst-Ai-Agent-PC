@@ -649,6 +649,10 @@ def test_v1_tool_journal_migrates_without_changing_approval_references(workspace
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='conversation_fts'"
         ).fetchone():
             connection.execute("DROP TABLE conversation_fts")
+        if connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='cli_session_fts'"
+        ).fetchone():
+            connection.execute("DROP TABLE cli_session_fts")
         tables = {
             row["name"]
             for row in connection.execute(

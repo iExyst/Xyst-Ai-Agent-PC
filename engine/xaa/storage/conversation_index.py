@@ -54,17 +54,19 @@ def install_index(connection: sqlite3.Connection) -> None:
 
 def install_cli_session_index(connection: sqlite3.Connection) -> None:
     """Maintain a local FTS5 index for messages in saved CLI sessions."""
-    connection.executescript(
-        """
-        CREATE VIRTUAL TABLE IF NOT EXISTS cli_session_fts USING fts5(
+    # Keep these statements inside RunStore's schema transaction. executescript()
+    # implicitly commits any open transaction, which would make a process exit
+    # during an upgrade leave the schema half-migrated.
+    for statement in (
+        """CREATE VIRTUAL TABLE IF NOT EXISTS cli_session_fts USING fts5(
             message_id UNINDEXED, session_id UNINDEXED, role UNINDEXED, content,
             tokenize='unicode61 remove_diacritics 2'
-        );
-        CREATE TABLE IF NOT EXISTS cli_session_search_meta(
+        )""",
+        """CREATE TABLE IF NOT EXISTS cli_session_search_meta(
             id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL
-        );
-        INSERT OR IGNORE INTO cli_session_search_meta(id,version) VALUES(1,0);
-        CREATE TRIGGER IF NOT EXISTS cli_session_message_insert
+        )""",
+        "INSERT OR IGNORE INTO cli_session_search_meta(id,version) VALUES(1,0)",
+        """CREATE TRIGGER IF NOT EXISTS cli_session_message_insert
         AFTER INSERT ON messages
         WHEN new.role IN ('user','assistant') AND EXISTS (
             SELECT 1 FROM sessions AS s JOIN cli_chat_config AS c ON c.session_id=s.id
@@ -72,8 +74,8 @@ def install_cli_session_index(connection: sqlite3.Connection) -> None:
         ) BEGIN
             INSERT INTO cli_session_fts(rowid,message_id,session_id,role,content)
             VALUES(new.rowid,new.id,new.session_id,new.role,substr(new.content,1,65536));
-        END;
-        CREATE TRIGGER IF NOT EXISTS cli_session_message_update
+        END""",
+        """CREATE TRIGGER IF NOT EXISTS cli_session_message_update
         AFTER UPDATE OF session_id,role,content ON messages BEGIN
             DELETE FROM cli_session_fts WHERE rowid=old.rowid;
             INSERT INTO cli_session_fts(rowid,message_id,session_id,role,content)
@@ -82,16 +84,17 @@ def install_cli_session_index(connection: sqlite3.Connection) -> None:
                 SELECT 1 FROM sessions AS s JOIN cli_chat_config AS c ON c.session_id=s.id
                 WHERE s.id=new.session_id AND s.channel='cli' AND s.account_id='local-user'
             );
-        END;
-        CREATE TRIGGER IF NOT EXISTS cli_session_message_delete
+        END""",
+        """CREATE TRIGGER IF NOT EXISTS cli_session_message_delete
         AFTER DELETE ON messages BEGIN
             DELETE FROM cli_session_fts WHERE rowid=old.rowid;
-        END;
-        """
-    )
+        END""",
+    ):
+        connection.execute(statement)
     row = connection.execute("SELECT version FROM cli_session_search_meta WHERE id=1").fetchone()
     if row is not None and int(row["version"]) < 1:
-        connection.execute("BEGIN IMMEDIATE")
+        if not connection.in_transaction:
+            connection.execute("BEGIN IMMEDIATE")
         connection.execute("DELETE FROM cli_session_fts")
         connection.execute(
             "INSERT INTO cli_session_fts(rowid,message_id,session_id,role,content) "
