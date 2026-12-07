@@ -2076,3 +2076,7 @@ The preceding tool-transcript slice persisted/replayed ordered public assistant 
 ## Correct session replay regression and recovery block (2026-12-07)
 
 The full gate exposed a stale session assertion that expected prior turns flattened into the objective. It now verifies the structured saved history on the queued run while retaining the latest input as the objective. Recovery also detects a saved assistant event with neither public text nor tool calls and enters `blocked` without another inference attempt. Both failures reproduced locally; the focused session, recovery, and protocol tests pass (**8 tests**), with Ruff, format, strict Pyright, and diff checks passing. Hosted acceptance for this correction is pending.
+
+## Stabilize live Docker recovery acceptance (2026-12-07)
+
+Full release workflow [47835252818](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47835252818) surfaced a race in the output-before-result-receipt Docker test harness: the parent read the container-ID file before the child completed its write. The other **20 Docker tests passed**. The test now waits until the file contains a valid 64-character hexadecimal ID; Ruff, formatting, and collection pass locally. The failed-run report is preserved in [`.acceptance/docker-failed-47835252818/`](../../.acceptance/docker-failed-47835252818/). A passing exact-head live Docker rerun is still required before counting the backend acceptance as verified.

@@ -5,6 +5,7 @@ import base64
 import io
 import json
 import os
+import re
 import shlex
 import signal
 import sys
@@ -626,14 +627,16 @@ asyncio.run(main())
             start_new_session=True,
         )
         deadline = time.monotonic() + 60
-        while not registration.exists():
+        container_id = ""
+        while re.fullmatch(r"[a-f0-9]{64}", container_id) is None:
+            if registration.exists():
+                container_id = registration.read_text(encoding="ascii")
             if worker.returncode is not None:
                 stderr = await worker.stderr.read() if worker.stderr is not None else b""
                 raise AssertionError(f"Docker worker exited before session creation: {stderr!r}")
             if time.monotonic() >= deadline:
                 raise TimeoutError("Docker worker did not register its session container.")
             await asyncio.sleep(0.05)
-        container_id = registration.read_text(encoding="ascii")
         sessions.transition(
             session.id,
             owner,
