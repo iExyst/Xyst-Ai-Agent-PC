@@ -3560,3 +3560,97 @@ def test_chat_completion_request_schema_is_published_in_openapi(workspace_tmp_pa
         stream_options_schema = stream_options["anyOf"][0]
         assert set(stream_options_schema["properties"]) == {"include_usage"}
         assert stream_options_schema["properties"]["include_usage"]["type"] == "boolean"
+
+
+def test_hermes_empty_session_count_and_cleanup_are_authenticated_and_bounded(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-empty-sessions.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    with TestClient(app) as client:
+        assert client.get("/api/sessions/empty/count").status_code == 401
+        assert client.delete("/api/sessions/empty").status_code == 401
+        capabilities = client.get("/v1/capabilities", headers=HEADERS).json()
+        assert capabilities["features"]["native_session_empty_count"] is True
+        assert capabilities["features"]["native_session_empty_delete"] is True
+        assert capabilities["endpoints"]["sessions_empty_count"] == {
+            "method": "GET",
+            "path": "/api/sessions/empty/count",
+        }
+        assert capabilities["endpoints"]["sessions_empty_delete"] == {
+            "method": "DELETE",
+            "path": "/api/sessions/empty",
+        }
+
+        for session_id in (
+            "empty-ended",
+            "empty-archived",
+            "empty-transcript",
+            "empty-open",
+            "empty-live-run",
+        ):
+            created = client.post(
+                f"/chat/sessions/{session_id}",
+                headers=HEADERS,
+                json={"model": "fixture/model", "workspace": None, "mode": "observe"},
+            )
+            assert created.status_code == 200
+
+        for session_id in ("empty-ended", "empty-archived", "empty-transcript"):
+            ended = client.patch(
+                f"/api/sessions/{session_id}",
+                headers=HEADERS,
+                json={"end_reason": "finished"},
+            )
+            assert ended.status_code == 200
+        archived = client.patch(
+            "/api/sessions/empty-archived",
+            headers=HEADERS,
+            json={"archived": True},
+        )
+        assert archived.status_code == 200
+
+        with store.connection() as connection:
+            connection.execute(
+                "INSERT INTO messages(id,session_id,run_id,sequence,role,content,created_at) "
+                "VALUES('kept-message','empty-transcript',NULL,0,'user','keep me',?)",
+                ("2026-12-07T00:00:00+00:00",),
+            )
+        live_run = store.create_run(
+            objective="Protect a live session",
+            acceptance_criteria=[],
+            workspace=None,
+            mode="observe",
+            model="fixture/model",
+        )
+        with store.connection() as connection:
+            RunStore.record_event(
+                connection,
+                str(live_run["id"]),
+                "run.queued",
+                {"hermes_session_id": "empty-live-run"},
+            )
+            # Model a stale end marker to verify that the deletion query also
+            # checks the durable active-run claim instead of trusting metadata.
+            connection.execute(
+                "UPDATE sessions SET ended_at=? WHERE id='empty-live-run'",
+                ("2026-12-07T00:00:00+00:00",),
+            )
+
+        count = client.get("/api/sessions/empty/count", headers=HEADERS)
+        assert count.status_code == 200
+        assert count.json() == {"count": 1}
+        deleted = client.delete("/api/sessions/empty", headers=HEADERS)
+        assert deleted.status_code == 200
+        assert deleted.json() == {"ok": True, "deleted": 1}
+        assert client.get("/api/sessions/empty/count", headers=HEADERS).json() == {"count": 0}
+        assert client.get("/api/sessions/empty-ended", headers=HEADERS).status_code == 404
+        for session_id in ("empty-archived", "empty-transcript", "empty-open", "empty-live-run"):
+            assert client.get(f"/api/sessions/{session_id}", headers=HEADERS).status_code == 200
+        with store.connection() as connection:
+            assert (
+                connection.execute(
+                    "SELECT content FROM messages WHERE id='kept-message'"
+                ).fetchone()[0]
+                == "keep me"
+            )

@@ -246,6 +246,41 @@ class CLIChatStore:
             "by_source": {"xaa": int(row["total"] or 0)},
         }
 
+    def count_empty_ended_sessions(self) -> int:
+        """Count ended, unarchived local sessions with no transcript rows."""
+        with self.runs.connection() as connection:
+            row = connection.execute(
+                "SELECT COUNT(*) FROM sessions AS s "
+                "JOIN cli_chat_config AS c ON c.session_id=s.id "
+                "WHERE s.channel='cli' AND s.account_id='local-user' "
+                "AND s.ended_at IS NOT NULL AND s.archived=0 "
+                "AND NOT EXISTS (SELECT 1 FROM messages AS m WHERE m.session_id=s.id) "
+                "AND NOT EXISTS (SELECT 1 FROM runs AS r "
+                "JOIN run_events AS e ON e.run_id=r.id "
+                "WHERE e.event_type='run.queued' "
+                "AND json_extract(e.payload,'$.hermes_session_id')=s.id "
+                "AND r.state NOT IN ('completed','failed','cancelled','blocked','paused'))"
+            ).fetchone()
+        return int(row[0])
+
+    def delete_empty_ended_sessions(self) -> int:
+        """Delete only ended, unarchived, transcript-free local sessions atomically."""
+        with self.runs.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            result = connection.execute(
+                "DELETE FROM sessions AS s "
+                "WHERE s.channel='cli' AND s.account_id='local-user' "
+                "AND s.ended_at IS NOT NULL AND s.archived=0 "
+                "AND EXISTS (SELECT 1 FROM cli_chat_config AS c WHERE c.session_id=s.id) "
+                "AND NOT EXISTS (SELECT 1 FROM messages AS m WHERE m.session_id=s.id) "
+                "AND NOT EXISTS (SELECT 1 FROM runs AS r "
+                "JOIN run_events AS e ON e.run_id=r.id "
+                "WHERE e.event_type='run.queued' "
+                "AND json_extract(e.payload,'$.hermes_session_id')=s.id "
+                "AND r.state NOT IN ('completed','failed','cancelled','blocked','paused'))"
+            )
+            return result.rowcount
+
     def search_session_summaries(
         self,
         query: str,

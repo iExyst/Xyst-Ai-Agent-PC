@@ -11211,6 +11211,8 @@ def create_app(
                 "native_session_list": True,
                 "native_session_search": True,
                 "native_session_stats": True,
+                "native_session_empty_count": True,
+                "native_session_empty_delete": True,
                 "native_session_latest_descendant": True,
                 "native_session_get": True,
                 "native_session_delete": True,
@@ -11250,6 +11252,12 @@ def create_app(
                 "sessions_list": ApiCapabilityEndpoint(method="GET", path="/api/sessions"),
                 "sessions_search": ApiCapabilityEndpoint(method="GET", path="/api/sessions/search"),
                 "sessions_stats": ApiCapabilityEndpoint(method="GET", path="/api/sessions/stats"),
+                "sessions_empty_count": ApiCapabilityEndpoint(
+                    method="GET", path="/api/sessions/empty/count"
+                ),
+                "sessions_empty_delete": ApiCapabilityEndpoint(
+                    method="DELETE", path="/api/sessions/empty"
+                ),
                 "session_latest_descendant": ApiCapabilityEndpoint(
                     method="GET", path="/api/sessions/{session_id}/latest-descendant"
                 ),
@@ -11483,6 +11491,15 @@ def create_app(
     @app.get("/api/sessions/stats", response_model=dict[str, Any])
     async def get_hermes_session_stats(_: None = Depends(authenticate)) -> dict[str, Any]:
         return cli_chat_store.get_session_stats()
+
+    @app.get("/api/sessions/empty/count", response_model=dict[str, int])
+    async def count_empty_hermes_sessions(_: None = Depends(authenticate)) -> dict[str, int]:
+        return {"count": cli_chat_store.count_empty_ended_sessions()}
+
+    @app.delete("/api/sessions/empty", response_model=dict[str, Any])
+    async def delete_empty_hermes_sessions(_: None = Depends(authenticate)) -> dict[str, Any]:
+        deleted = cli_chat_store.delete_empty_ended_sessions()
+        return {"ok": True, "deleted": deleted}
 
     @app.get("/api/sessions/{session_id}/latest-descendant", response_model=dict[str, Any])
     async def get_hermes_session_latest_descendant(

@@ -11613,6 +11613,58 @@
         "summary": "Create Hermes Session"
       }
     },
+    "/api/sessions/empty": {
+      "delete": {
+        "operationId": "delete_empty_hermes_sessions_api_sessions_empty_delete",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Delete Empty Hermes Sessions Api Sessions Empty Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Empty Hermes Sessions"
+      }
+    },
+    "/api/sessions/empty/count": {
+      "get": {
+        "operationId": "count_empty_hermes_sessions_api_sessions_empty_count_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "integer"
+                  },
+                  "title": "Response Count Empty Hermes Sessions Api Sessions Empty Count Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Count Empty Hermes Sessions"
+      }
+    },
     "/api/sessions/search": {
       "get": {
         "operationId": "search_hermes_sessions_api_sessions_search_get",
