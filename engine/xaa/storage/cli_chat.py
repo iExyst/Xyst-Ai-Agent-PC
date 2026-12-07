@@ -451,6 +451,71 @@ class CLIChatStore:
             },
         }
 
+    def get_session_messages_around(
+        self,
+        session_id: str,
+        *,
+        row_id: int,
+        limit: int,
+    ) -> dict[str, Any] | None:
+        """Read a bounded transcript page starting at a saved user-message cursor."""
+        self.validate_id(session_id)
+        if row_id < 1 or not 1 <= limit <= 120:
+            raise ValueError("Timeline jump row_id must be positive and limit must be 1–120.")
+        with self.runs.connection() as connection:
+            owned = connection.execute(
+                "SELECT 1 FROM sessions AS s JOIN cli_chat_config AS c ON c.session_id=s.id "
+                "WHERE s.id=? AND s.channel='cli' AND s.account_id='local-user'",
+                (session_id,),
+            ).fetchone()
+            if owned is None:
+                return None
+            anchor = connection.execute(
+                "SELECT 1 FROM messages WHERE session_id=? AND sequence=? AND role='user'",
+                (session_id, row_id),
+            ).fetchone()
+            if anchor is None:
+                return None
+            total = int(
+                connection.execute(
+                    "SELECT COUNT(*) FROM messages WHERE session_id=?", (session_id,)
+                ).fetchone()[0]
+            )
+            offset = int(
+                connection.execute(
+                    "SELECT COUNT(*) FROM messages WHERE session_id=? AND sequence<?",
+                    (session_id, row_id),
+                ).fetchone()[0]
+            )
+            rows = connection.execute(
+                "SELECT id,session_id,role,content,created_at,sequence FROM messages "
+                "WHERE session_id=? AND sequence>=? ORDER BY sequence LIMIT ?",
+                (session_id, row_id, limit),
+            ).fetchall()
+        messages = [
+            {
+                "id": row["id"],
+                "session_id": row["session_id"],
+                "role": row["role"],
+                "content": row["content"],
+                "timestamp": row["created_at"],
+            }
+            for row in rows
+        ]
+        return {
+            "messages": messages,
+            "pagination": {
+                "row_id": row_id,
+                "limit": limit,
+                "returned": len(messages),
+                "order": "oldest",
+                "offset": offset,
+                "total": total,
+                "has_older": offset > 0,
+                "has_newer": offset + len(messages) < total,
+            },
+        }
+
     def iter_session_export_messages(self, session_id: str) -> Iterator[dict[str, Any]]:
         """Yield an owned text transcript in bounded batches for JSON export."""
         self.validate_id(session_id)

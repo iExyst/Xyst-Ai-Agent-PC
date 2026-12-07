@@ -11226,6 +11226,7 @@ def create_app(
                 "native_session_sidebar_metadata_update": True,
                 "native_session_messages": True,
                 "native_session_timeline": True,
+                "native_session_messages_around": True,
                 "native_session_export": True,
                 "provider_hosted_files": False,
                 "realtime_voice": False,
@@ -11282,6 +11283,9 @@ def create_app(
                 ),
                 "session_timeline": ApiCapabilityEndpoint(
                     method="GET", path="/api/sessions/{session_id}/timeline"
+                ),
+                "session_messages_around": ApiCapabilityEndpoint(
+                    method="GET", path="/api/sessions/{session_id}/messages/around"
                 ),
                 "session_export": ApiCapabilityEndpoint(
                     method="GET", path="/api/sessions/{session_id}/export"
@@ -11599,6 +11603,23 @@ def create_app(
         if timeline is None:
             raise HTTPException(status_code=404, detail="Session not found.")
         return {"session_id": session_id, **timeline}
+
+    @app.get("/api/sessions/{session_id}/messages/around", response_model=dict[str, Any])
+    async def get_hermes_session_messages_around(
+        session_id: str,
+        row_id: int = Query(ge=1),
+        limit: int = Query(default=120, ge=1, le=120),
+        _: None = Depends(authenticate),
+    ) -> dict[str, Any]:
+        try:
+            page = cli_chat_store.get_session_messages_around(
+                session_id, row_id=row_id, limit=limit
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if page is None:
+            raise HTTPException(status_code=404, detail="Prompt not found.")
+        return {"session_id": session_id, **page}
 
     @app.get("/api/sessions/{session_id}/export")
     async def export_hermes_session(

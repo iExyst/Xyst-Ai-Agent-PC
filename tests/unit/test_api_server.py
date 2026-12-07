@@ -2843,6 +2843,7 @@ def test_hermes_session_message_history_is_bounded_and_paginated(workspace_tmp_p
         capabilities = client.get("/v1/capabilities", headers=HEADERS).json()
         assert capabilities["features"]["native_session_messages"] is True
         assert capabilities["features"]["native_session_timeline"] is True
+        assert capabilities["features"]["native_session_messages_around"] is True
         assert capabilities["endpoints"]["session_messages"] == {
             "method": "GET",
             "path": "/api/sessions/{session_id}/messages",
@@ -2852,7 +2853,13 @@ def test_hermes_session_message_history_is_bounded_and_paginated(workspace_tmp_p
             "method": "GET",
             "path": "/api/sessions/{session_id}/timeline",
         }
+        around_path = "/api/sessions/history-session/messages/around"
+        assert capabilities["endpoints"]["session_messages_around"] == {
+            "method": "GET",
+            "path": "/api/sessions/{session_id}/messages/around",
+        }
         assert client.get(timeline_path).status_code == 401
+        assert client.get(f"{around_path}?row_id=1").status_code == 401
         assert client.get(timeline_path, headers=HEADERS).status_code == 404
         assert capabilities["features"]["native_session_export"] is True
         assert capabilities["endpoints"]["session_export"] == {
@@ -2933,9 +2940,43 @@ def test_hermes_session_message_history_is_bounded_and_paginated(workspace_tmp_p
         assert [entry["preview"] for entry in next_timeline_page["entries"]] == ["second request"]
         assert next_timeline_page["pagination"]["has_more"] is False
         assert next_timeline_page["pagination"]["next_cursor"] is None
+        around_page = client.get(f"{around_path}?row_id=3&limit=2", headers=HEADERS)
+        assert around_page.status_code == 200
+        assert around_page.json() == {
+            "session_id": "history-session",
+            "messages": [
+                {
+                    "id": "history-3",
+                    "session_id": "history-session",
+                    "role": "user",
+                    "content": "second request",
+                    "timestamp": "2026-12-06T12:00:03+00:00",
+                },
+                {
+                    "id": "history-4",
+                    "session_id": "history-session",
+                    "role": "assistant",
+                    "content": "second answer",
+                    "timestamp": "2026-12-06T12:00:04+00:00",
+                },
+            ],
+            "pagination": {
+                "row_id": 3,
+                "limit": 2,
+                "returned": 2,
+                "order": "oldest",
+                "offset": 2,
+                "total": 4,
+                "has_older": True,
+                "has_newer": False,
+            },
+        }
+        assert client.get(f"{around_path}?row_id=2", headers=HEADERS).status_code == 404
+        assert client.get(f"{around_path}?row_id=99", headers=HEADERS).status_code == 404
         assert client.get(f"{path}?limit=-1", headers=HEADERS).status_code == 400
         assert client.get(f"{path}?order=random", headers=HEADERS).status_code == 400
         assert client.get(f"{timeline_path}?limit=501", headers=HEADERS).status_code == 422
+        assert client.get(f"{around_path}?row_id=1&limit=121", headers=HEADERS).status_code == 422
         export_path = "/api/sessions/history-session/export"
         assert client.get(export_path).status_code == 401
         exported = client.get(export_path, headers=HEADERS)
