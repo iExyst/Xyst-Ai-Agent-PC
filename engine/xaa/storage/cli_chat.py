@@ -135,6 +135,7 @@ class CLIChatStore:
         sources: list[str] | None = None,
         exclude_sources: list[str] | None = None,
         cwd_prefix: str | None = None,
+        full: bool = False,
         include_hidden: bool = False,
         archived: str = "exclude",
         min_messages: int = 0,
@@ -191,11 +192,12 @@ class CLIChatStore:
             filters.append("s.hidden=0")
         parameters.extend((limit, offset))
         order_column = "s.created_at" if order == "created" else "s.updated_at"
+        full_columns = "c.workspace,c.mode," if full else ""
         with self.runs.connection() as connection:
             rows = connection.execute(
                 "SELECT s.id AS session_id,s.parent_session_id,s.ended_at,s.end_reason,"
                 "s.pinned,s.archived,s.hidden,s.unread,"
-                "s.title,c.model,s.updated_at, "
+                "s.title,c.model," + full_columns + "s.updated_at, "
                 "(SELECT COUNT(*) FROM messages AS m WHERE m.session_id=s.id) AS message_count, "
                 "(SELECT content FROM messages AS m WHERE m.session_id=s.id "
                 "ORDER BY sequence DESC LIMIT 1) AS preview "

@@ -7362,6 +7362,7 @@ export interface operations {
                 sources?: string | null;
                 exclude_sources?: string | null;
                 cwd_prefix?: string | null;
+                full?: boolean;
                 include_hidden?: boolean;
                 archived?: string;
                 min_messages?: number;

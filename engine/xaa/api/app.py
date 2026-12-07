@@ -11310,6 +11310,9 @@ def create_app(
         end_reason = record.get("end_reason")
         if isinstance(end_reason, str):
             summary["end_reason"] = end_reason
+        if "workspace" in record and "mode" in record:
+            summary["workspace"] = record["workspace"]
+            summary["mode"] = record["mode"]
         return summary
 
     @app.post("/api/sessions", response_model=dict[str, Any], status_code=201)
@@ -11382,6 +11385,7 @@ def create_app(
         sources: str | None = Query(default=None, max_length=500),
         exclude_sources: str | None = Query(default=None, max_length=500),
         cwd_prefix: str | None = Query(default=None, max_length=2_048),
+        full: bool = False,
         include_hidden: bool = False,
         archived: str = "exclude",
         min_messages: int = Query(default=0, ge=0),
@@ -11410,6 +11414,7 @@ def create_app(
             if exclude_sources is not None
             else None,
             cwd_prefix=cwd_prefix.strip() if cwd_prefix is not None else None,
+            full=full,
             include_hidden=include_hidden,
             archived=archived,
             min_messages=min_messages,

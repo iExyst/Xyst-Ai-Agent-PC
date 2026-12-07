@@ -11488,6 +11488,16 @@
           },
           {
             "in": "query",
+            "name": "full",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Full",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
             "name": "include_hidden",
             "required": false,
             "schema": {
