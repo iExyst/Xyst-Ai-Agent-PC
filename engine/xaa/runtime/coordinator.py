@@ -341,12 +341,22 @@ class Coordinator:
     def _resume_history(
         self, run_id: str, token: str, recovered_commands: list[str]
     ) -> list[dict[str, Any]] | None:
-        for event in reversed(self.store.list_events(run_id)):
+        events = self.store.list_events(run_id)
+        for index in range(len(events) - 1, -1, -1):
+            event = events[index]
             if event["event_type"] != "model.message":
                 continue
             message = event["payload"]["message"]
             content = message.get("content")
-            if not message.get("tool_calls") and not (isinstance(content, str) and content.strip()):
+            repair_was_requested_after = any(
+                later["event_type"] in {"model.answer_requested", "model.response_requested"}
+                for later in events[index + 1 :]
+            )
+            if (
+                not message.get("tool_calls")
+                and not (isinstance(content, str) and content.strip())
+                and not repair_was_requested_after
+            ):
                 self.store.transition(
                     run_id,
                     RunState.BLOCKED,
@@ -2821,8 +2831,6 @@ class Coordinator:
                 content = message.get("content")
                 if message.get("tool_calls") or (isinstance(content, str) and content.strip()):
                     pending = False
-                else:
-                    pending = True
         return pending
 
     def _request_model_response(
