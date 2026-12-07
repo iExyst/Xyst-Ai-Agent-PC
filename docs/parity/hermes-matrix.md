@@ -1,6 +1,6 @@
 ## Return the supported Hermes full session row fields (2026-12-06)
 
-The authenticated session list accepts `full=true` and includes X.A.A.'s saved `workspace` and `mode`; a workspace may be null. Default list summaries do not change. Hermes `system_prompt` and `model_config` remain unsupported because X.A.A. does not persist them. The API/CLI regression suite passes locally (**97 tests**); Ruff, strict Pyright, OpenAPI/type generation, desktop typecheck, 22 client tests, and format checks pass. Exact-head Windows source acceptance is pending. Session-list full-row parity remains partial.
+The authenticated session list accepts `full=true` and includes X.A.A.'s saved `workspace` and `mode`; a workspace may be null. Default list summaries do not change. Hermes `system_prompt` and `model_config` remain unsupported because X.A.A. does not persist them. The API/CLI regression suite passes locally (**97 tests**); Ruff, strict Pyright, OpenAPI/type generation, desktop typecheck, 22 client tests, and format checks pass. Exact-head Windows source acceptance [47723727598](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47723727598) passed on `a8b32ca5`: **2,150 passed, 51 skipped in 754.05 seconds**, including desktop/browser, A2A, and recovery checks; reports are preserved in [`.acceptance/hosted-source-47723727598/`](../../.acceptance/hosted-source-47723727598/). Session-list full-row parity remains partial.
 
 ## Filter Hermes session lists by workspace path (2026-12-06)
 
