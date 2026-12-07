@@ -3039,6 +3039,37 @@ def test_hermes_session_fork_copies_a_local_transcript_independently(
                         f"2026-12-06T12:00:0{sequence}+00:00",
                     ),
                 )
+            connection.execute(
+                "UPDATE messages SET protocol_data=? WHERE id='fork-source-2'",
+                (
+                    json.dumps(
+                        {
+                            "messages": [
+                                {
+                                    "role": "assistant",
+                                    "content": None,
+                                    "tool_calls": [
+                                        {
+                                            "id": "fork-call-1",
+                                            "type": "function",
+                                            "function": {
+                                                "name": "workspace.list_files",
+                                                "arguments": "{}",
+                                            },
+                                        }
+                                    ],
+                                },
+                                {
+                                    "role": "tool",
+                                    "tool_call_id": "fork-call-1",
+                                    "content": '{"items":[]}',
+                                },
+                                {"role": "assistant", "content": "first answer"},
+                            ]
+                        }
+                    ),
+                ),
+            )
 
         fork = client.post(
             fork_path,
@@ -3052,6 +3083,22 @@ def test_hermes_session_fork_copies_a_local_transcript_independently(
         assert fork.json()["session"]["model"] == "fixture/model"
         assert fork.json()["session"]["title"] == "Independent branch"
         assert fork.json()["session"]["message_count"] == 2
+        assert CLIChatStore(store).get_protocol_history("child-session") == [
+            {"role": "user", "content": "first request"},
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {
+                        "id": "fork-call-1",
+                        "type": "function",
+                        "function": {"name": "workspace.list_files", "arguments": "{}"},
+                    }
+                ],
+            },
+            {"role": "tool", "tool_call_id": "fork-call-1", "content": '{"items":[]}'},
+            {"role": "assistant", "content": "first answer"},
+        ]
         source_descendant = client.get(
             "/api/sessions/source-session/latest-descendant", headers=HEADERS
         ).json()
@@ -3278,6 +3325,65 @@ def test_hermes_session_tool_call_history_is_bounded_and_excludes_internal_tools
             ).status_code
             == 422
         )
+
+
+def test_hermes_session_export_includes_saved_tool_protocol_messages(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-hermes-session-protocol-export.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    protocol = [
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": "export-call-1",
+                    "type": "function",
+                    "function": {"name": "workspace.list_files", "arguments": "{}"},
+                }
+            ],
+        },
+        {"role": "tool", "tool_call_id": "export-call-1", "content": '{"items":[]}'},
+        {"role": "assistant", "content": "The directory is empty."},
+    ]
+    with TestClient(app) as client:
+        created = client.post(
+            "/api/sessions",
+            headers=HEADERS,
+            json={"id": "protocol-export", "model": "fixture/model"},
+        )
+        assert created.status_code == 201
+        run_id = store.create_run(
+            objective="Create a tool-assisted export fixture",
+            acceptance_criteria=[],
+            workspace=None,
+            mode="observe",
+            model="fixture/model",
+        )["id"]
+        CLIChatStore(store).append_turn(
+            "protocol-export",
+            run_id=run_id,
+            model="fixture/model",
+            workspace=None,
+            mode="observe",
+            user_message="List the directory.",
+            assistant_message="The directory is empty.",
+            protocol_messages=protocol,
+        )
+
+        exported = client.get("/api/sessions/protocol-export/export", headers=HEADERS)
+        assert exported.status_code == 200
+        messages = exported.json()["messages"]
+        assert [message["role"] for message in messages] == [
+            "user",
+            "assistant",
+            "tool",
+            "assistant",
+        ]
+        assert messages[1]["tool_calls"] == protocol[0]["tool_calls"]
+        assert messages[2]["tool_call_id"] == "export-call-1"
+        assert messages[3]["content"] == "The directory is empty."
 
 
 def test_saved_session_protocol_omits_internal_tool_calls_and_results(

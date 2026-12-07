@@ -741,12 +741,37 @@ class CLIChatStore:
             if exists is None:
                 return
             cursor = connection.execute(
-                "SELECT id,session_id,role,content,created_at FROM messages "
+                "SELECT id,session_id,role,content,created_at,protocol_data FROM messages "
                 "WHERE session_id=? ORDER BY sequence",
                 (session_id,),
             )
             while rows := cursor.fetchmany(500):
                 for row in rows:
+                    protocol: Any = None
+                    if row["protocol_data"]:
+                        try:
+                            saved: Any = json.loads(row["protocol_data"])
+                        except (TypeError, json.JSONDecodeError):
+                            saved = None
+                        protocol = (
+                            cast(dict[str, Any], saved).get("messages")
+                            if isinstance(saved, dict)
+                            else None
+                        )
+                    if row["role"] == "assistant" and isinstance(protocol, list) and protocol:
+                        for index, raw_message in enumerate(cast(list[Any], protocol), start=1):
+                            if not isinstance(raw_message, dict):
+                                continue
+                            protocol_message = cast(dict[str, Any], raw_message)
+                            if protocol_message.get("role") not in {"assistant", "tool"}:
+                                continue
+                            yield {
+                                **protocol_message,
+                                "id": f"{row['id']}:protocol-{index}",
+                                "session_id": row["session_id"],
+                                "timestamp": row["created_at"],
+                            }
+                        continue
                     yield {
                         "id": row["id"],
                         "session_id": row["session_id"],
@@ -985,8 +1010,8 @@ class CLIChatStore:
                 (fork_id, source["model"], source["workspace"], source["mode"]),
             )
             connection.execute(
-                "INSERT INTO messages(id,session_id,run_id,sequence,role,content,created_at) "
-                "SELECT lower(hex(randomblob(16))),?,NULL,sequence,role,content,created_at "
+                "INSERT INTO messages(id,session_id,run_id,sequence,role,content,created_at,protocol_data) "
+                "SELECT lower(hex(randomblob(16))),?,NULL,sequence,role,content,created_at,protocol_data "
                 "FROM messages WHERE session_id=? ORDER BY sequence",
                 (fork_id, session_id),
             )
@@ -1693,8 +1718,8 @@ class CLIChatStore:
                 (fork_id, model, workspace, mode),
             )
             connection.execute(
-                "INSERT INTO messages(id,session_id,run_id,sequence,role,content,created_at) "
-                "SELECT lower(hex(randomblob(16))),?,run_id,sequence,role,content,created_at "
+                "INSERT INTO messages(id,session_id,run_id,sequence,role,content,created_at,protocol_data) "
+                "SELECT lower(hex(randomblob(16))),?,run_id,sequence,role,content,created_at,protocol_data "
                 "FROM messages WHERE session_id=? ORDER BY sequence",
                 (fork_id, session_id),
             )
