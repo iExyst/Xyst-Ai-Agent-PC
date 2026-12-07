@@ -24,7 +24,7 @@ from xaa.runtime.states import ALLOWED_TRANSITIONS, RunState
 from xaa.storage.artifact_names import safe_upload_filename
 from xaa.storage.conversation_index import install_cli_session_index, install_index
 
-DATABASE_SCHEMA_VERSION = 63
+DATABASE_SCHEMA_VERSION = 64
 
 
 def _is_normalized_relative_workspace_path(path: str) -> bool:
@@ -451,6 +451,20 @@ class RunStore:
                     created_at TEXT NOT NULL,
                     UNIQUE(session_id, sequence)
                 );
+                CREATE TABLE IF NOT EXISTS session_message_archive (
+                    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                    sequence INTEGER NOT NULL,
+                    id TEXT NOT NULL,
+                    run_id TEXT REFERENCES runs(id) ON DELETE SET NULL,
+                    role TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    protocol_data TEXT,
+                    created_at TEXT NOT NULL,
+                    archived_at TEXT NOT NULL,
+                    PRIMARY KEY(session_id, sequence)
+                );
+                CREATE INDEX IF NOT EXISTS session_message_archive_order
+                    ON session_message_archive(session_id, sequence);
                 CREATE TABLE IF NOT EXISTS cli_chat_config (
                     session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
                     model TEXT NOT NULL,
@@ -1379,6 +1393,30 @@ class RunStore:
                 AFTER DELETE ON messages
                 BEGIN
                     UPDATE sessions SET runtime_revision=runtime_revision+1 WHERE id=OLD.session_id;
+                END""",
+                """CREATE TRIGGER IF NOT EXISTS session_message_archive_revision_insert
+                AFTER INSERT ON session_message_archive
+                BEGIN
+                    UPDATE sessions SET runtime_revision=runtime_revision+1
+                    WHERE id=NEW.session_id;
+                END""",
+                """CREATE TRIGGER IF NOT EXISTS session_message_archive_revision_update
+                AFTER UPDATE ON session_message_archive
+                WHEN NEW.session_id IS NOT OLD.session_id OR NEW.sequence IS NOT OLD.sequence OR
+                     NEW.id IS NOT OLD.id OR NEW.run_id IS NOT OLD.run_id OR
+                     NEW.role IS NOT OLD.role OR NEW.content IS NOT OLD.content OR
+                     NEW.protocol_data IS NOT OLD.protocol_data OR NEW.created_at IS NOT OLD.created_at
+                BEGIN
+                    UPDATE sessions SET runtime_revision=runtime_revision+1
+                    WHERE id=OLD.session_id;
+                    UPDATE sessions SET runtime_revision=runtime_revision+1
+                    WHERE id=NEW.session_id AND NEW.session_id IS NOT OLD.session_id;
+                END""",
+                """CREATE TRIGGER IF NOT EXISTS session_message_archive_revision_delete
+                AFTER DELETE ON session_message_archive
+                BEGIN
+                    UPDATE sessions SET runtime_revision=runtime_revision+1
+                    WHERE id=OLD.session_id;
                 END""",
             ):
                 connection.execute(trigger)

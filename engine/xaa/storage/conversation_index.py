@@ -89,10 +89,33 @@ def install_cli_session_index(connection: sqlite3.Connection) -> None:
         AFTER DELETE ON messages BEGIN
             DELETE FROM cli_session_fts WHERE rowid=old.rowid;
         END""",
+        """CREATE TRIGGER IF NOT EXISTS cli_session_archive_insert
+        AFTER INSERT ON session_message_archive
+        WHEN new.role IN ('user','assistant') AND EXISTS (
+            SELECT 1 FROM sessions AS s JOIN cli_chat_config AS c ON c.session_id=s.id
+            WHERE s.id=new.session_id AND s.channel='cli' AND s.account_id='local-user'
+        ) BEGIN
+            INSERT INTO cli_session_fts(rowid,message_id,session_id,role,content)
+            VALUES(-new.rowid,new.id,new.session_id,new.role,substr(new.content,1,65536));
+        END""",
+        """CREATE TRIGGER IF NOT EXISTS cli_session_archive_update
+        AFTER UPDATE OF session_id,role,content ON session_message_archive BEGIN
+            DELETE FROM cli_session_fts WHERE message_id=old.id;
+            INSERT INTO cli_session_fts(rowid,message_id,session_id,role,content)
+            SELECT -new.rowid,new.id,new.session_id,new.role,substr(new.content,1,65536)
+            WHERE new.role IN ('user','assistant') AND EXISTS (
+                SELECT 1 FROM sessions AS s JOIN cli_chat_config AS c ON c.session_id=s.id
+                WHERE s.id=new.session_id AND s.channel='cli' AND s.account_id='local-user'
+            );
+        END""",
+        """CREATE TRIGGER IF NOT EXISTS cli_session_archive_delete
+        AFTER DELETE ON session_message_archive BEGIN
+            DELETE FROM cli_session_fts WHERE message_id=old.id;
+        END""",
     ):
         connection.execute(statement)
     row = connection.execute("SELECT version FROM cli_session_search_meta WHERE id=1").fetchone()
-    if row is not None and int(row["version"]) < 1:
+    if row is not None and int(row["version"]) < 2:
         if not connection.in_transaction:
             connection.execute("BEGIN IMMEDIATE")
         connection.execute("DELETE FROM cli_session_fts")
@@ -104,4 +127,12 @@ def install_cli_session_index(connection: sqlite3.Connection) -> None:
             "WHERE s.channel='cli' AND s.account_id='local-user' "
             "AND m.role IN ('user','assistant')"
         )
-        connection.execute("UPDATE cli_session_search_meta SET version=1 WHERE id=1")
+        connection.execute(
+            "INSERT INTO cli_session_fts(rowid,message_id,session_id,role,content) "
+            "SELECT -a.rowid,a.id,a.session_id,a.role,substr(a.content,1,65536) "
+            "FROM session_message_archive AS a JOIN sessions AS s ON s.id=a.session_id "
+            "JOIN cli_chat_config AS c ON c.session_id=s.id "
+            "WHERE s.channel='cli' AND s.account_id='local-user' "
+            "AND a.role IN ('user','assistant')"
+        )
+        connection.execute("UPDATE cli_session_search_meta SET version=2 WHERE id=1")

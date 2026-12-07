@@ -170,6 +170,67 @@ def test_cli_chat_session_persists_bounded_turns_and_rejects_config_change(works
     assert reopened.get("terminal") is None
 
 
+def test_pruned_session_messages_remain_available_as_compacted_history(workspace_tmp_path):
+    store = RunStore(workspace_tmp_path / "cli-chat-compacted-history.sqlite3")
+    chat = CLIChatStore(store)
+    for turn in range(7):
+        run_id = store.create_run(
+            objective=f"Archive turn {turn}",
+            acceptance_criteria=[],
+            workspace=None,
+            mode="observe",
+            model="local/model",
+        )["id"]
+        chat.append_turn(
+            "archive-session",
+            run_id=run_id,
+            model="local/model",
+            workspace=None,
+            mode="observe",
+            user_message=f"archived user {turn}",
+            assistant_message=f"archived answer {turn}",
+        )
+
+    active = chat.get_session_messages("archive-session", limit=500, offset=0, order="oldest")
+    assert active is not None and len(active) == 12
+    assert active[0]["content"] == "archived user 1"
+    full = chat.get_session_messages(
+        "archive-session", limit=500, offset=0, order="oldest", include_compacted=True
+    )
+    assert full is not None and len(full) == 14
+    assert full[0]["content"] == "archived user 0"
+    assert full[0]["compacted"] is True
+    assert "compacted" not in full[-1]
+
+    timeline = chat.get_session_timeline("archive-session", limit=1, after_row_id=0)
+    assert timeline is not None
+    assert timeline["entries"][0]["row_id"] == 1
+    assert timeline["entries"][0]["preview"] == "archived user 0"
+    around = chat.get_session_messages_around("archive-session", row_id=1, limit=2)
+    assert around is not None
+    assert around["messages"][0]["compacted"] is True
+    assert [item["content"] for item in around["messages"]] == [
+        "archived user 0",
+        "archived answer 0",
+    ]
+    exported = list(chat.iter_session_export_messages("archive-session"))
+    assert len(exported) == 14
+    assert exported[0]["compacted"] is True
+    assert chat.get_session_stats()["messages"] == 14
+    assert chat.search_session_summaries("archived user 0", limit=10)[0]["session_id"] == (
+        "archive-session"
+    )
+
+    child = chat.fork_session("archive-session", "archive-child")
+    assert child is not None
+    forked = chat.get_session_messages(
+        "archive-child", limit=500, offset=0, order="oldest", include_compacted=True
+    )
+    assert forked is not None and [item["content"] for item in forked] == [
+        item["content"] for item in full
+    ]
+
+
 @pytest.mark.parametrize(
     ("media_type", "source_media_type"),
     [("image/png", None), ("image/png", "image/gif"), ("image/png", "image/webp")],

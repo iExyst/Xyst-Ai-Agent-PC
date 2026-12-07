@@ -195,6 +195,9 @@ def test_schema_sixty_one_adds_session_mutation_identity_and_revision_triggers(
             "messages_runtime_revision_insert",
             "messages_runtime_revision_update",
             "messages_runtime_revision_delete",
+            "session_message_archive_revision_insert",
+            "session_message_archive_revision_update",
+            "session_message_archive_revision_delete",
         ):
             connection.execute(f"DROP TRIGGER {trigger}")
         connection.execute("ALTER TABLE sessions DROP COLUMN runtime_revision")
@@ -2071,5 +2074,46 @@ raise SystemExit('migration unexpectedly returned before the injected process ex
     assert recovered.list_events(run["id"]) == original_events
     with recovered.connection() as connection:
         assert connection.execute("PRAGMA user_version").fetchone()[0] == DATABASE_SCHEMA_VERSION
+        assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_schema_sixty_three_migration_creates_compacted_session_archive(workspace_tmp_path):
+    database = workspace_tmp_path / "schema-63-session-archive.sqlite3"
+    store = RunStore(database)
+    with store.connection() as connection:
+        connection.execute(
+            "INSERT INTO sessions(id,channel,account_id,created_at,updated_at) "
+            "VALUES('migrated-session','cli','local-user',?,?)",
+            (utc_now(), utc_now()),
+        )
+        connection.execute(
+            "INSERT INTO cli_chat_config(session_id,model,workspace,mode) "
+            "VALUES('migrated-session','local/model',NULL,'observe')"
+        )
+        connection.execute(
+            "INSERT INTO messages(id,session_id,sequence,role,content,created_at) "
+            "VALUES('migrated-message','migrated-session',1,'user','preserve this',?)",
+            (utc_now(),),
+        )
+        connection.execute("DROP TABLE session_message_archive")
+        connection.execute("PRAGMA user_version=63")
+
+    migrated = RunStore(database)
+    with migrated.connection() as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 64
+        assert (
+            connection.execute(
+                "SELECT content FROM messages WHERE id='migrated-message'"
+            ).fetchone()[0]
+            == "preserve this"
+        )
+        assert (
+            connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' "
+                "AND name='session_message_archive'"
+            ).fetchone()[0]
+            == "session_message_archive"
+        )
         assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []

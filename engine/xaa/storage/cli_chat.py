@@ -271,7 +271,9 @@ class CLIChatStore:
             parameters.append(title)
         if min_messages:
             filters.append(
-                "(SELECT COUNT(*) FROM messages AS counted WHERE counted.session_id=s.id)>=?"
+                "((SELECT COUNT(*) FROM messages AS counted WHERE counted.session_id=s.id) + "
+                "(SELECT COUNT(*) FROM session_message_archive AS archived "
+                "WHERE archived.session_id=s.id))>=?"
             )
             parameters.append(min_messages)
         if title is None or not include_hidden:
@@ -284,8 +286,12 @@ class CLIChatStore:
                 "SELECT s.id AS session_id,s.parent_session_id,s.ended_at,s.end_reason,"
                 "s.pinned,s.archived,s.hidden,s.unread,"
                 "s.title,c.model," + full_columns + "s.updated_at, "
-                "(SELECT COUNT(*) FROM messages AS m WHERE m.session_id=s.id) AS message_count, "
-                "(SELECT content FROM messages AS m WHERE m.session_id=s.id "
+                "((SELECT COUNT(*) FROM messages AS m WHERE m.session_id=s.id) + "
+                "(SELECT COUNT(*) FROM session_message_archive AS a WHERE a.session_id=s.id)) "
+                "AS message_count, "
+                "(SELECT content FROM (SELECT sequence,content FROM messages AS m "
+                "WHERE m.session_id=s.id UNION ALL SELECT sequence,content "
+                "FROM session_message_archive AS a WHERE a.session_id=s.id) "
                 "ORDER BY sequence DESC LIMIT 1) AS preview "
                 "FROM sessions AS s JOIN cli_chat_config AS c ON c.session_id=s.id "
                 "WHERE "
@@ -303,8 +309,12 @@ class CLIChatStore:
                 "SELECT s.id AS session_id,s.parent_session_id,s.ended_at,s.end_reason,"
                 "s.pinned,s.archived,s.hidden,s.unread,"
                 "s.title,c.model,s.updated_at, "
-                "(SELECT COUNT(*) FROM messages AS m WHERE m.session_id=s.id) AS message_count, "
-                "(SELECT content FROM messages AS m WHERE m.session_id=s.id "
+                "((SELECT COUNT(*) FROM messages AS m WHERE m.session_id=s.id) + "
+                "(SELECT COUNT(*) FROM session_message_archive AS a WHERE a.session_id=s.id)) "
+                "AS message_count, "
+                "(SELECT content FROM (SELECT sequence,content FROM messages AS m "
+                "WHERE m.session_id=s.id UNION ALL SELECT sequence,content "
+                "FROM session_message_archive AS a WHERE a.session_id=s.id) "
                 "ORDER BY sequence DESC LIMIT 1) AS preview "
                 "FROM sessions AS s JOIN cli_chat_config AS c ON c.session_id=s.id "
                 "WHERE s.id=? AND s.channel='cli' AND s.account_id='local-user'",
@@ -347,8 +357,11 @@ class CLIChatStore:
                 "SELECT COUNT(*) AS total, "
                 "SUM(CASE WHEN s.archived=0 THEN 1 ELSE 0 END) AS active_store, "
                 "SUM(CASE WHEN s.archived=1 THEN 1 ELSE 0 END) AS archived, "
-                "(SELECT COUNT(*) FROM messages AS m JOIN sessions AS owned ON owned.id=m.session_id "
-                "WHERE owned.channel='cli' AND owned.account_id='local-user') AS messages "
+                "((SELECT COUNT(*) FROM messages AS m JOIN sessions AS owned ON owned.id=m.session_id "
+                "WHERE owned.channel='cli' AND owned.account_id='local-user') + "
+                "(SELECT COUNT(*) FROM session_message_archive AS a "
+                "JOIN sessions AS owned ON owned.id=a.session_id "
+                "WHERE owned.channel='cli' AND owned.account_id='local-user')) AS messages "
                 "FROM sessions AS s JOIN cli_chat_config AS c ON c.session_id=s.id "
                 "WHERE s.channel='cli' AND s.account_id='local-user'"
             ).fetchone()
@@ -369,6 +382,7 @@ class CLIChatStore:
                 "WHERE s.channel='cli' AND s.account_id='local-user' "
                 "AND s.ended_at IS NOT NULL AND s.archived=0 "
                 "AND NOT EXISTS (SELECT 1 FROM messages AS m WHERE m.session_id=s.id) "
+                "AND NOT EXISTS (SELECT 1 FROM session_message_archive AS a WHERE a.session_id=s.id) "
                 "AND NOT EXISTS (SELECT 1 FROM runs AS r "
                 "JOIN run_events AS e ON e.run_id=r.id "
                 "WHERE e.event_type='run.queued' "
@@ -387,6 +401,7 @@ class CLIChatStore:
                 "AND s.ended_at IS NOT NULL AND s.archived=0 "
                 "AND EXISTS (SELECT 1 FROM cli_chat_config AS c WHERE c.session_id=s.id) "
                 "AND NOT EXISTS (SELECT 1 FROM messages AS m WHERE m.session_id=s.id) "
+                "AND NOT EXISTS (SELECT 1 FROM session_message_archive AS a WHERE a.session_id=s.id) "
                 "AND NOT EXISTS (SELECT 1 FROM runs AS r "
                 "JOIN run_events AS e ON e.run_id=r.id "
                 "WHERE e.event_type='run.queued' "
@@ -423,9 +438,12 @@ class CLIChatStore:
         summary_columns = (
             "s.id AS session_id,s.parent_session_id,s.created_at,s.updated_at,"
             "s.ended_at,s.end_reason,s.archived,s.pinned,s.hidden,s.unread,s.title,c.model,"
-            "(SELECT COUNT(*) FROM messages AS count_m WHERE count_m.session_id=s.id) "
-            "AS message_count,(SELECT content FROM messages AS preview_m "
-            "WHERE preview_m.session_id=s.id ORDER BY sequence DESC LIMIT 1) AS preview "
+            "((SELECT COUNT(*) FROM messages AS count_m WHERE count_m.session_id=s.id) + "
+            "(SELECT COUNT(*) FROM session_message_archive AS count_a WHERE count_a.session_id=s.id)) "
+            "AS message_count,(SELECT content FROM (SELECT sequence,content FROM messages AS preview_m "
+            "WHERE preview_m.session_id=s.id UNION ALL SELECT sequence,content "
+            "FROM session_message_archive AS preview_a WHERE preview_a.session_id=s.id) "
+            "ORDER BY sequence DESC LIMIT 1) AS preview "
         )
         with self.runs.connection() as connection:
             metadata = connection.execute(
@@ -446,18 +464,19 @@ class CLIChatStore:
 
             if len(results) < limit and fts_query:
                 matches = connection.execute(
-                    "SELECT "
-                    + summary_columns.replace(
-                        "(SELECT content FROM messages AS preview_m "
-                        "WHERE preview_m.session_id=s.id ORDER BY sequence DESC LIMIT 1) AS preview ",
-                        "matched.content AS search_snippet,matched.role AS search_role ",
-                    )
-                    + "FROM (SELECT session_id,MAX(sequence) AS sequence FROM ("
-                    "SELECT f.session_id,m.sequence FROM cli_session_fts AS f "
-                    "JOIN messages AS m ON m.id=f.message_id "
-                    "WHERE cli_session_fts MATCH ? GROUP BY f.session_id,m.sequence) "
-                    "GROUP BY session_id) AS hit "
-                    "JOIN messages AS m ON m.session_id=hit.session_id "
+                    "WITH all_messages AS ("
+                    "SELECT id,session_id,sequence FROM messages UNION ALL "
+                    "SELECT id,session_id,sequence FROM session_message_archive), "
+                    "hit AS (SELECT m.session_id,MAX(m.sequence) AS sequence "
+                    "FROM cli_session_fts AS f JOIN all_messages AS m ON m.id=f.message_id "
+                    "WHERE cli_session_fts MATCH ? GROUP BY m.session_id) "
+                    "SELECT s.id AS session_id,s.parent_session_id,s.created_at,s.updated_at,"
+                    "s.ended_at,s.end_reason,s.archived,s.pinned,s.hidden,s.unread,s.title,c.model,"
+                    "((SELECT COUNT(*) FROM messages AS count_m WHERE count_m.session_id=s.id) + "
+                    "(SELECT COUNT(*) FROM session_message_archive AS count_a "
+                    "WHERE count_a.session_id=s.id)) AS message_count,"
+                    "matched.content AS search_snippet,matched.role AS search_role "
+                    "FROM hit JOIN all_messages AS m ON m.session_id=hit.session_id "
                     "AND m.sequence=hit.sequence JOIN sessions AS s ON s.id=m.session_id "
                     "JOIN cli_chat_config AS c ON c.session_id=s.id "
                     "JOIN cli_session_fts AS matched ON matched.message_id=m.id "
@@ -507,6 +526,7 @@ class CLIChatStore:
         limit: int,
         offset: int,
         order: Literal["oldest", "latest"],
+        include_compacted: bool = False,
     ) -> list[dict[str, Any]] | None:
         """Return one chronologically ordered page of messages from an owned CLI session."""
         self.validate_id(session_id)
@@ -523,11 +543,22 @@ class CLIChatStore:
             ).fetchone()
             if owned is None:
                 return None
-            rows = connection.execute(
-                "SELECT id,session_id,role,content,created_at,sequence FROM messages "
-                f"WHERE session_id=? ORDER BY sequence {direction} LIMIT ? OFFSET ?",
-                (session_id, limit, offset),
-            ).fetchall()
+            if include_compacted:
+                rows = connection.execute(
+                    "SELECT id,session_id,role,content,created_at,sequence,1 AS compacted "
+                    "FROM session_message_archive WHERE session_id=? UNION ALL "
+                    "SELECT id,session_id,role,content,created_at,sequence,0 AS compacted "
+                    "FROM messages WHERE session_id=? "
+                    f"ORDER BY sequence {direction} LIMIT ? OFFSET ?",
+                    (session_id, session_id, limit, offset),
+                ).fetchall()
+            else:
+                rows = connection.execute(
+                    "SELECT id,session_id,role,content,created_at,sequence,0 AS compacted "
+                    "FROM messages "
+                    f"WHERE session_id=? ORDER BY sequence {direction} LIMIT ? OFFSET ?",
+                    (session_id, limit, offset),
+                ).fetchall()
         records = [dict(row) for row in rows]
         if order == "latest":
             records.reverse()
@@ -538,6 +569,7 @@ class CLIChatStore:
                 "role": record["role"],
                 "content": record["content"],
                 "timestamp": record["created_at"],
+                **({"compacted": True} if record["compacted"] else {}),
             }
             for record in records
         ]
@@ -615,9 +647,8 @@ class CLIChatStore:
     ) -> dict[str, Any] | None:
         """Return bounded user-message previews for a locally owned chat session.
 
-        X.A.A. has no compressed prompt-lineage records, so ``sequence`` is the
-        stable cursor for its plain saved transcript and each non-empty user
-        message is one timeline entry.
+        ``sequence`` is the stable cursor across retained and compacted local
+        messages; each non-empty user message is one timeline entry.
         """
         self.validate_id(session_id)
         if not 1 <= limit <= 500 or after_row_id < 0:
@@ -632,16 +663,23 @@ class CLIChatStore:
                 return None
             total = int(
                 connection.execute(
-                    "SELECT COUNT(*) FROM messages WHERE session_id=? AND role='user' "
-                    "AND trim(content)<>''",
-                    (session_id,),
+                    "SELECT COUNT(*) FROM ("
+                    "SELECT sequence FROM session_message_archive WHERE session_id=? "
+                    "AND role='user' AND trim(content)<>'' UNION ALL "
+                    "SELECT sequence FROM messages WHERE session_id=? AND role='user' "
+                    "AND trim(content)<>'' )",
+                    (session_id, session_id),
                 ).fetchone()[0]
             )
             rows = connection.execute(
+                "SELECT sequence,preview,created_at FROM ("
                 "SELECT sequence,substr(content,1,500) AS preview,created_at "
-                "FROM messages WHERE session_id=? AND role='user' AND trim(content)<>'' "
-                "AND sequence>? ORDER BY sequence LIMIT ?",
-                (session_id, after_row_id, limit + 1),
+                "FROM session_message_archive WHERE session_id=? AND role='user' "
+                "AND trim(content)<>'' UNION ALL "
+                "SELECT sequence,substr(content,1,500) AS preview,created_at "
+                "FROM messages WHERE session_id=? AND role='user' AND trim(content)<>'' ) "
+                "WHERE sequence>? ORDER BY sequence LIMIT ?",
+                (session_id, session_id, after_row_id, limit + 1),
             ).fetchall()
         has_more = len(rows) > limit
         page = rows[:limit]
@@ -684,26 +722,37 @@ class CLIChatStore:
             if owned is None:
                 return None
             anchor = connection.execute(
-                "SELECT 1 FROM messages WHERE session_id=? AND sequence=? AND role='user'",
-                (session_id, row_id),
+                "SELECT 1 FROM ("
+                "SELECT sequence,role FROM session_message_archive WHERE session_id=? UNION ALL "
+                "SELECT sequence,role FROM messages WHERE session_id=? ) "
+                "WHERE sequence=? AND role='user'",
+                (session_id, session_id, row_id),
             ).fetchone()
             if anchor is None:
                 return None
             total = int(
                 connection.execute(
-                    "SELECT COUNT(*) FROM messages WHERE session_id=?", (session_id,)
+                    "SELECT SUM(n) FROM ("
+                    "SELECT COUNT(*) AS n FROM session_message_archive WHERE session_id=? UNION ALL "
+                    "SELECT COUNT(*) AS n FROM messages WHERE session_id=? )",
+                    (session_id, session_id),
                 ).fetchone()[0]
             )
             offset = int(
                 connection.execute(
-                    "SELECT COUNT(*) FROM messages WHERE session_id=? AND sequence<?",
-                    (session_id, row_id),
+                    "SELECT COUNT(*) FROM ("
+                    "SELECT sequence FROM session_message_archive WHERE session_id=? UNION ALL "
+                    "SELECT sequence FROM messages WHERE session_id=? ) WHERE sequence<?",
+                    (session_id, session_id, row_id),
                 ).fetchone()[0]
             )
             rows = connection.execute(
-                "SELECT id,session_id,role,content,created_at,sequence FROM messages "
-                "WHERE session_id=? AND sequence>=? ORDER BY sequence LIMIT ?",
-                (session_id, row_id, limit),
+                "SELECT id,session_id,role,content,created_at,sequence,compacted FROM ("
+                "SELECT id,session_id,role,content,created_at,sequence,1 AS compacted "
+                "FROM session_message_archive WHERE session_id=? UNION ALL "
+                "SELECT id,session_id,role,content,created_at,sequence,0 AS compacted "
+                "FROM messages WHERE session_id=? ) WHERE sequence>=? ORDER BY sequence LIMIT ?",
+                (session_id, session_id, row_id, limit),
             ).fetchall()
         messages = [
             {
@@ -712,6 +761,7 @@ class CLIChatStore:
                 "role": row["role"],
                 "content": row["content"],
                 "timestamp": row["created_at"],
+                **({"compacted": True} if row["compacted"] else {}),
             }
             for row in rows
         ]
@@ -741,9 +791,12 @@ class CLIChatStore:
             if exists is None:
                 return
             cursor = connection.execute(
-                "SELECT id,session_id,role,content,created_at,protocol_data FROM messages "
-                "WHERE session_id=? ORDER BY sequence",
-                (session_id,),
+                "SELECT id,session_id,role,content,created_at,protocol_data,compacted FROM ("
+                "SELECT id,session_id,role,content,created_at,protocol_data,sequence,"
+                "1 AS compacted FROM session_message_archive WHERE session_id=? UNION ALL "
+                "SELECT id,session_id,role,content,created_at,protocol_data,sequence,"
+                "0 AS compacted FROM messages WHERE session_id=? ) ORDER BY sequence",
+                (session_id, session_id),
             )
             while rows := cursor.fetchmany(500):
                 for row in rows:
@@ -770,6 +823,7 @@ class CLIChatStore:
                                 "id": f"{row['id']}:protocol-{index}",
                                 "session_id": row["session_id"],
                                 "timestamp": row["created_at"],
+                                **({"compacted": True} if row["compacted"] else {}),
                             }
                         continue
                     yield {
@@ -778,6 +832,7 @@ class CLIChatStore:
                         "role": row["role"],
                         "content": row["content"],
                         "timestamp": row["created_at"],
+                        **({"compacted": True} if row["compacted"] else {}),
                     }
 
     def ensure_session(
@@ -1014,6 +1069,13 @@ class CLIChatStore:
                 "SELECT lower(hex(randomblob(16))),?,NULL,sequence,role,content,created_at,protocol_data "
                 "FROM messages WHERE session_id=? ORDER BY sequence",
                 (fork_id, session_id),
+            )
+            connection.execute(
+                "INSERT INTO session_message_archive "
+                "(session_id,sequence,id,run_id,role,content,protocol_data,created_at,archived_at) "
+                "SELECT ?,sequence,lower(hex(randomblob(16))),NULL,role,content,protocol_data,"
+                "created_at,? FROM session_message_archive WHERE session_id=?",
+                (fork_id, now, session_id),
             )
             connection.execute(
                 "UPDATE sessions SET ended_at=?,end_reason='branched',updated_at=? WHERE id=?",
@@ -1405,9 +1467,18 @@ class CLIChatStore:
                     ),
                 ),
             )
+            prune_through = sequence + 1 - _MAX_MESSAGES
+            if prune_through > 0:
+                connection.execute(
+                    "INSERT OR IGNORE INTO session_message_archive "
+                    "(session_id,sequence,id,run_id,role,content,protocol_data,created_at,archived_at) "
+                    "SELECT session_id,sequence,id,run_id,role,content,protocol_data,created_at,? "
+                    "FROM messages WHERE session_id=? AND sequence<=?",
+                    (now, session_id, prune_through),
+                )
             connection.execute(
                 "DELETE FROM messages WHERE session_id=? AND sequence<=?",
-                (session_id, sequence + 1 - _MAX_MESSAGES),
+                (session_id, prune_through),
             )
             ordered = connection.execute(
                 "SELECT sequence,content,protocol_data FROM messages WHERE session_id=? ORDER BY sequence",
@@ -1426,10 +1497,18 @@ class CLIChatStore:
                 oldest_pair = [item["sequence"] for item in ordered[:2]]
                 if not oldest_pair:
                     break
-                connection.executemany(
-                    "DELETE FROM messages WHERE session_id=? AND sequence=?",
-                    ((session_id, item) for item in oldest_pair),
-                )
+                for archived_sequence in oldest_pair:
+                    connection.execute(
+                        "INSERT OR IGNORE INTO session_message_archive "
+                        "(session_id,sequence,id,run_id,role,content,protocol_data,created_at,archived_at) "
+                        "SELECT session_id,sequence,id,run_id,role,content,protocol_data,created_at,? "
+                        "FROM messages WHERE session_id=? AND sequence=?",
+                        (now, session_id, archived_sequence),
+                    )
+                    connection.execute(
+                        "DELETE FROM messages WHERE session_id=? AND sequence=?",
+                        (session_id, archived_sequence),
+                    )
                 ordered = connection.execute(
                     "SELECT sequence,content,protocol_data FROM messages WHERE session_id=? ORDER BY sequence",
                     (session_id,),
@@ -1536,12 +1615,16 @@ class CLIChatStore:
                 connection.execute("BEGIN IMMEDIATE")
             rows = connection.execute(
                 "SELECT s.id,s.title,s.created_at,s.updated_at,s.ended_at,s.end_reason,"
-                "s.archived,s.pinned,c.model,COUNT(m.id) AS message_count,"
-                "MAX(m.created_at) AS latest_message_at "
+                "s.archived,s.pinned,c.model,"
+                "((SELECT COUNT(*) FROM messages AS m WHERE m.session_id=s.id) + "
+                "(SELECT COUNT(*) FROM session_message_archive AS a WHERE a.session_id=s.id)) "
+                "AS message_count,"
+                "(SELECT MAX(created_at) FROM ("
+                "SELECT created_at FROM messages WHERE session_id=s.id UNION ALL "
+                "SELECT created_at FROM session_message_archive WHERE session_id=s.id)) "
+                "AS latest_message_at "
                 "FROM sessions AS s JOIN cli_chat_config AS c ON c.session_id=s.id "
-                "LEFT JOIN messages AS m ON m.session_id=s.id "
-                "WHERE s.channel='cli' AND s.account_id='local-user' "
-                "GROUP BY s.id ORDER BY s.id"
+                "WHERE s.channel='cli' AND s.account_id='local-user' ORDER BY s.id"
             )
             matches: list[dict[str, Any]] = []
             for row in rows:
@@ -1722,5 +1805,12 @@ class CLIChatStore:
                 "SELECT lower(hex(randomblob(16))),?,run_id,sequence,role,content,created_at,protocol_data "
                 "FROM messages WHERE session_id=? ORDER BY sequence",
                 (fork_id, session_id),
+            )
+            connection.execute(
+                "INSERT INTO session_message_archive "
+                "(session_id,sequence,id,run_id,role,content,protocol_data,created_at,archived_at) "
+                "SELECT ?,sequence,lower(hex(randomblob(16))),NULL,role,content,protocol_data,"
+                "created_at,? FROM session_message_archive WHERE session_id=?",
+                (fork_id, now, session_id),
             )
         return fork_id

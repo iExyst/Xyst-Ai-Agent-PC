@@ -2843,6 +2843,8 @@ def test_hermes_session_message_history_is_bounded_and_paginated(workspace_tmp_p
         assert client.get(path).status_code == 401
         capabilities = client.get("/v1/capabilities", headers=HEADERS).json()
         assert capabilities["features"]["native_session_messages"] is True
+        assert capabilities["features"]["native_session_compacted_history"] is False
+        assert capabilities["features"]["session_compacted_history_local_subset"] is True
         assert capabilities["features"]["native_session_timeline"] is True
         assert capabilities["features"]["native_session_messages_around"] is True
         assert capabilities["endpoints"]["session_messages"] == {
@@ -2990,6 +2992,29 @@ def test_hermes_session_message_history_is_bounded_and_paginated(workspace_tmp_p
             "second request",
             "second answer",
         ]
+        with store.connection() as connection:
+            connection.execute(
+                "INSERT INTO session_message_archive "
+                "(session_id,sequence,id,run_id,role,content,protocol_data,created_at,archived_at) "
+                "VALUES('history-session',0,'archived-first',NULL,'user','archived prompt',NULL,?,?)",
+                ("2026-12-06T11:59:00+00:00", "2026-12-07T12:00:00+00:00"),
+            )
+        archived_page = client.get(
+            f"{path}?limit=1&order=oldest&include_compacted=true", headers=HEADERS
+        )
+        assert archived_page.status_code == 200
+        assert archived_page.json()["data"] == [
+            {
+                "id": "archived-first",
+                "session_id": "history-session",
+                "role": "user",
+                "content": "archived prompt",
+                "timestamp": "2026-12-06T11:59:00+00:00",
+                "compacted": True,
+            }
+        ]
+        assert archived_page.json()["pagination"]["include_compacted"] is True
+        assert client.get(f"{path}?include_compacted=yes", headers=HEADERS).status_code == 400
 
 
 def test_hermes_session_fork_copies_a_local_transcript_independently(

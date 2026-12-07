@@ -11375,6 +11375,8 @@ def create_app(
                 "native_session_end_reason_update": True,
                 "native_session_sidebar_metadata_update": True,
                 "native_session_messages": True,
+                "native_session_compacted_history": False,
+                "session_compacted_history_local_subset": True,
                 "native_session_tool_call_details": False,
                 "session_tool_calls_local_subset": True,
                 "native_session_timeline": True,
@@ -11853,6 +11855,12 @@ def create_app(
         raw_limit = query.get("limit")
         raw_offset = query.get("offset", "0")
         order = query.get("order")
+        raw_include_compacted = query.get("include_compacted", "false")
+        if raw_include_compacted not in {"true", "false"}:
+            raise HTTPException(
+                status_code=400, detail="include_compacted must be 'true' or 'false'"
+            )
+        include_compacted = raw_include_compacted == "true"
         if order not in (None, "oldest", "latest"):
             raise HTTPException(status_code=400, detail="order must be one of: oldest, latest")
         try:
@@ -11871,7 +11879,11 @@ def create_app(
         limit = 500 if default_page else min(requested_limit, 500)
         try:
             messages = cli_chat_store.get_session_messages(
-                session_id, limit=limit, offset=offset, order=resolved_order
+                session_id,
+                limit=limit,
+                offset=offset,
+                order=resolved_order,
+                include_compacted=include_compacted,
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -11886,6 +11898,7 @@ def create_app(
                 "offset": offset,
                 "order": resolved_order,
                 "returned": len(messages),
+                **({"include_compacted": True} if include_compacted else {}),
             },
         }
 
