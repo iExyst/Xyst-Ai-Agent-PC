@@ -349,6 +349,7 @@ def test_session_messages_include_only_ended_compression_ancestors(workspace_tmp
     store = RunStore(workspace_tmp_path / "cli-chat-compression-ancestors.sqlite3")
     chat = CLIChatStore(store)
     for session_id, text in (
+        ("compression-grandparent", "Before first compression"),
         ("compressed-parent", "Before compression"),
         ("compression-child", "After compression"),
         ("ordinary-parent", "Fork source"),
@@ -373,14 +374,27 @@ def test_session_messages_include_only_ended_compression_ancestors(workspace_tmp
     with store.connection() as connection:
         connection.execute(
             "UPDATE sessions SET ended_at=?,end_reason='compression' WHERE id=?",
-            ("2026-01-01T00:00:00+00:00", "compressed-parent"),
+            ("2026-01-01T00:00:00+00:00", "compression-grandparent"),
+        )
+        connection.execute(
+            "UPDATE sessions SET parent_session_id=?,created_at=?,updated_at=? WHERE id=?",
+            (
+                "compression-grandparent",
+                "2026-01-01T00:00:01+00:00",
+                "2026-01-01T00:00:01+00:00",
+                "compressed-parent",
+            ),
+        )
+        connection.execute(
+            "UPDATE sessions SET ended_at=?,end_reason='compression' WHERE id=?",
+            ("2026-01-01T00:00:02+00:00", "compressed-parent"),
         )
         connection.execute(
             "UPDATE sessions SET parent_session_id=?,created_at=?,updated_at=? WHERE id=?",
             (
                 "compressed-parent",
-                "2026-01-01T00:00:01+00:00",
-                "2026-01-01T00:00:01+00:00",
+                "2026-01-01T00:00:03+00:00",
+                "2026-01-01T00:00:03+00:00",
                 "compression-child",
             ),
         )
@@ -402,6 +416,7 @@ def test_session_messages_include_only_ended_compression_ancestors(workspace_tmp
         "compression-child", limit=20, offset=0, order="oldest", include_ancestors=False
     )
     native = chat.get_session_messages("compression-child", limit=20, offset=0, order="oldest")
+    latest_page = chat.get_session_messages("compression-child", limit=2, offset=2, order="latest")
     expanded = chat.get_session_messages(
         "compression-child", limit=20, offset=0, order="oldest", include_ancestors=True
     )
@@ -413,10 +428,16 @@ def test_session_messages_include_only_ended_compression_ancestors(workspace_tmp
         "Saved: After compression",
     ]
     assert expanded is not None and [row["content"] for row in expanded] == [
+        "Before first compression",
+        "Saved: Before first compression",
         "Before compression",
         "Saved: Before compression",
         "After compression",
         "Saved: After compression",
+    ]
+    assert latest_page is not None and [row["content"] for row in latest_page] == [
+        "Before compression",
+        "Saved: Before compression",
     ]
     assert native == expanded
     assert ordinary is not None and [row["content"] for row in ordinary] == [
@@ -431,6 +452,8 @@ def test_session_messages_include_only_ended_compression_ancestors(workspace_tmp
         )
     assert response.status_code == 200
     assert [item["content"] for item in response.json()["data"]] == [
+        "Before first compression",
+        "Saved: Before first compression",
         "Before compression",
         "Saved: Before compression",
         "After compression",
