@@ -1,6 +1,6 @@
 ## Recheck live Phase 5 procedure evaluation after count-margin fix (2026-12-07)
 
-The Qwen 3.5 9B skill-evaluation acceptance matched SDK and HTTP counts for both harmless diagnostic requests (315 and 153), then failed to finish the expected `xaa_echo` result. The coordinator stopped before any procedure trial, activation, or workspace tool call; report: [`.acceptance/b484ef00-1f0a-4203-a3f6-5e203de2e66b/report.json`](../../.acceptance/b484ef00-1f0a-4203-a3f6-5e203de2e66b/report.json). This is a separate live-model diagnostic reliability gap, not the earlier count mismatch. Phase 5 skill parity remains partial.
+The Qwen 3.5 9B skill-evaluation acceptance matched SDK and HTTP counts for both harmless diagnostic requests (315 and 153), then failed to finish the expected `xaa_echo` result. The coordinator stopped before any procedure trial, activation, or workspace tool call; report: [`.acceptance/b484ef00-1f0a-4203-a2f6-5e203de2e66b/report.json`](../../.acceptance/b484ef00-1f0a-4203-a2f6-5e203de2e66b/report.json). This is a separate live-model diagnostic reliability gap, not the earlier count mismatch. Phase 5 skill parity remains partial.
 
 ## Reconcile exact-context drift and reverify live specialist conflict review (2026-12-07)
 
