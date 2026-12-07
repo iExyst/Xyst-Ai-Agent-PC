@@ -2641,6 +2641,25 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "HermesBulkDeleteSessionsRequest": {
+        "additionalProperties": false,
+        "description": "Explicit bounded list of local session IDs to delete.",
+        "properties": {
+          "ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 500,
+            "title": "Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ids"
+        ],
+        "title": "HermesBulkDeleteSessionsRequest",
+        "type": "object"
+      },
       "HermesJobCreateRequest": {
         "properties": {
           "deliver": {
@@ -11611,6 +11630,51 @@
           }
         ],
         "summary": "Create Hermes Session"
+      }
+    },
+    "/api/sessions/bulk-delete": {
+      "post": {
+        "operationId": "bulk_delete_hermes_sessions_api_sessions_bulk_delete_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HermesBulkDeleteSessionsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Bulk Delete Hermes Sessions Api Sessions Bulk Delete Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Bulk Delete Hermes Sessions"
       }
     },
     "/api/sessions/empty": {

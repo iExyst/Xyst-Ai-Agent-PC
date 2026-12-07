@@ -403,6 +403,14 @@ class HermesSessionCreateRequest(BaseModel):
         return self
 
 
+class HermesBulkDeleteSessionsRequest(BaseModel):
+    """Explicit bounded list of local session IDs to delete."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    ids: list[StrictStr] = Field(max_length=500)
+
+
 class HermesSessionForkRequest(BaseModel):
     """Supported session-ID and title subset of Hermes session forking."""
 
@@ -11213,6 +11221,7 @@ def create_app(
                 "native_session_stats": True,
                 "native_session_empty_count": True,
                 "native_session_empty_delete": True,
+                "native_session_bulk_delete": True,
                 "native_session_latest_descendant": True,
                 "native_session_get": True,
                 "native_session_delete": True,
@@ -11257,6 +11266,9 @@ def create_app(
                 ),
                 "sessions_empty_delete": ApiCapabilityEndpoint(
                     method="DELETE", path="/api/sessions/empty"
+                ),
+                "sessions_bulk_delete": ApiCapabilityEndpoint(
+                    method="POST", path="/api/sessions/bulk-delete"
                 ),
                 "session_latest_descendant": ApiCapabilityEndpoint(
                     method="GET", path="/api/sessions/{session_id}/latest-descendant"
@@ -11500,6 +11512,17 @@ def create_app(
     async def delete_empty_hermes_sessions(_: None = Depends(authenticate)) -> dict[str, Any]:
         deleted = cli_chat_store.delete_empty_ended_sessions()
         return {"ok": True, "deleted": deleted}
+
+    @app.post("/api/sessions/bulk-delete", response_model=dict[str, Any])
+    async def bulk_delete_hermes_sessions(
+        payload: HermesBulkDeleteSessionsRequest,
+        _: None = Depends(authenticate),
+    ) -> dict[str, Any]:
+        try:
+            deleted, skipped_active = cli_chat_store.delete_many(payload.ids)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return {"ok": True, "deleted": deleted, "skipped_active": skipped_active}
 
     @app.get("/api/sessions/{session_id}/latest-descendant", response_model=dict[str, Any])
     async def get_hermes_session_latest_descendant(

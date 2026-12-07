@@ -3654,3 +3654,106 @@ def test_hermes_empty_session_count_and_cleanup_are_authenticated_and_bounded(
                 ).fetchone()[0]
                 == "keep me"
             )
+
+
+def test_hermes_bulk_session_delete_is_owned_bounded_and_skips_active_runs(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-bulk-session-delete.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    with TestClient(app) as client:
+        assert client.post("/api/sessions/bulk-delete", json={"ids": []}).status_code == 401
+        capabilities = client.get("/v1/capabilities", headers=HEADERS).json()
+        assert capabilities["features"]["native_session_bulk_delete"] is True
+        assert capabilities["endpoints"]["sessions_bulk_delete"] == {
+            "method": "POST",
+            "path": "/api/sessions/bulk-delete",
+        }
+        for session_id in ("bulk-parent", "bulk-child", "bulk-delete", "bulk-active"):
+            created = client.post(
+                f"/chat/sessions/{session_id}",
+                headers=HEADERS,
+                json={"model": "fixture/model", "workspace": None, "mode": "observe"},
+            )
+            assert created.status_code == 200
+
+        with store.connection() as connection:
+            connection.execute(
+                "UPDATE sessions SET parent_session_id='bulk-parent' WHERE id='bulk-child'"
+            )
+            now = "2026-12-07T00:00:00+00:00"
+            connection.execute(
+                "INSERT INTO sessions(id,channel,account_id,title,created_at,updated_at) "
+                "VALUES('bulk-foreign','telegram','another-account','Foreign',?,?)",
+                (now, now),
+            )
+        live_run = store.create_run(
+            objective="Protect a live bulk-delete session",
+            acceptance_criteria=[],
+            workspace=None,
+            mode="observe",
+            model="fixture/model",
+        )
+        with store.connection() as connection:
+            RunStore.record_event(
+                connection,
+                str(live_run["id"]),
+                "run.queued",
+                {"hermes_session_id": "bulk-active"},
+            )
+        foreign_run = store.create_run(
+            objective="Do not inspect a foreign session",
+            acceptance_criteria=[],
+            workspace=None,
+            mode="observe",
+            model="fixture/model",
+        )
+        with store.connection() as connection:
+            RunStore.record_event(
+                connection,
+                str(foreign_run["id"]),
+                "run.queued",
+                {"hermes_session_id": "bulk-foreign"},
+            )
+
+        response = client.post(
+            "/api/sessions/bulk-delete",
+            headers=HEADERS,
+            json={
+                "ids": [
+                    "bulk-parent",
+                    "bulk-delete",
+                    "bulk-active",
+                    "missing-session",
+                    "bulk-foreign",
+                    "bulk-parent",
+                ]
+            },
+        )
+        assert response.status_code == 200
+        assert response.json() == {"ok": True, "deleted": 2, "skipped_active": ["bulk-active"]}
+        assert client.get("/api/sessions/bulk-parent", headers=HEADERS).status_code == 404
+        assert client.get("/api/sessions/bulk-delete", headers=HEADERS).status_code == 404
+        assert client.get("/api/sessions/bulk-active", headers=HEADERS).status_code == 200
+        child = client.get("/api/sessions/bulk-child", headers=HEADERS)
+        assert child.status_code == 200
+        assert "parent_session_id" not in child.json()["session"]
+        with store.connection() as connection:
+            assert tuple(
+                connection.execute(
+                    "SELECT channel,account_id FROM sessions WHERE id='bulk-foreign'"
+                ).fetchone()
+            ) == ("telegram", "another-account")
+
+        too_many = client.post(
+            "/api/sessions/bulk-delete",
+            headers=HEADERS,
+            json={"ids": [f"session-{index}" for index in range(501)]},
+        )
+        assert too_many.status_code == 422
+        invalid_id = client.post(
+            "/api/sessions/bulk-delete",
+            headers=HEADERS,
+            json={"ids": ["invalid id"]},
+        )
+        assert invalid_id.status_code == 422

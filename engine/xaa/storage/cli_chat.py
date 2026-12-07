@@ -1132,6 +1132,45 @@ class CLIChatStore:
                 == 1
             )
 
+    def delete_many(self, session_ids: list[str]) -> tuple[int, list[str]]:
+        """Delete selected owned local sessions in one transaction, skipping active runs."""
+        if len(session_ids) > 500:
+            raise ValueError("At most 500 sessions may be deleted at once.")
+        normalized = list(dict.fromkeys(session_ids))
+        for session_id in normalized:
+            self.validate_id(session_id)
+        if not normalized:
+            return 0, []
+
+        placeholders = ",".join("?" for _ in normalized)
+        with self.runs.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            active_rows = connection.execute(
+                "SELECT DISTINCT s.id AS session_id "
+                "FROM sessions AS s JOIN cli_chat_config AS c ON c.session_id=s.id "
+                "JOIN run_events AS e ON e.event_type='run.queued' "
+                "AND json_extract(e.payload,'$.hermes_session_id')=s.id "
+                "JOIN runs AS r ON r.id=e.run_id "
+                "AND r.state NOT IN ('completed','failed','cancelled','blocked','paused') "
+                "WHERE s.channel='cli' AND s.account_id='local-user' "
+                "AND s.id IN (" + placeholders + ")",
+                normalized,
+            ).fetchall()
+            active = {str(row["session_id"]) for row in active_rows}
+            skipped_active = [session_id for session_id in normalized if session_id in active]
+            deletable = [session_id for session_id in normalized if session_id not in active]
+            if not deletable:
+                return 0, skipped_active
+            delete_placeholders = ",".join("?" for _ in deletable)
+            result = connection.execute(
+                "DELETE FROM sessions WHERE id IN ("
+                + delete_placeholders
+                + ") AND channel='cli' AND account_id='local-user' "
+                "AND EXISTS (SELECT 1 FROM cli_chat_config AS c WHERE c.session_id=sessions.id)",
+                deletable,
+            )
+            return result.rowcount, skipped_active
+
     def delete_acp(self, session_id: str, *, model: str, workspace: str, mode: ChatMode) -> bool:
         """Delete only an ACP-shaped session matching its bound runtime settings."""
         if re.fullmatch(r"[0-9a-f]{32}", session_id) is None:
