@@ -11471,6 +11471,23 @@
           },
           {
             "in": "query",
+            "name": "cwd_prefix",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 2048,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cwd Prefix"
+            }
+          },
+          {
+            "in": "query",
             "name": "include_hidden",
             "required": false,
             "schema": {

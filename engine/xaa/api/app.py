@@ -11381,6 +11381,7 @@ def create_app(
         source: str | None = Query(default=None, min_length=1, max_length=80),
         sources: str | None = Query(default=None, max_length=500),
         exclude_sources: str | None = Query(default=None, max_length=500),
+        cwd_prefix: str | None = Query(default=None, max_length=2_048),
         include_hidden: bool = False,
         archived: str = "exclude",
         min_messages: int = Query(default=0, ge=0),
@@ -11408,6 +11409,7 @@ def create_app(
             exclude_sources=[item.strip() for item in exclude_sources.split(",") if item.strip()]
             if exclude_sources is not None
             else None,
+            cwd_prefix=cwd_prefix.strip() if cwd_prefix is not None else None,
             include_hidden=include_hidden,
             archived=archived,
             min_messages=min_messages,

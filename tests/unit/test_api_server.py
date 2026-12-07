@@ -2647,6 +2647,56 @@ def test_hermes_session_list_get_and_delete_are_authenticated(workspace_tmp_path
         assert client.get("/api/sessions/parity-session", headers=HEADERS).status_code == 404
 
 
+def test_hermes_session_list_cwd_prefix_matches_workspace_directories(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-hermes-session-workspaces.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    workspace = workspace_tmp_path / "project"
+    nested_workspace = workspace / "nested"
+    similarly_named_workspace = workspace_tmp_path / "project-other"
+    for path in (workspace, nested_workspace, similarly_named_workspace):
+        path.mkdir()
+    with TestClient(app) as client:
+        for session_id, session_workspace in (
+            ("workspace-root", str(workspace)),
+            ("workspace-nested", str(nested_workspace)),
+            ("workspace-sibling", str(similarly_named_workspace)),
+            ("workspace-none", None),
+        ):
+            created = client.post(
+                f"/chat/sessions/{session_id}",
+                headers=HEADERS,
+                json={
+                    "model": "fixture/model",
+                    "workspace": session_workspace,
+                    "mode": "observe",
+                },
+            )
+            assert created.status_code == 200
+
+        listed = client.get(
+            "/api/sessions",
+            params={"cwd_prefix": str(workspace)},
+            headers=HEADERS,
+        )
+        assert listed.status_code == 200
+        assert {row["id"] for row in listed.json()["data"]} == {
+            "workspace-root",
+            "workspace-nested",
+        }
+        root = client.get(
+            "/api/sessions",
+            params={"cwd_prefix": str(workspace_tmp_path)},
+            headers=HEADERS,
+        )
+        assert {row["id"] for row in root.json()["data"]} == {
+            "workspace-root",
+            "workspace-nested",
+            "workspace-sibling",
+        }
+
+
 def test_hermes_session_create_is_authenticated_and_model_scoped(workspace_tmp_path: Path) -> None:
     store = RunStore(workspace_tmp_path / "api-server-hermes-session-create.sqlite3")
     app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)

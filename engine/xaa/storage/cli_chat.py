@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import unicodedata
 from collections.abc import Iterator
@@ -133,6 +134,7 @@ class CLIChatStore:
         source: str | None = None,
         sources: list[str] | None = None,
         exclude_sources: list[str] | None = None,
+        cwd_prefix: str | None = None,
         include_hidden: bool = False,
         archived: str = "exclude",
         min_messages: int = 0,
@@ -161,6 +163,22 @@ class CLIChatStore:
             filters.append("0")
         if "xaa" in (exclude_sources or []):
             filters.append("0")
+        if cwd_prefix:
+            prefix = cwd_prefix.strip()
+            if prefix not in {"/", "\\"}:
+                prefix = prefix.rstrip("/\\") or cwd_prefix
+            if prefix in {"/", "\\"}:
+                filters.append("substr(c.workspace,1,1) IN ('/',char(92))")
+            else:
+                comparison = " COLLATE NOCASE" if os.name == "nt" else ""
+                filters.append(
+                    "(c.workspace=?"
+                    + comparison
+                    + " OR (substr(c.workspace,1,?)=?"
+                    + comparison
+                    + " AND substr(c.workspace,?,1) IN ('/',char(92))))"
+                )
+                parameters.extend((prefix, len(prefix), prefix, len(prefix) + 1))
         if title is not None:
             filters.append("s.title=?")
             parameters.append(title)
