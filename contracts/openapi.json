@@ -12422,6 +12422,61 @@
         "summary": "Submit Hermes Session Chat"
       }
     },
+    "/api/sessions/{session_id}/chat/stream": {
+      "post": {
+        "description": "Stream a session turn from durable coordinator events; never run a second agent loop.",
+        "operationId": "stream_hermes_session_chat_api_sessions__session_id__chat_stream_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HermesSessionChatRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Durable session chat events over server-sent events."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Stream Hermes Session Chat"
+      }
+    },
     "/api/sessions/{session_id}/export": {
       "get": {
         "operationId": "export_hermes_session_api_sessions__session_id__export_get",

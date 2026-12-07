@@ -11352,7 +11352,7 @@ def create_app(
                 "native_session_fork": True,
                 "native_session_model_lock": True,
                 "native_session_chat_submit": True,
-                "native_session_chat_stream": False,
+                "native_session_chat_stream": True,
                 "native_session_chat_sync": False,
                 "native_session_update": False,
                 "native_session_title_update": True,
@@ -11417,6 +11417,9 @@ def create_app(
                 ),
                 "session_chat_submit": ApiCapabilityEndpoint(
                     method="POST", path="/api/sessions/{session_id}/chat"
+                ),
+                "session_chat_stream": ApiCapabilityEndpoint(
+                    method="POST", path="/api/sessions/{session_id}/chat/stream"
                 ),
                 "session_model_lock": ApiCapabilityEndpoint(
                     method="POST", path="/api/sessions/{session_id}/model"
@@ -12099,6 +12102,7 @@ def create_app(
                 record = await _create_run_impl(
                     run_payload,
                     request=request,
+                    api_stream=bool(getattr(request.state, "hermes_session_stream", False)),
                     request_digest_override=request_digest
                     if client_request_id is not None
                     else None,
@@ -12161,6 +12165,123 @@ def create_app(
             run_status=submitted.status,
             events_url=f"/v1/runs/{submitted.run_id}/events",
             replayed=submitted.replayed,
+        )
+
+    @app.post(
+        "/api/sessions/{session_id}/chat/stream",
+        response_model=None,
+        response_class=StreamingResponse,
+        responses={
+            200: {
+                "description": "Durable session chat events over server-sent events.",
+                "content": {"text/event-stream": {"schema": {"type": "string"}}},
+            }
+        },
+    )
+    async def stream_hermes_session_chat(
+        session_id: str,
+        payload: HermesSessionChatRequest,
+        request: Request,
+        _: None = Depends(authenticate),
+    ) -> StreamingResponse:
+        """Stream a session turn from durable coordinator events; never run a second agent loop."""
+        request.state.hermes_session_stream = True
+        submitted = await submit_hermes_session_chat(session_id, payload, request, _=None)
+        run_id = submitted.run_id
+        message_id = f"msg_{uuid4().hex}"
+
+        def frame(event_name: str, values: dict[str, Any]) -> str:
+            envelope = {
+                "event": event_name,
+                "session_id": session_id,
+                "run_id": run_id,
+                "message_id": message_id,
+                **values,
+            }
+            return f"event: {event_name}\ndata: {json.dumps(envelope, ensure_ascii=False)}\n\n"
+
+        async def events() -> AsyncIterator[str]:
+            sequence = 0
+            emitted_message_started = False
+            emitted_completed = False
+            streamed_text: list[str] = []
+            yield frame(
+                "run.started",
+                {"user_message": {"role": "user", "content": payload.input or payload.message}},
+            )
+            while True:
+                run = await asyncio.to_thread(run_store.get_run, run_id)
+                batch = await asyncio.to_thread(run_store.public_events, run_id, sequence)
+                for event in batch:
+                    sequence = event["sequence"]
+                    event_type = event["event_type"]
+                    values = (
+                        cast(dict[str, Any], event["payload"])
+                        if isinstance(event.get("payload"), dict)
+                        else {}
+                    )
+                    if event_type in {"run.started", "run.state_changed"}:
+                        if not emitted_message_started:
+                            emitted_message_started = True
+                            yield frame(
+                                "message.started",
+                                {"message": {"id": message_id, "role": "assistant"}},
+                            )
+                    elif event_type == "model.delta":
+                        delta = values.get("text")
+                        if isinstance(delta, str) and delta:
+                            streamed_text.append(delta)
+                            if not emitted_message_started:
+                                emitted_message_started = True
+                                yield frame(
+                                    "message.started",
+                                    {"message": {"id": message_id, "role": "assistant"}},
+                                )
+                            yield frame("assistant.delta", {"delta": delta})
+                    elif event_type in {"tool.started", "tool.completed", "tool.failed"}:
+                        yield frame(
+                            event_type,
+                            {
+                                key: values[key]
+                                for key in ("tool_name", "preview", "args", "result", "is_error")
+                                if key in values
+                            },
+                        )
+                if run is None or run["state"] in {
+                    "completed",
+                    "failed",
+                    "cancelled",
+                    "blocked",
+                    "paused",
+                }:
+                    persisted_events = await asyncio.to_thread(run_store.public_events, run_id, 0)
+                    content, _inference_id = final_assistant_text(persisted_events)
+                    if streamed_text and "".join(streamed_text) != (content or ""):
+                        yield frame(
+                            "error",
+                            {
+                                "message": "Streamed text did not match the persisted assistant response."
+                            },
+                        )
+                        yield frame("done", {})
+                        return
+                    if content is not None and not emitted_completed:
+                        emitted_completed = True
+                        yield frame("assistant.completed", {"content": content})
+                    terminal = run["state"] if run is not None else "failed"
+                    terminal_event = f"run.{terminal}"
+                    yield frame(terminal_event, {"content": content or ""})
+                    if terminal == "failed":
+                        yield frame(
+                            "error", {"message": run.get("error") if run else "Run not found."}
+                        )
+                    yield frame("done", {})
+                    return
+                yield ": keepalive\n\n"
+                await asyncio.sleep(0.25)
+
+        return StreamingResponse(
+            events(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"}
         )
 
     @app.post(

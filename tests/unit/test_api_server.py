@@ -3177,7 +3177,11 @@ def test_hermes_session_chat_submits_a_durable_coordinator_run(
         capabilities = client.get("/v1/capabilities", headers=HEADERS).json()
         assert capabilities["features"]["native_session_chat_submit"] is True
         assert capabilities["features"]["native_session_chat_sync"] is False
-        assert capabilities["features"]["native_session_chat_stream"] is False
+        assert capabilities["features"]["native_session_chat_stream"] is True
+        assert capabilities["endpoints"]["session_chat_stream"] == {
+            "method": "POST",
+            "path": "/api/sessions/{session_id}/chat/stream",
+        }
         assert capabilities["endpoints"]["session_chat_submit"] == {
             "method": "POST",
             "path": "/api/sessions/{session_id}/chat",
@@ -3258,6 +3262,51 @@ def test_hermes_session_chat_submits_a_durable_coordinator_run(
             ).status_code
             == 422
         )
+
+
+def test_hermes_session_chat_stream_uses_durable_run_events(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-hermes-session-chat-stream.sqlite3")
+    provider = FixtureProvider()
+    provider.stream_gate = threading.Event()
+    app = create_app(provider, SecretStr(TOKEN), store=store)
+    with TestClient(app) as client:
+        created = client.post(
+            "/api/sessions",
+            headers=HEADERS,
+            json={"id": "stream-session", "model": "fixture/model"},
+        )
+        assert created.status_code == 201
+        assert (
+            client.post(
+                "/api/sessions/stream-session/chat/stream", json={"input": "Unauthenticated"}
+            ).status_code
+            == 401
+        )
+        with client.stream(
+            "POST",
+            "/api/sessions/stream-session/chat/stream",
+            headers=HEADERS,
+            json={"input": "Stream this turn"},
+        ) as response:
+            assert response.status_code == 200
+            assert response.headers["content-type"].startswith("text/event-stream")
+            lines = iter(response.iter_lines())
+            assert next(lines) == "event: run.started"
+            data = json.loads(next(lines).removeprefix("data: "))
+            assert data["session_id"] == "stream-session"
+            run_id = data["run_id"]
+            for line in lines:
+                if line == "event: assistant.delta":
+                    delta = json.loads(next(lines).removeprefix("data: "))
+                    assert delta["delta"] == "hello"
+                    break
+            else:
+                pytest.fail("Session stream ended before its first assistant delta.")
+        run = store.get_run(run_id)
+        assert run is not None
+        assert run["model"] == "fixture/model"
 
 
 def test_hermes_session_model_lock_persists_only_available_models(
