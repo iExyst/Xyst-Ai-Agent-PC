@@ -571,7 +571,7 @@ class CLIChatStore:
         include_compacted: bool = False,
         include_protocol: bool = False,
         include_client_metadata: bool = False,
-        include_ancestors: bool = False,
+        include_ancestors: bool = True,
     ) -> list[dict[str, Any]] | None:
         """Return one chronologically ordered page of messages from an owned CLI session."""
         self.validate_id(session_id)

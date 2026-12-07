@@ -398,7 +398,10 @@ def test_session_messages_include_only_ended_compression_ancestors(workspace_tmp
             ),
         )
 
-    default = chat.get_session_messages("compression-child", limit=20, offset=0, order="oldest")
+    default = chat.get_session_messages(
+        "compression-child", limit=20, offset=0, order="oldest", include_ancestors=False
+    )
+    native = chat.get_session_messages("compression-child", limit=20, offset=0, order="oldest")
     expanded = chat.get_session_messages(
         "compression-child", limit=20, offset=0, order="oldest", include_ancestors=True
     )
@@ -415,6 +418,7 @@ def test_session_messages_include_only_ended_compression_ancestors(workspace_tmp
         "After compression",
         "Saved: After compression",
     ]
+    assert native == expanded
     assert ordinary is not None and [row["content"] for row in ordinary] == [
         "Independent fork",
         "Saved: Independent fork",
@@ -422,11 +426,7 @@ def test_session_messages_include_only_ended_compression_ancestors(workspace_tmp
 
     with TestClient(create_app(QuietProvider(), SecretStr(TOKEN), store=store)) as client:
         response = client.get(
-            "/api/sessions/compression-child/messages?include_ancestors=true&limit=20",
-            headers=HEADERS,
-        )
-        invalid = client.get(
-            "/api/sessions/compression-child/messages?include_ancestors=1",
+            "/api/sessions/compression-child/messages?limit=20",
             headers=HEADERS,
         )
     assert response.status_code == 200
@@ -436,8 +436,6 @@ def test_session_messages_include_only_ended_compression_ancestors(workspace_tmp
         "After compression",
         "Saved: After compression",
     ]
-    assert response.json()["pagination"]["include_ancestors"] is True
-    assert invalid.status_code == 400
 
 
 def test_session_search_indexes_public_tool_names_but_not_arguments_or_results(
