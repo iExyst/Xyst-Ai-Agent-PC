@@ -341,6 +341,20 @@ class Coordinator:
     def _resume_history(
         self, run_id: str, token: str, recovered_commands: list[str]
     ) -> list[dict[str, Any]] | None:
+        for event in reversed(self.store.list_events(run_id)):
+            if event["event_type"] != "model.message":
+                continue
+            message = event["payload"]["message"]
+            content = message.get("content")
+            if not message.get("tool_calls") and not (isinstance(content, str) and content.strip()):
+                self.store.transition(
+                    run_id,
+                    RunState.BLOCKED,
+                    reason="saved_candidate_has_no_public_text",
+                    owner=token,
+                )
+                return
+            break
         history = self.store.conversation_messages(run_id)
         pending: set[str] = set()
         for saved in history:
@@ -2804,8 +2818,11 @@ class Coordinator:
                 pending = True
             elif event["event_type"] == "model.message":
                 message = event["payload"]["message"]
-                if message.get("tool_calls") or (message.get("content") or "").strip():
+                content = message.get("content")
+                if message.get("tool_calls") or (isinstance(content, str) and content.strip()):
                     pending = False
+                else:
+                    pending = True
         return pending
 
     def _request_model_response(

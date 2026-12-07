@@ -2696,8 +2696,16 @@ def test_hermes_native_run_session_restores_and_persists_completed_turns(workspa
             assert second.status_code == 202, second.text
             record = store.get_run(second.json()["run_id"])
             assert record is not None
-            assert "user: Remember this topic" in record["objective"]
-            assert "assistant: Hello from the shared coordinator." in record["objective"]
+            assert record["objective"] == "Continue"
+            queued = next(
+                event
+                for event in store.list_events(second.json()["run_id"])
+                if event["event_type"] == "run.queued"
+            )
+            assert queued["payload"]["hermes_session_history"] == [
+                {"role": "user", "content": "Remember this topic"},
+                {"role": "assistant", "content": "Hello from the shared coordinator."},
+            ]
 
     asyncio.run(exercise())
 
