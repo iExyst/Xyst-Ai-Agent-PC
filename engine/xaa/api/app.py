@@ -1882,6 +1882,7 @@ def create_app(
             mode="observe",
             user_message=user_input,
             assistant_message=assistant[:16_000],
+            protocol_messages=run_store.conversation_messages(run_id),
             require_existing_session=True,
         )
 
@@ -8171,6 +8172,7 @@ def create_app(
         idempotency_replayed: list[bool] | None = None,
         hermes_session_id: str | None = None,
         hermes_session_input: str | None = None,
+        hermes_session_history: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         try:
             image_bytes: bytes | None = None
@@ -8481,6 +8483,7 @@ def create_app(
                 idempotency_replayed=idempotency_replayed,
                 hermes_session_id=hermes_session_id,
                 hermes_session_input=hermes_session_input,
+                hermes_session_history=hermes_session_history,
             )
         except PermissionError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -12092,6 +12095,7 @@ def create_app(
                     status_code=409, detail="Selected model is not currently available."
                 )
             session_objective = objective
+            session_history: list[dict[str, Any]] | None = None
             if payload.session_id is not None:
                 if run_store.hermes_session_has_active_run(payload.session_id):
                     raise HTTPException(
@@ -12099,30 +12103,18 @@ def create_app(
                         detail="This session already has an active run. Wait for it to finish before continuing.",
                     )
                 try:
-                    session = cli_chat_store.ensure_session(
+                    cli_chat_store.ensure_session(
                         payload.session_id, model=selected_model, workspace=None, mode="observe"
                     )
                 except ValueError as exc:
                     raise HTTPException(status_code=409, detail=str(exc)) from exc
-                history = [
-                    f"{item['role']}: {item['content']}"
-                    for item in session["messages"]
-                    if item["role"] in {"user", "assistant"}
-                ]
-                context = "\n\n".join(history)[-8_000:]
+                session_history = cli_chat_store.get_protocol_history(payload.session_id)
                 latest_request = (
                     f"Instructions:\n{payload.instructions.strip()}\n\nUser input:\n{payload.input}"
                     if payload.instructions is not None
                     else payload.input
                 )
-                history_prefix = "Saved conversation history for context only; the latest user input is the current request.\n\n"
-                available_context = max(0, 10_000 - len(history_prefix) - len(latest_request) - 2)
-                context = context[-available_context:] if available_context else ""
-                session_objective = (
-                    history_prefix + context + "\n\n" + latest_request
-                    if context
-                    else latest_request
-                )
+                session_objective = latest_request
                 if len(session_objective) > 10_000:
                     raise HTTPException(
                         status_code=422,
@@ -12145,6 +12137,7 @@ def create_app(
                     idempotency_replayed=store_replay,
                     hermes_session_id=payload.session_id,
                     hermes_session_input=payload.input if payload.session_id is not None else None,
+                    hermes_session_history=session_history,
                 )
                 replayed = replayed or store_replay[0]
             except sqlite3.IntegrityError:

@@ -24,7 +24,7 @@ from xaa.runtime.states import ALLOWED_TRANSITIONS, RunState
 from xaa.storage.artifact_names import safe_upload_filename
 from xaa.storage.conversation_index import install_cli_session_index, install_index
 
-DATABASE_SCHEMA_VERSION = 62
+DATABASE_SCHEMA_VERSION = 63
 
 
 def _is_normalized_relative_workspace_path(path: str) -> bool:
@@ -447,6 +447,7 @@ class RunStore:
                     sequence INTEGER NOT NULL,
                     role TEXT NOT NULL,
                     content TEXT NOT NULL,
+                    protocol_data TEXT,
                     created_at TEXT NOT NULL,
                     UNIQUE(session_id, sequence)
                 );
@@ -1323,6 +1324,11 @@ class RunStore:
                     "ALTER TABLE sessions ADD COLUMN runtime_revision INTEGER NOT NULL DEFAULT 0 "
                     "CHECK(runtime_revision >= 0)"
                 )
+            message_columns = {
+                row["name"] for row in connection.execute("PRAGMA table_info(messages)")
+            }
+            if "protocol_data" not in message_columns:
+                connection.execute("ALTER TABLE messages ADD COLUMN protocol_data TEXT")
             if "runtime_generation" not in session_columns:
                 connection.execute(
                     "ALTER TABLE sessions ADD COLUMN runtime_generation TEXT NOT NULL DEFAULT ''"
@@ -1537,6 +1543,7 @@ class RunStore:
         idempotency_replayed: list[bool] | None = None,
         hermes_session_id: str | None = None,
         hermes_session_input: str | None = None,
+        hermes_session_history: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         if approved_browser_submission and (not approved_browser or not approved_web_hosts):
             raise ValueError(
@@ -1571,6 +1578,14 @@ class RunStore:
             or len(hermes_session_input.encode("utf-8")) > 8192
         ):
             raise ValueError("Hermes session identity or input is invalid.")
+        if hermes_session_id is None and hermes_session_history is not None:
+            raise ValueError("Hermes session history requires a session identity.")
+        if hermes_session_history is not None:
+            history_bytes = json.dumps(
+                hermes_session_history, ensure_ascii=False, separators=(",", ":")
+            ).encode("utf-8")
+            if len(history_bytes) > 8192 or len(hermes_session_history) > 48:
+                raise ValueError("Hermes session history exceeds its bounded context limit.")
         document_ocr_usage = document_ocr_usage or []
         if document_ocr_usage and (model is None or not document_page_images):
             raise ValueError(
@@ -2062,6 +2077,11 @@ class RunStore:
                         {
                             "hermes_session_id": hermes_session_id,
                             "hermes_session_input": hermes_session_input,
+                            **(
+                                {"hermes_session_history": hermes_session_history}
+                                if hermes_session_history is not None
+                                else {}
+                            ),
                         }
                         if hermes_session_id is not None
                         else {}
@@ -3945,9 +3965,31 @@ class RunStore:
         """Replay persisted model messages and confirmed results in event order."""
         messages: list[dict[str, Any]] = []
         with self._connection() as connection:
-            for event in self.list_events(run_id):
+            events = self.list_events(run_id)
+            private_call_ids = {
+                event["payload"].get("call_id")
+                for event in events
+                if event["event_type"] == "tool.intended"
+                and event["payload"].get("internal") is True
+            }
+            for event in events:
                 if event["event_type"] == "model.message":
-                    messages.append(public_assistant_message(event["payload"]["message"]))
+                    message = public_assistant_message(event["payload"]["message"])
+                    calls = message.get("tool_calls")
+                    if isinstance(calls, list):
+                        public_calls: list[dict[str, Any]] = []
+                        for raw_call in cast(list[Any], calls):
+                            if not isinstance(raw_call, dict):
+                                continue
+                            call = cast(dict[str, Any], raw_call)
+                            if call.get("id") not in private_call_ids:
+                                public_calls.append(call)
+                        if public_calls:
+                            message["tool_calls"] = public_calls
+                        else:
+                            message.pop("tool_calls", None)
+                    if message.get("content") or message.get("tool_calls"):
+                        messages.append(message)
                 elif event["event_type"] in {
                     "verification.feedback",
                     "execution.resume_feedback",
@@ -3958,9 +4000,13 @@ class RunStore:
                 elif event["event_type"] in {"tool.completed", "tool.failed"}:
                     call_id = event["payload"]["call_id"]
                     internal = event["payload"].get("internal")
-                    if internal is True or (
-                        internal is None
-                        and (call_id.startswith("verification-") or call_id.endswith(":source"))
+                    if (
+                        call_id in private_call_ids
+                        or internal is True
+                        or (
+                            internal is None
+                            and (call_id.startswith("verification-") or call_id.endswith(":source"))
+                        )
                     ):
                         continue
                     row = connection.execute(

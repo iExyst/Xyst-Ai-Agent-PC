@@ -8,7 +8,7 @@ import re
 import unicodedata
 from collections.abc import Iterator
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Any, Literal, cast
 from uuid import uuid4
 
 from xaa.storage.artifact_names import safe_upload_filename
@@ -19,6 +19,8 @@ _SESSION_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _MAX_MESSAGES = 12
 MAX_SHARED_CHAT_MESSAGE_BYTES = 8192
 _MAX_CONTEXT_BYTES = 96 * 1024
+_MAX_PROTOCOL_TURN_BYTES = 48 * 1024
+_MAX_PROTOCOL_HISTORY_BYTES = 8 * 1024
 _MAX_SESSION_PRUNE_MATCHES = 5_000
 
 
@@ -40,6 +42,17 @@ def _clip_utf8(value: str, max_bytes: int) -> str:
         return value
     suffix = (
         "\n[Prior answer shortened in saved chat context; full candidate remains in run history.]"
+    )
+    prefix = raw[: max(0, max_bytes - len(suffix.encode("utf-8")))].decode("utf-8", "ignore")
+    return prefix + suffix
+
+
+def _clip_tool_result(value: str, max_bytes: int) -> str:
+    raw = value.encode("utf-8")
+    if len(raw) <= max_bytes:
+        return value
+    suffix = (
+        "\n[Tool result shortened in saved session context; full result remains in run history.]"
     )
     prefix = raw[: max(0, max_bytes - len(suffix.encode("utf-8")))].decode("utf-8", "ignore")
     return prefix + suffix
@@ -112,6 +125,77 @@ class CLIChatStore:
             "mode": row["mode"],
             "messages": ordered_messages,
         }
+
+    def get_protocol_history(self, session_id: str) -> list[dict[str, Any]]:
+        """Return bounded ordered provider messages from the saved local session."""
+        self.validate_id(session_id)
+        with self.runs.connection() as connection:
+            owned = connection.execute(
+                "SELECT 1 FROM sessions AS s JOIN cli_chat_config AS c ON c.session_id=s.id "
+                "WHERE s.id=? AND s.channel='cli' AND s.account_id='local-user'",
+                (session_id,),
+            ).fetchone()
+            if owned is None:
+                raise KeyError(session_id)
+            rows = connection.execute(
+                "SELECT role,content,protocol_data FROM messages WHERE session_id=? "
+                "ORDER BY sequence DESC LIMIT ?",
+                (session_id, _MAX_MESSAGES),
+            ).fetchall()
+        turns: list[list[dict[str, Any]]] = []
+        pending: list[dict[str, Any]] | None = None
+        for row in reversed(rows):
+            if row["role"] == "user":
+                if pending:
+                    turns.append(pending)
+                pending = [{"role": "user", "content": row["content"]}]
+            elif row["role"] == "assistant":
+                if pending is None:
+                    pending = []
+                try:
+                    saved: Any = json.loads(row["protocol_data"]) if row["protocol_data"] else None
+                except (TypeError, json.JSONDecodeError):
+                    saved = None
+                protocol: Any = (
+                    cast(dict[str, Any], saved).get("messages") if isinstance(saved, dict) else None
+                )
+                if isinstance(protocol, list) and protocol:
+                    pending.extend(cast(list[dict[str, Any]], protocol))
+                else:
+                    pending.append({"role": "assistant", "content": row["content"]})
+                turns.append(pending)
+                pending = None
+        if pending:
+            turns.append(pending)
+        selected: list[dict[str, Any]] = []
+        for turn in reversed(turns):
+            candidate = [*turn, *selected]
+            size = len(
+                json.dumps(candidate, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            )
+            if size > _MAX_PROTOCOL_HISTORY_BYTES or len(candidate) > 48:
+                if not selected and turn:
+                    user = turn[0] if turn[0].get("role") == "user" else None
+                    final_answer = next(
+                        (
+                            item
+                            for item in reversed(turn)
+                            if item.get("role") == "assistant"
+                            and isinstance(item.get("content"), str)
+                        ),
+                        None,
+                    )
+                    if user is not None and final_answer is not None:
+                        selected = [
+                            {"role": "user", "content": _clip_utf8(user["content"], 3500)},
+                            {
+                                "role": "assistant",
+                                "content": _clip_utf8(final_answer["content"], 3500),
+                            },
+                        ]
+                break
+            selected = candidate
+        return selected
 
     def list_sessions(self, *, limit: int = 50) -> list[dict[str, Any]]:
         """List the most recently used local coordinator-backed chat sessions."""
@@ -1126,6 +1210,7 @@ class CLIChatStore:
         mode: ChatMode,
         user_message: str,
         assistant_message: str,
+        protocol_messages: list[dict[str, Any]] | None = None,
         require_existing_session: bool = False,
     ) -> dict[str, Any]:
         self.validate_id(session_id)
@@ -1138,6 +1223,56 @@ class CLIChatStore:
         if not assistant_message.strip() or len(assistant_message) > 16000:
             raise ValueError("Assistant chat message must contain 1–16,000 characters.")
         stored_assistant = _clip_utf8(assistant_message, 6000)
+        protocol_data: str | None = None
+        if protocol_messages is not None:
+            normalized: list[dict[str, Any]] = []
+            for item in protocol_messages:
+                role = item.get("role")
+                if role == "assistant":
+                    message: dict[str, Any] = {"role": "assistant"}
+                    content = item.get("content")
+                    if isinstance(content, str):
+                        message["content"] = _clip_utf8(content, 6000)
+                    elif content is None and "content" in item:
+                        message["content"] = None
+                    calls = item.get("tool_calls")
+                    if isinstance(calls, list):
+                        message["tool_calls"] = calls
+                    if message.get("content") or message.get("tool_calls"):
+                        normalized.append(message)
+                elif role == "tool":
+                    call_id = item.get("tool_call_id")
+                    content = item.get("content")
+                    if isinstance(call_id, str) and isinstance(content, str):
+                        normalized.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": call_id[:256],
+                                "content": _clip_tool_result(content, 4096),
+                            }
+                        )
+            encoded_protocol = json.dumps(
+                {"messages": normalized}, ensure_ascii=False, separators=(",", ":")
+            )
+            if len(encoded_protocol.encode("utf-8")) <= _MAX_PROTOCOL_TURN_BYTES:
+                protocol_data = encoded_protocol
+            else:
+                # Keep the final answer usable while explicitly recording that an
+                # unusually large tool trace was omitted from the bounded session.
+                protocol_data = json.dumps(
+                    {
+                        "messages": [
+                            {"role": "assistant", "content": stored_assistant},
+                            {
+                                "role": "assistant",
+                                "content": "[Earlier tool transcript omitted: it exceeded the saved session context limit.]",
+                            },
+                        ],
+                        "truncated": True,
+                    },
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                )
         now = utc_now()
         with self.runs.connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
@@ -1189,7 +1324,7 @@ class CLIChatStore:
                         raise RuntimeError("Chat session disappeared after a committed turn.")
                     return result
                 prior_turn = connection.execute(
-                    "SELECT role,content FROM messages WHERE session_id=? AND run_id=? ORDER BY sequence",
+                    "SELECT role,content,protocol_data FROM messages WHERE session_id=? AND run_id=? ORDER BY sequence",
                     (session_id, run_id),
                 ).fetchall()
                 if prior_turn:
@@ -1220,8 +1355,8 @@ class CLIChatStore:
                 (session_id,),
             ).fetchone()[0]
             connection.executemany(
-                "INSERT INTO messages(id,session_id,run_id,sequence,role,content,created_at) "
-                "VALUES(?,?,?,?,?,?,?)",
+                "INSERT INTO messages(id,session_id,run_id,sequence,role,content,created_at,protocol_data) "
+                "VALUES(?,?,?,?,?,?,?,?)",
                 (
                     (
                         f"{session_id}:{sequence}",
@@ -1231,6 +1366,7 @@ class CLIChatStore:
                         "user",
                         user_message,
                         now,
+                        None,
                     ),
                     (
                         f"{session_id}:{sequence + 1}",
@@ -1240,6 +1376,7 @@ class CLIChatStore:
                         "assistant",
                         stored_assistant,
                         now,
+                        protocol_data,
                     ),
                 ),
             )
@@ -1248,15 +1385,16 @@ class CLIChatStore:
                 (session_id, sequence + 1 - _MAX_MESSAGES),
             )
             ordered = connection.execute(
-                "SELECT sequence,content FROM messages WHERE session_id=? ORDER BY sequence",
+                "SELECT sequence,content,protocol_data FROM messages WHERE session_id=? ORDER BY sequence",
                 (session_id,),
             ).fetchall()
             while (
                 ordered
                 and len(
-                    json.dumps([item["content"] for item in ordered], ensure_ascii=False).encode(
-                        "utf-8"
-                    )
+                    json.dumps(
+                        [(item["content"], item["protocol_data"]) for item in ordered],
+                        ensure_ascii=False,
+                    ).encode("utf-8")
                 )
                 > _MAX_CONTEXT_BYTES
             ):
@@ -1268,7 +1406,7 @@ class CLIChatStore:
                     ((session_id, item) for item in oldest_pair),
                 )
                 ordered = connection.execute(
-                    "SELECT sequence,content FROM messages WHERE session_id=? ORDER BY sequence",
+                    "SELECT sequence,content,protocol_data FROM messages WHERE session_id=? ORDER BY sequence",
                     (session_id,),
                 ).fetchall()
             connection.execute("UPDATE sessions SET updated_at=? WHERE id=?", (now, session_id))

@@ -2715,6 +2715,35 @@ class Coordinator:
             },
             {"role": "user", "content": user_content},
         ]
+        queued = next(
+            (
+                event
+                for event in self.store.list_events(run_id)
+                if event["event_type"] == "run.queued"
+            ),
+            None,
+        )
+        history = queued["payload"].get("hermes_session_history") if queued else None
+        if isinstance(history, list) and len(cast(list[Any], history)) <= 48:
+            safe_history: list[dict[str, Any]] = []
+            for raw_item in cast(list[Any], history):
+                if not isinstance(raw_item, dict):
+                    continue
+                item = cast(dict[str, Any], raw_item)
+                if (
+                    item.get("role") == "user"
+                    and isinstance(item.get("content"), str)
+                    or item.get("role") == "tool"
+                    and isinstance(item.get("content"), str)
+                    and isinstance(item.get("tool_call_id"), str)
+                    or item.get("role") == "assistant"
+                    and (
+                        isinstance(item.get("content"), str)
+                        or isinstance(item.get("tool_calls"), list)
+                    )
+                ):
+                    safe_history.append(item)
+            messages[1:1] = safe_history
         self._load_procedure_trial(run_id, token, messages)
         memory_scope = self.store.memory_scope(run_id)
         recalled: dict[str, Any] = (

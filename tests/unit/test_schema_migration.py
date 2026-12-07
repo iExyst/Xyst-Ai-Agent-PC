@@ -1287,7 +1287,41 @@ def test_schema_eleven_adds_durable_specialist_profiles(workspace_tmp_path):
     assert all(row["model_route"] is None for row in roles)
     with migrated.connection() as connection:
         assert connection.execute("PRAGMA user_version").fetchone()[0] == DATABASE_SCHEMA_VERSION
+
+
+def test_schema_sixty_two_adds_saved_session_protocol_data(workspace_tmp_path):
+    database = workspace_tmp_path / "schema-sixty-two-session-protocol.sqlite3"
+    store = RunStore(database)
+    with store.connection() as connection:
+        now = utc_now()
+        connection.execute(
+            "INSERT INTO sessions(id,channel,account_id,title,created_at,updated_at) "
+            "VALUES('protocol-session','cli','local-user','Protocol',?,?)",
+            (now, now),
+        )
+        connection.execute(
+            "INSERT INTO cli_chat_config(session_id,model,workspace,mode) "
+            "VALUES('protocol-session','fixture/model',NULL,'observe')"
+        )
+        connection.execute(
+            "INSERT INTO messages(id,session_id,sequence,role,content,created_at) "
+            "VALUES('legacy-message','protocol-session',1,'assistant','Legacy text',?)",
+            (now,),
+        )
+        connection.execute("ALTER TABLE messages DROP COLUMN protocol_data")
+        connection.execute("PRAGMA user_version=62")
+
+    migrated = RunStore(database)
+    with migrated.connection() as connection:
+        columns = {row["name"] for row in connection.execute("PRAGMA table_info(messages)")}
+        row = connection.execute(
+            "SELECT role,content,protocol_data FROM messages WHERE id='legacy-message'"
+        ).fetchone()
+        assert "protocol_data" in columns
+        assert tuple(row) == ("assistant", "Legacy text", None)
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == DATABASE_SCHEMA_VERSION
         assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
 
 
 def test_schema_ten_adds_mcp_configuration_tables_without_losing_run_history(workspace_tmp_path):

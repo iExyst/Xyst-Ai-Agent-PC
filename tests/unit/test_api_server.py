@@ -3280,6 +3280,90 @@ def test_hermes_session_tool_call_history_is_bounded_and_excludes_internal_tools
         )
 
 
+def test_saved_session_protocol_omits_internal_tool_calls_and_results(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-session-public-protocol.sqlite3")
+    run_id = store.create_run(
+        objective="Keep private coordinator tools out of session replay",
+        acceptance_criteria=[],
+        workspace=None,
+        mode="observe",
+        model="fixture/model",
+    )["id"]
+    now = "2026-12-07T12:00:00+00:00"
+    calls = [
+        (
+            "public-call",
+            "workspace.list_files",
+            False,
+            '{"items":["README.md"]}',
+        ),
+        (
+            "internal-call",
+            "verification.inspect",
+            True,
+            '{"private":"coordinator detail"}',
+        ),
+    ]
+    assistant = {
+        "role": "assistant",
+        "content": None,
+        "tool_calls": [
+            {
+                "id": call_id,
+                "type": "function",
+                "function": {"name": name, "arguments": "{}"},
+            }
+            for call_id, name, _internal, _result in calls
+        ],
+    }
+    with store.connection() as connection:
+        store.record_event(
+            connection,
+            run_id,
+            "model.message",
+            {"inference_id": "00000000-0000-4000-8000-000000000001", "message": assistant},
+        )
+        for call_id, name, internal, result in calls:
+            connection.execute(
+                "INSERT INTO tool_calls(id,task_id,run_id,tool_name,tool_version,arguments,"
+                "idempotency_key,state,result,error,created_at,updated_at,provider_call_id) "
+                "VALUES(?,NULL,?,?, '1','{}',?,'completed',?,NULL,?,?,?)",
+                (
+                    f"row-{call_id}",
+                    run_id,
+                    name,
+                    f"key-{call_id}",
+                    result,
+                    now,
+                    now,
+                    call_id,
+                ),
+            )
+            store.record_event(
+                connection,
+                run_id,
+                "tool.intended",
+                {"call_id": call_id, "tool": name, "internal": internal},
+            )
+            store.record_event(
+                connection,
+                run_id,
+                "tool.completed",
+                {"call_id": call_id, "internal": internal},
+            )
+
+    assert store.conversation_messages(run_id) == [
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [assistant["tool_calls"][0]],
+        },
+        {"role": "tool", "tool_call_id": "public-call", "content": calls[0][3]},
+    ]
+
+
 def test_hermes_session_chat_submits_a_durable_coordinator_run(
     workspace_tmp_path: Path,
 ) -> None:
@@ -3342,6 +3426,7 @@ def test_hermes_session_chat_submits_a_durable_coordinator_run(
         queued = next(event for event in events if event["event_type"] == "run.queued")
         assert queued["payload"]["hermes_session_id"] == "chat-session"
         assert queued["payload"]["hermes_session_input"] == "Hello from the session API"
+        assert queued["payload"]["hermes_session_history"] == []
 
         client.post(
             "/api/sessions",
@@ -3456,6 +3541,74 @@ def test_hermes_session_chat_waits_for_a_durable_coordinator_result(
         assert run is not None
         assert result["xaa"]["run_status"] == run["state"]
         assert result["xaa"]["events_url"] == f"/v1/runs/{run_id}/events"
+
+
+def test_hermes_session_chat_replays_ordered_tool_protocol_history(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-hermes-session-protocol.sqlite3")
+    provider = FixtureProvider()
+    app = create_app(provider, SecretStr(TOKEN), store=store)
+    protocol = [
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": "prior-call-1",
+                    "type": "function",
+                    "function": {"name": "workspace.list_files", "arguments": "{}"},
+                }
+            ],
+        },
+        {"role": "tool", "tool_call_id": "prior-call-1", "content": '{"items":["README.md"]}'},
+        {"role": "assistant", "content": "I found README.md."},
+    ]
+    with TestClient(app) as client:
+        created = client.post(
+            "/api/sessions",
+            headers=HEADERS,
+            json={"id": "protocol-session", "model": "fixture/model"},
+        )
+        assert created.status_code == 201
+        prior_run = store.create_run(
+            objective="Prior fixture turn",
+            acceptance_criteria=[],
+            workspace=None,
+            mode="observe",
+            model="fixture/model",
+        )["id"]
+        CLIChatStore(store).append_turn(
+            "protocol-session",
+            run_id=prior_run,
+            model="fixture/model",
+            workspace=None,
+            mode="observe",
+            user_message="List the files.",
+            assistant_message="I found README.md.",
+            protocol_messages=protocol,
+        )
+
+        response = client.post(
+            "/api/sessions/protocol-session/chat",
+            headers=HEADERS,
+            json={"input": "What did the listing show?"},
+        )
+        assert response.status_code == 200, response.text
+        assert provider.last_chat_messages is not None
+        history_start = next(
+            index
+            for index, message in enumerate(provider.last_chat_messages)
+            if message.get("role") == "user" and message.get("content") == "List the files."
+        )
+        assert provider.last_chat_messages[history_start : history_start + 4] == [
+            {"role": "user", "content": "List the files."},
+            *protocol,
+        ]
+        assert any(
+            message.get("content") == "What did the listing show?"
+            for message in provider.last_chat_messages
+        )
 
 
 def test_hermes_session_model_lock_persists_only_available_models(

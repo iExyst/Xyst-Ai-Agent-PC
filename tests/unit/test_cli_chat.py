@@ -1,3 +1,5 @@
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
@@ -126,6 +128,10 @@ def test_cli_chat_session_persists_bounded_turns_and_rejects_config_change(works
     ]
     reopened = CLIChatStore(RunStore(database))
     assert reopened.get("terminal") == saved
+    assert reopened.get_protocol_history("terminal") == [
+        {"role": "user", "content": "What is this project?"},
+        {"role": "assistant", "content": "It is a local agent."},
+    ]
     next_run = store.create_run(
         objective="Large reply",
         acceptance_criteria=[],
@@ -333,6 +339,90 @@ def test_shared_chat_accepts_8192_utf8_bytes_and_rejects_larger_messages(workspa
         assert "8,192 UTF-8 bytes" in str(exc)
     else:
         raise AssertionError("Shared chat accepted a message larger than 8,192 bytes")
+
+
+def test_session_protocol_history_round_trips_tool_call_sequence(workspace_tmp_path):
+    store = RunStore(workspace_tmp_path / "cli-chat-protocol-history.sqlite3")
+    chat = CLIChatStore(store)
+    run_id = store.create_run(
+        objective="Save a tool-assisted session turn",
+        acceptance_criteria=[],
+        workspace=None,
+        mode="observe",
+        model="local/model",
+    )["id"]
+    protocol = [
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": "call-public-1",
+                    "type": "function",
+                    "function": {"name": "workspace.list_files", "arguments": "{}"},
+                }
+            ],
+        },
+        {"role": "tool", "tool_call_id": "call-public-1", "content": '{"items":[]} '},
+        {"role": "assistant", "content": "The folder is empty."},
+    ]
+    chat.append_turn(
+        "protocol-session",
+        run_id=run_id,
+        model="local/model",
+        workspace=None,
+        mode="observe",
+        user_message="List the folder.",
+        assistant_message="The folder is empty.",
+        protocol_messages=protocol,
+    )
+
+    assert chat.get_protocol_history("protocol-session") == [
+        {"role": "user", "content": "List the folder."},
+        *protocol,
+    ]
+
+
+def test_oversized_session_protocol_saves_bounded_text_fallback(workspace_tmp_path):
+    store = RunStore(workspace_tmp_path / "cli-chat-protocol-overflow.sqlite3")
+    chat = CLIChatStore(store)
+    run_id = store.create_run(
+        objective="Save a bounded protocol fallback",
+        acceptance_criteria=[],
+        workspace=None,
+        mode="observe",
+        model="local/model",
+    )["id"]
+    chat.append_turn(
+        "protocol-overflow",
+        run_id=run_id,
+        model="local/model",
+        workspace=None,
+        mode="observe",
+        user_message="Run the large tool.",
+        assistant_message="The operation completed.",
+        protocol_messages=[
+            {
+                "role": "assistant",
+                "tool_calls": [
+                    {
+                        "id": "large-call",
+                        "type": "function",
+                        "function": {"name": "workspace.read_file", "arguments": "x" * 50_000},
+                    }
+                ],
+            },
+            {"role": "tool", "tool_call_id": "large-call", "content": "x" * 5000},
+            {"role": "assistant", "content": "The operation completed."},
+        ],
+    )
+
+    history = chat.get_protocol_history("protocol-overflow")
+    assert history[0] == {"role": "user", "content": "Run the large tool."}
+    assert history[1] == {"role": "assistant", "content": "The operation completed."}
+    assert history[2]["role"] == "assistant"
+    assert "omitted" in history[2]["content"]
+    assert len(json.dumps(history, ensure_ascii=False).encode("utf-8")) <= 8192
 
 
 def test_chat_sessions_can_be_opened_for_desktop_and_listed_across_clients(workspace_tmp_path):
