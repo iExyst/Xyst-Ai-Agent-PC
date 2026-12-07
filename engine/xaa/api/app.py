@@ -11386,6 +11386,7 @@ def create_app(
                 "native_session_messages": True,
                 "native_session_compacted_history": False,
                 "session_compacted_history_local_subset": True,
+                "native_session_compression_ancestors": True,
                 "session_protocol_search_local_subset": True,
                 "session_protocol_history_local_subset": True,
                 "native_session_tool_call_details": False,
@@ -11885,6 +11886,12 @@ def create_app(
                 detail="include_client_metadata must be 'true' or 'false'",
             )
         include_client_metadata = raw_include_client_metadata == "true"
+        raw_include_ancestors = query.get("include_ancestors", "false")
+        if raw_include_ancestors not in {"true", "false"}:
+            raise HTTPException(
+                status_code=400, detail="include_ancestors must be 'true' or 'false'"
+            )
+        include_ancestors = raw_include_ancestors == "true"
         if order not in (None, "oldest", "latest"):
             raise HTTPException(status_code=400, detail="order must be one of: oldest, latest")
         try:
@@ -11915,6 +11922,7 @@ def create_app(
                 include_compacted=include_compacted,
                 include_protocol=include_protocol,
                 include_client_metadata=include_client_metadata,
+                include_ancestors=include_ancestors,
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -11931,6 +11939,7 @@ def create_app(
                 "returned": len(messages),
                 **({"include_compacted": True} if include_compacted else {}),
                 **({"include_protocol": True} if include_protocol else {}),
+                **({"include_ancestors": True} if include_ancestors else {}),
             },
         }
 

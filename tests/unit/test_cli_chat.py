@@ -345,6 +345,101 @@ def test_old_compacted_session_turns_can_be_paged_for_desktop_history(workspace_
     assert page["data"][0]["attachments"] == []
 
 
+def test_session_messages_include_only_ended_compression_ancestors(workspace_tmp_path):
+    store = RunStore(workspace_tmp_path / "cli-chat-compression-ancestors.sqlite3")
+    chat = CLIChatStore(store)
+    for session_id, text in (
+        ("compressed-parent", "Before compression"),
+        ("compression-child", "After compression"),
+        ("ordinary-parent", "Fork source"),
+        ("ordinary-child", "Independent fork"),
+    ):
+        run = store.create_run(
+            objective=f"Append {session_id}",
+            acceptance_criteria=[],
+            workspace=None,
+            mode="observe",
+            model="local/model",
+        )
+        chat.append_turn(
+            session_id,
+            run_id=run["id"],
+            model="local/model",
+            workspace=None,
+            mode="observe",
+            user_message=text,
+            assistant_message=f"Saved: {text}",
+        )
+    with store.connection() as connection:
+        connection.execute(
+            "UPDATE sessions SET ended_at=?,end_reason='compression' WHERE id=?",
+            ("2026-01-01T00:00:00+00:00", "compressed-parent"),
+        )
+        connection.execute(
+            "UPDATE sessions SET parent_session_id=?,created_at=?,updated_at=? WHERE id=?",
+            (
+                "compressed-parent",
+                "2026-01-01T00:00:01+00:00",
+                "2026-01-01T00:00:01+00:00",
+                "compression-child",
+            ),
+        )
+        connection.execute(
+            "UPDATE sessions SET ended_at=?,end_reason='branched' WHERE id=?",
+            ("2026-01-01T00:00:00+00:00", "ordinary-parent"),
+        )
+        connection.execute(
+            "UPDATE sessions SET parent_session_id=?,created_at=?,updated_at=? WHERE id=?",
+            (
+                "ordinary-parent",
+                "2026-01-01T00:00:01+00:00",
+                "2026-01-01T00:00:01+00:00",
+                "ordinary-child",
+            ),
+        )
+
+    default = chat.get_session_messages("compression-child", limit=20, offset=0, order="oldest")
+    expanded = chat.get_session_messages(
+        "compression-child", limit=20, offset=0, order="oldest", include_ancestors=True
+    )
+    ordinary = chat.get_session_messages(
+        "ordinary-child", limit=20, offset=0, order="oldest", include_ancestors=True
+    )
+    assert default is not None and [row["content"] for row in default] == [
+        "After compression",
+        "Saved: After compression",
+    ]
+    assert expanded is not None and [row["content"] for row in expanded] == [
+        "Before compression",
+        "Saved: Before compression",
+        "After compression",
+        "Saved: After compression",
+    ]
+    assert ordinary is not None and [row["content"] for row in ordinary] == [
+        "Independent fork",
+        "Saved: Independent fork",
+    ]
+
+    with TestClient(create_app(QuietProvider(), SecretStr(TOKEN), store=store)) as client:
+        response = client.get(
+            "/api/sessions/compression-child/messages?include_ancestors=true&limit=20",
+            headers=HEADERS,
+        )
+        invalid = client.get(
+            "/api/sessions/compression-child/messages?include_ancestors=1",
+            headers=HEADERS,
+        )
+    assert response.status_code == 200
+    assert [item["content"] for item in response.json()["data"]] == [
+        "Before compression",
+        "Saved: Before compression",
+        "After compression",
+        "Saved: After compression",
+    ]
+    assert response.json()["pagination"]["include_ancestors"] is True
+    assert invalid.status_code == 400
+
+
 def test_session_search_indexes_public_tool_names_but_not_arguments_or_results(
     workspace_tmp_path,
 ):

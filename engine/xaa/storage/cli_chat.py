@@ -58,6 +58,20 @@ def _clip_tool_result(value: str, max_bytes: int) -> str:
     return prefix + suffix
 
 
+def _compression_edge_precedes_parent_end(parent_ended_at: str, child_created_at: str) -> bool:
+    """Return whether a stored parent compression ended before its child began."""
+    try:
+        parent_ended = datetime.fromisoformat(parent_ended_at)
+        child_created = datetime.fromisoformat(child_created_at)
+    except ValueError:
+        return False
+    if parent_ended.tzinfo is None:
+        parent_ended = parent_ended.replace(tzinfo=UTC)
+    if child_created.tzinfo is None:
+        child_created = child_created.replace(tzinfo=UTC)
+    return parent_ended.astimezone(UTC) <= child_created.astimezone(UTC)
+
+
 class CLIChatStore:
     def __init__(self, runs: RunStore) -> None:
         self.runs = runs
@@ -557,6 +571,7 @@ class CLIChatStore:
         include_compacted: bool = False,
         include_protocol: bool = False,
         include_client_metadata: bool = False,
+        include_ancestors: bool = False,
     ) -> list[dict[str, Any]] | None:
         """Return one chronologically ordered page of messages from an owned CLI session."""
         self.validate_id(session_id)
@@ -573,22 +588,63 @@ class CLIChatStore:
             ).fetchone()
             if owned is None:
                 return None
-            if include_compacted:
-                rows = connection.execute(
-                    "SELECT id,session_id,role,content,created_at,sequence,protocol_data,run_id,1 AS compacted "
-                    "FROM session_message_archive WHERE session_id=? UNION ALL "
-                    "SELECT id,session_id,role,content,created_at,sequence,protocol_data,run_id,0 AS compacted "
-                    "FROM messages WHERE session_id=? "
-                    f"ORDER BY sequence {direction} LIMIT ? OFFSET ?",
-                    (session_id, session_id, limit, offset),
-                ).fetchall()
-            else:
-                rows = connection.execute(
-                    "SELECT id,session_id,role,content,created_at,sequence,protocol_data,run_id,0 AS compacted "
-                    "FROM messages "
-                    f"WHERE session_id=? ORDER BY sequence {direction} LIMIT ? OFFSET ?",
-                    (session_id, limit, offset),
-                ).fetchall()
+            lineage = [session_id]
+            if include_ancestors:
+                child = connection.execute(
+                    "SELECT parent_session_id,created_at FROM sessions WHERE id=?",
+                    (session_id,),
+                ).fetchone()
+                visited = {session_id}
+                while child is not None and child["parent_session_id"] is not None:
+                    parent_id = str(child["parent_session_id"])
+                    if parent_id in visited or len(lineage) >= 64:
+                        break
+                    parent = connection.execute(
+                        "SELECT s.id,s.parent_session_id,s.created_at,s.ended_at,s.end_reason "
+                        "FROM sessions AS s JOIN cli_chat_config AS c ON c.session_id=s.id "
+                        "WHERE s.id=? AND s.channel='cli' AND s.account_id='local-user'",
+                        (parent_id,),
+                    ).fetchone()
+                    # A parent_session_id alone denotes a fork. Only an ended
+                    # compression session that precedes its child is transcript ancestry.
+                    if (
+                        parent is None
+                        or parent["end_reason"] != "compression"
+                        or parent["ended_at"] is None
+                        or not _compression_edge_precedes_parent_end(
+                            str(parent["ended_at"]), str(child["created_at"])
+                        )
+                    ):
+                        break
+                    visited.add(parent_id)
+                    lineage.append(parent_id)
+                    child = parent
+
+            placeholders = ",".join("?" for _ in lineage)
+            archive_query = (
+                "SELECT id,session_id,role,content,created_at,sequence,protocol_data,run_id,1 AS compacted "
+                "FROM session_message_archive WHERE session_id IN (" + placeholders + ") UNION ALL "
+                if include_compacted
+                else ""
+            )
+            current_query = (
+                "SELECT id,session_id,role,content,created_at,sequence,protocol_data,run_id,0 AS compacted "
+                "FROM messages WHERE session_id IN (" + placeholders + ")"
+            )
+            chronological_lineage = list(reversed(lineage))
+            lineage_order = (
+                "CASE session_id "
+                + " ".join(f"WHEN ? THEN {index}" for index, _ in enumerate(chronological_lineage))
+                + " END"
+            )
+            order_sql = f"{lineage_order} {direction},sequence {direction}"
+            transcript_query = "SELECT * FROM (" + archive_query + current_query + ") AS transcript"
+            rows = connection.execute(
+                transcript_query + f" ORDER BY {order_sql} LIMIT ? OFFSET ?",
+                (*lineage, *lineage, *chronological_lineage, limit, offset)
+                if include_compacted
+                else (*lineage, *chronological_lineage, limit, offset),
+            ).fetchall()
         records = [dict(row) for row in rows]
         if order == "latest":
             records.reverse()
