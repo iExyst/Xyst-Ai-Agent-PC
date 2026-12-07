@@ -1,5 +1,9 @@
 # Local-model baseline
 
+## Current-code structured tool diagnostic (2026-12-07)
+
+The final local-model gate passed on the already-installed `qwen/qwen3.5-9b` using the default loopback endpoint. `scripts/lm_studio_tool_diagnostic.py` requested one harmless `add_numbers(40, 2)` tool call, parsed and validated its integer arguments, returned `42`, and received the correct final response. The saved acceptance is [`.acceptance/live-lm-studio-diagnostic-20261207-6f5f335cfb9547e8823f432afe1523af/report.json`](../../.acceptance/live-lm-studio-diagnostic-20261207-6f5f335cfb9547e8823f432afe1523af/report.json). The diagnostic unloaded its model; the local API server was stopped afterward. No project workspace content, downloads, or cloud inference were used. This is a single integration diagnostic and does not replace the broader multi-repetition benchmark or prove general model reliability.
+
 ## Current Windows host spot check (2026-11-29)
 
 Ran `uv run python scripts/benchmark_local_models.py --models qwen/qwen3.5-9b --repetitions 2` on Windows 11 build 26200 with an AMD Family 26 processor and NVIDIA RTX 5080 (driver 621.24). The benchmark found no preexisting loaded instance, loaded the already-installed model at 16,384 context in 5.86 seconds, ran four isolated fixtures, and unloaded the instance afterward. Two random-nonce reads and two targeted file edits passed (**4/4**) and reached `verifying`; the unrelated fixture file stayed unchanged and no tool intent remained unresolved. All **11/11** proposed tool calls were parseable and schema-valid, with zero invalid completion envelopes or request errors. Median request latency, including each harmless capability diagnostic, was **1.98 seconds**; median trial durations were **10.53 seconds** for reads and **20.36 seconds** for edits.
