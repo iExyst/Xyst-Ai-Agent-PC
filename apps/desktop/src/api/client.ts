@@ -145,9 +145,11 @@ export class EngineClient {
   }
 
   chatSessions(): Promise<ChatSessionSummary[]> { return this.#request('/chat/sessions'); }
-  chatSession(sessionId: string): Promise<ChatSession> { return this.#request(`/chat/sessions/${encodeURIComponent(sessionId)}`); }
+  chatSession(sessionId: string, includeCompacted = false): Promise<ChatSession> {
+    return this.#request(`/chat/sessions/${encodeURIComponent(sessionId)}${includeCompacted ? '?include_compacted=true' : ''}`);
+  }
   renameChatSession(sessionId: string, title: string): Promise<ChatSession> {
-    return this.#request(`/chat/sessions/${encodeURIComponent(sessionId)}`, {method:'PATCH',body:JSON.stringify({title})});
+    return this.#request(`/chat/sessions/${encodeURIComponent(sessionId)}?include_compacted=true`, {method:'PATCH',body:JSON.stringify({title})});
   }
   openChatSession(sessionId: string, settings: ChatSessionSettings): Promise<ChatSession> {
     return this.#request(`/chat/sessions/${encodeURIComponent(sessionId)}`, {method:'POST',body:JSON.stringify(settings)});

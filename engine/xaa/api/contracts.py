@@ -386,6 +386,7 @@ class CLIChatMessageRecord(BaseModel):
     content: str
     run_id: str
     attachments: list[CLIChatAttachmentRecord] = Field(max_length=1)
+    compacted: bool = False
 
 
 class CLIChatSessionRecord(BaseModel):

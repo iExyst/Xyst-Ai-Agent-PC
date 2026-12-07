@@ -202,6 +202,32 @@ def test_pruned_session_messages_remain_available_as_compacted_history(workspace
     assert full[0]["compacted"] is True
     assert "compacted" not in full[-1]
 
+    active_conversation = chat.get("archive-session")
+    assert active_conversation is not None
+    assert len(active_conversation["messages"]) == 12
+    assert all(not message.get("compacted") for message in active_conversation["messages"])
+    visible_conversation = chat.get("archive-session", include_compacted=True)
+    assert visible_conversation is not None
+    assert len(visible_conversation["messages"]) == 14
+    assert visible_conversation["messages"][0]["content"] == "archived user 0"
+    assert visible_conversation["messages"][0]["compacted"] is True
+    assert visible_conversation["messages"][-1]["content"] == "archived answer 6"
+    replay_context = chat.get_protocol_history("archive-session")
+    assert "archived user 0" not in repr(replay_context)
+
+    with TestClient(create_app(QuietProvider(), SecretStr(TOKEN), store=store)) as client:
+        default_response = client.get("/chat/sessions/archive-session", headers=HEADERS)
+        expanded_response = client.get(
+            "/chat/sessions/archive-session?include_compacted=true", headers=HEADERS
+        )
+    assert default_response.status_code == 200
+    assert len(default_response.json()["messages"]) == 12
+    assert not any(message["compacted"] for message in default_response.json()["messages"])
+    assert expanded_response.status_code == 200
+    assert len(expanded_response.json()["messages"]) == 14
+    assert expanded_response.json()["messages"][0]["compacted"] is True
+    assert expanded_response.json()["messages"][-1]["compacted"] is False
+
     timeline = chat.get_session_timeline("archive-session", limit=1, after_row_id=0)
     assert timeline is not None
     assert timeline["entries"][0]["row_id"] == 1
@@ -229,6 +255,30 @@ def test_pruned_session_messages_remain_available_as_compacted_history(workspace
     assert forked is not None and [item["content"] for item in forked] == [
         item["content"] for item in full
     ]
+
+    next_run = store.create_run(
+        objective="Continue the archived session",
+        acceptance_criteria=[],
+        workspace=None,
+        mode="observe",
+        model="local/model",
+    )
+    with TestClient(create_app(QuietProvider(), SecretStr(TOKEN), store=store)) as client:
+        appended = client.post(
+            "/chat/sessions/archive-session/turn",
+            headers=HEADERS,
+            json={
+                "run_id": next_run["id"],
+                "model": "local/model",
+                "workspace": None,
+                "mode": "observe",
+                "user_message": "Next question",
+                "assistant_message": "Next answer",
+            },
+        )
+    assert appended.status_code == 200
+    assert appended.json()["messages"][0]["compacted"] is True
+    assert appended.json()["messages"][-1]["content"] == "Next answer"
 
 
 def test_session_search_indexes_public_tool_names_but_not_arguments_or_results(

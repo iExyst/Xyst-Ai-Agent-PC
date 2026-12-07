@@ -3917,6 +3917,11 @@ export interface components {
         CLIChatMessageRecord: {
             /** Attachments */
             attachments: components["schemas"]["CLIChatAttachmentRecord"][];
+            /**
+             * Compacted
+             * @default false
+             */
+            compacted: boolean;
             /** Content */
             content: string;
             /**
@@ -9902,7 +9907,9 @@ export interface operations {
     };
     get_cli_chat_session_chat_sessions__session_id__get: {
         parameters: {
-            query?: never;
+            query?: {
+                include_compacted?: boolean;
+            };
             header?: never;
             path: {
                 session_id: string;
@@ -9997,7 +10004,9 @@ export interface operations {
     };
     rename_cli_chat_session_chat_sessions__session_id__patch: {
         parameters: {
-            query?: never;
+            query?: {
+                include_compacted?: boolean;
+            };
             header?: never;
             path: {
                 session_id: string;

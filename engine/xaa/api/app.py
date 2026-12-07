@@ -8075,9 +8075,13 @@ def create_app(
         return {"session_id": fork_id}
 
     @app.get("/chat/sessions/{session_id}", response_model=CLIChatSessionRecord)
-    def get_cli_chat_session(session_id: str, _: None = Depends(authenticate)) -> dict[str, Any]:
+    def get_cli_chat_session(
+        session_id: str,
+        include_compacted: bool = Query(default=False),
+        _: None = Depends(authenticate),
+    ) -> dict[str, Any]:
         try:
-            record = cli_chat_store.get(session_id)
+            record = cli_chat_store.get(session_id, include_compacted=include_compacted)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         if record is None:
@@ -8092,12 +8096,13 @@ def create_app(
     def rename_cli_chat_session(
         session_id: str,
         payload: CLIChatSessionTitle,
+        include_compacted: bool = Query(default=False),
         _: None = Depends(authenticate),
     ) -> dict[str, Any]:
         try:
             if not cli_chat_store.rename(session_id, payload.title):
                 raise HTTPException(status_code=404, detail="Chat session not found.")
-            record = cli_chat_store.get(session_id)
+            record = cli_chat_store.get(session_id, include_compacted=include_compacted)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         if record is None:
@@ -8133,7 +8138,7 @@ def create_app(
         _: None = Depends(authenticate),
     ) -> dict[str, Any]:
         try:
-            return cli_chat_store.append_turn(
+            record = cli_chat_store.append_turn(
                 session_id,
                 run_id=payload.run_id,
                 model=payload.model,
@@ -8142,6 +8147,10 @@ def create_app(
                 user_message=payload.user_message,
                 assistant_message=payload.assistant_message,
             )
+            expanded = cli_chat_store.get(session_id, include_compacted=True)
+            if expanded is not None:
+                return expanded
+            return record
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Chat run not found.") from exc
         except ValueError as exc:

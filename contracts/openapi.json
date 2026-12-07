@@ -656,6 +656,11 @@
             "title": "Attachments",
             "type": "array"
           },
+          "compacted": {
+            "default": false,
+            "title": "Compacted",
+            "type": "boolean"
+          },
           "content": {
             "title": "Content",
             "type": "string"
@@ -15081,6 +15086,16 @@
               "title": "Session Id",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "include_compacted",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Compacted",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -15122,6 +15137,16 @@
             "schema": {
               "title": "Session Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_compacted",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Compacted",
+              "type": "boolean"
             }
           }
         ],

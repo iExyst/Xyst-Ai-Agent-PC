@@ -33,7 +33,7 @@ export function ConversationSessionsPanel({
     const revision=titleRevision.current;
     void Promise.all([
       client.chatSessions(),
-      sessionId?client.chatSession(sessionId):Promise.resolve(undefined),
+      sessionId?client.chatSession(sessionId,true):Promise.resolve(undefined),
     ]).then(([rows,record])=>{
       if(!cancelled&&revision===titleRevision.current){setItems(rows);if(record){setSession(record);if(!titleDirty.current)setTitleDraft(record.title);selection.current(sessionId,record);}}
     }).catch(failure=>{if(!cancelled)setError(String(failure));});
@@ -46,7 +46,7 @@ export function ConversationSessionsPanel({
     setBusy(true);
     const revision=titleRevision.current;
     try {
-      const record=await client.chatSession(id);
+      const record=await client.chatSession(id,true);
       if(revision===titleRevision.current){setSession(record);if(!titleDirty.current)setTitleDraft(record.title);selection.current(id,record);}
     } catch(failure){setSession(undefined);setError(String(failure));}
     finally{setBusy(false);}

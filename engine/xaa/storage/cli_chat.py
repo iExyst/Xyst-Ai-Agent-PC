@@ -69,7 +69,7 @@ class CLIChatStore:
                 "Chat session IDs may contain only letters, numbers, '.', '_' and '-'."
             )
 
-    def get(self, session_id: str) -> dict[str, Any] | None:
+    def get(self, session_id: str, *, include_compacted: bool = False) -> dict[str, Any] | None:
         self.validate_id(session_id)
         with self.runs.connection() as connection:
             row = connection.execute(
@@ -80,11 +80,23 @@ class CLIChatStore:
             ).fetchone()
             if row is None:
                 return None
-            messages = connection.execute(
-                "SELECT role,content,run_id FROM messages WHERE session_id=? "
-                "ORDER BY sequence DESC LIMIT ?",
-                (session_id, _MAX_MESSAGES),
-            ).fetchall()
+            if include_compacted:
+                messages = connection.execute(
+                    "SELECT role,content,run_id,compacted FROM ("
+                    "SELECT role,content,run_id,sequence,1 AS compacted FROM ("
+                    "SELECT role,content,run_id,sequence FROM session_message_archive "
+                    "WHERE session_id=? ORDER BY sequence DESC LIMIT ?"
+                    ") UNION ALL SELECT role,content,run_id,sequence,0 AS compacted "
+                    "FROM messages WHERE session_id=?"
+                    ") ORDER BY sequence DESC",
+                    (session_id, _MAX_MESSAGES, session_id),
+                ).fetchall()
+            else:
+                messages = connection.execute(
+                    "SELECT role,content,run_id,0 AS compacted FROM messages WHERE session_id=? "
+                    "ORDER BY sequence DESC LIMIT ?",
+                    (session_id, _MAX_MESSAGES),
+                ).fetchall()
             user_run_ids = list({item["run_id"] for item in messages if item["role"] == "user"})
             attachments_by_run: dict[str, list[dict[str, Any]]] = {}
             if user_run_ids:
@@ -110,6 +122,8 @@ class CLIChatStore:
         ordered_messages: list[dict[str, Any]] = []
         for item in reversed(messages):
             message = dict(item)
+            if message.pop("compacted", 0):
+                message["compacted"] = True
             attachments = (
                 attachments_by_run.get(message["run_id"], []) if message["role"] == "user" else []
             )

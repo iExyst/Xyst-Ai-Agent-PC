@@ -5,11 +5,11 @@ import {selectLocalModel} from './navigation';
 test('desktop resumes a terminal chat session through coordinator runs and saves the next turn',async({page},testInfo)=>{
   const stamp='2026-11-08T12:00:00Z';
   const originalMessages=[
-    {role:'user',content:'Earlier question',run_id:'terminal-run-1',attachments:[{artifact_id:'terminal-image',filename:'earlier-image.png',media_type:'image/png',size_bytes:32}]},
-    {role:'assistant',content:'Earlier reply',run_id:'terminal-run-1',attachments:[]},
+    {role:'user',content:'Earlier question',run_id:'terminal-run-1',compacted:true,attachments:[{artifact_id:'terminal-image',filename:'earlier-image.png',media_type:'image/png',size_bytes:32}]},
+    {role:'assistant',content:'Earlier reply',run_id:'terminal-run-1',compacted:true,attachments:[]},
     {role:'user',content:'Earlier inventory',run_id:'terminal-run-2',attachments:[{artifact_id:'chat-csv',filename:'records.csv',media_type:'text/csv',size_bytes:26}]},
   ];
-  let messages:Array<{role:string;content:string;run_id:string;attachments?:Array<{artifact_id:string;filename:string;media_type:string;size_bytes:number}>}>=[...originalMessages];
+  let messages:Array<{role:string;content:string;run_id:string;compacted?:boolean;attachments?:Array<{artifact_id:string;filename:string;media_type:string;size_bytes:number}>}>=[...originalMessages];
   const run={id:'desktop-chat-run',objective:'',state:'verifying',revision:1,acceptance_criteria:[],model:'fixture/model',workspace:'C:\\fixture',mode:'observe',created_at:stamp,updated_at:stamp,limits:{max_iterations:8,max_seconds:60,max_total_tokens:null,max_output_tokens:null,pre_inference_token_reservations:false},file_checks:[]};
   let submittedObjective='';
   let submittedImage='';
@@ -104,6 +104,8 @@ test('desktop resumes a terminal chat session through coordinator runs and saves
   await page.getByRole('button',{name:'Continue in workspace'}).click();
   await expect(page.getByRole('heading',{name:'Continue the conversation'})).toBeVisible();
   await expect(page.getByRole('list',{name:'Conversation messages'}).getByText('Earlier reply',{exact:true})).toBeVisible();
+  await expect(page.getByText('Earlier compacted messages are shown for reference. They are not automatically sent back to the model.')).toBeVisible();
+  await expect(page.getByRole('list',{name:'Conversation messages'}).getByText('X.A.A. · COMPACTED')).toBeVisible();
   await page.getByRole('button',{name:'New conversation',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Continue the conversation'})).toBeVisible();
   await expect(page.getByRole('heading',{name:'New conversation',exact:true})).toBeVisible();
@@ -126,7 +128,9 @@ test('desktop resumes a terminal chat session through coordinator runs and saves
   await page.getByLabel('Objective',{exact:true}).fill(longTurn);
   await page.getByRole('button',{name:'Send message',exact:true}).click();
 
-  await expect.poll(()=>submittedObjective).toContain('Attachment retained in run terminal-run-1; file contents are not part of this turn.');
+  await expect.poll(()=>submittedObjective).toContain('Attachment retained in run terminal-run-2; file contents are not part of this turn.');
+  expect(submittedObjective).not.toContain('Earlier question');
+  expect(submittedObjective).not.toContain('Earlier reply');
   await expect.poll(()=>savedUserMessage).toBe(longTurn);
   await expect.poll(()=>submittedObjective.length).toBeLessThanOrEqual(10000);
   await expect.poll(()=>savedAssistantMessage).toBe('Desktop continued the saved conversation.');
