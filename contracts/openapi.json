@@ -3068,6 +3068,64 @@
         "title": "HermesRunSubmitResponse",
         "type": "object"
       },
+      "HermesSessionChatCompletionResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "message": {
+            "additionalProperties": true,
+            "title": "Message",
+            "type": "object"
+          },
+          "object": {
+            "const": "hermes.session.chat.completion",
+            "default": "hermes.session.chat.completion",
+            "title": "Object",
+            "type": "string"
+          },
+          "runtime": {
+            "additionalProperties": true,
+            "title": "Runtime",
+            "type": "object"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "usage": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usage"
+          },
+          "xaa": {
+            "additionalProperties": true,
+            "title": "Xaa",
+            "type": "object"
+          }
+        },
+        "required": [
+          "status",
+          "session_id",
+          "message",
+          "usage",
+          "runtime",
+          "xaa"
+        ],
+        "title": "HermesSessionChatCompletionResponse",
+        "type": "object"
+      },
       "HermesSessionChatRequest": {
         "additionalProperties": false,
         "description": "Text-only asynchronous turn submission for a saved local Hermes session.",
@@ -12370,7 +12428,7 @@
     },
     "/api/sessions/{session_id}/chat": {
       "post": {
-        "operationId": "submit_hermes_session_chat_api_sessions__session_id__chat_post",
+        "operationId": "complete_hermes_session_chat_api_sessions__session_id__chat_post",
         "parameters": [
           {
             "in": "path",
@@ -12393,11 +12451,11 @@
           "required": true
         },
         "responses": {
-          "202": {
+          "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HermesSessionChatSubmitResponse"
+                  "$ref": "#/components/schemas/HermesSessionChatCompletionResponse"
                 }
               }
             },
@@ -12419,7 +12477,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Submit Hermes Session Chat"
+        "summary": "Complete Hermes Session Chat"
       }
     },
     "/api/sessions/{session_id}/chat/stream": {
@@ -12475,6 +12533,60 @@
           }
         ],
         "summary": "Stream Hermes Session Chat"
+      }
+    },
+    "/api/sessions/{session_id}/chat/submit": {
+      "post": {
+        "operationId": "submit_hermes_session_chat_api_sessions__session_id__chat_submit_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HermesSessionChatRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HermesSessionChatSubmitResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Submit Hermes Session Chat"
       }
     },
     "/api/sessions/{session_id}/export": {

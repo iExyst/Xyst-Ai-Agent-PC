@@ -603,6 +603,18 @@ class HermesSessionChatSubmitResponse(BaseModel):
     replayed: bool
 
 
+class HermesSessionChatCompletionResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    object: Literal["hermes.session.chat.completion"] = "hermes.session.chat.completion"
+    status: str
+    session_id: str
+    message: dict[str, Any]
+    usage: dict[str, int] | None
+    runtime: dict[str, Any]
+    xaa: dict[str, Any]
+
+
 class HermesSessionModelLockRequestRoute(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -11351,9 +11363,10 @@ def create_app(
                 "native_session_create": True,
                 "native_session_fork": True,
                 "native_session_model_lock": True,
-                "native_session_chat_submit": True,
+                "native_session_chat_submit": False,
+                "session_chat_submit_local_subset": True,
                 "native_session_chat_stream": True,
-                "native_session_chat_sync": False,
+                "native_session_chat_sync": True,
                 "native_session_update": False,
                 "native_session_title_update": True,
                 "native_session_end_reason_update": True,
@@ -11416,6 +11429,9 @@ def create_app(
                     method="POST", path="/api/sessions/{session_id}/fork"
                 ),
                 "session_chat_submit": ApiCapabilityEndpoint(
+                    method="POST", path="/api/sessions/{session_id}/chat/submit"
+                ),
+                "session_chat_sync": ApiCapabilityEndpoint(
                     method="POST", path="/api/sessions/{session_id}/chat"
                 ),
                 "session_chat_stream": ApiCapabilityEndpoint(
@@ -12128,7 +12144,7 @@ def create_app(
         )
 
     @app.post(
-        "/api/sessions/{session_id}/chat",
+        "/api/sessions/{session_id}/chat/submit",
         response_model=HermesSessionChatSubmitResponse,
         status_code=status.HTTP_202_ACCEPTED,
     )
@@ -12165,6 +12181,54 @@ def create_app(
             run_status=submitted.status,
             events_url=f"/v1/runs/{submitted.run_id}/events",
             replayed=submitted.replayed,
+        )
+
+    @app.post(
+        "/api/sessions/{session_id}/chat",
+        response_model=HermesSessionChatCompletionResponse,
+    )
+    async def complete_hermes_session_chat(
+        session_id: str,
+        payload: HermesSessionChatRequest,
+        request: Request,
+        _: None = Depends(authenticate),
+    ) -> HermesSessionChatCompletionResponse:
+        submitted = await submit_hermes_session_chat(session_id, payload, request, _=None)
+        terminal_states = {
+            RunState.VERIFYING.value,
+            RunState.COMPLETED.value,
+            RunState.FAILED.value,
+            RunState.CANCELLED.value,
+            RunState.BLOCKED.value,
+            RunState.PAUSED.value,
+            RunState.WAITING_FOR_APPROVAL.value,
+        }
+        while True:
+            run = await asyncio.to_thread(run_store.get_run, submitted.run_id)
+            if run is None:
+                raise HTTPException(status_code=404, detail="Run not found.")
+            if run["state"] in terminal_states:
+                break
+            await asyncio.sleep(0.1)
+        events, usage = await asyncio.gather(
+            asyncio.to_thread(run_store.public_events, submitted.run_id, 0),
+            asyncio.to_thread(run_store.usage_report, submitted.run_id),
+        )
+        content, _inference_id = final_assistant_text(events)
+        state = str(run["state"])
+        response_status = "completed" if state == RunState.COMPLETED.value else state
+        return HermesSessionChatCompletionResponse(
+            status=response_status,
+            session_id=session_id,
+            message={"role": "assistant", "content": content or ""},
+            usage=usage,
+            runtime={"model": str(run["model"]), "route_source": "xaa_local_session"},
+            xaa={
+                "run_id": submitted.run_id,
+                "run_status": state,
+                "events_url": submitted.events_url,
+                "candidate_requires_owner_review": state == RunState.VERIFYING.value,
+            },
         )
 
     @app.post(

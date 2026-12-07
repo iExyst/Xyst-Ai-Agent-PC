@@ -303,8 +303,8 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Submit Hermes Session Chat */
-        post: operations["submit_hermes_session_chat_api_sessions__session_id__chat_post"];
+        /** Complete Hermes Session Chat */
+        post: operations["complete_hermes_session_chat_api_sessions__session_id__chat_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -325,6 +325,23 @@ export interface paths {
          * @description Stream a session turn from durable coordinator events; never run a second agent loop.
          */
         post: operations["stream_hermes_session_chat_api_sessions__session_id__chat_stream_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/sessions/{session_id}/chat/submit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit Hermes Session Chat */
+        post: operations["submit_hermes_session_chat_api_sessions__session_id__chat_submit_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4696,6 +4713,35 @@ export interface components {
             /** Status */
             status: string;
         };
+        /** HermesSessionChatCompletionResponse */
+        HermesSessionChatCompletionResponse: {
+            /** Message */
+            message: {
+                [key: string]: unknown;
+            };
+            /**
+             * Object
+             * @default hermes.session.chat.completion
+             * @constant
+             */
+            object: "hermes.session.chat.completion";
+            /** Runtime */
+            runtime: {
+                [key: string]: unknown;
+            };
+            /** Session Id */
+            session_id: string;
+            /** Status */
+            status: string;
+            /** Usage */
+            usage: {
+                [key: string]: number;
+            } | null;
+            /** Xaa */
+            xaa: {
+                [key: string]: unknown;
+            };
+        };
         /**
          * HermesSessionChatRequest
          * @description Text-only asynchronous turn submission for a saved local Hermes session.
@@ -8070,7 +8116,7 @@ export interface operations {
             };
         };
     };
-    submit_hermes_session_chat_api_sessions__session_id__chat_post: {
+    complete_hermes_session_chat_api_sessions__session_id__chat_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -8086,12 +8132,12 @@ export interface operations {
         };
         responses: {
             /** @description Successful Response */
-            202: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HermesSessionChatSubmitResponse"];
+                    "application/json": components["schemas"]["HermesSessionChatCompletionResponse"];
                 };
             };
             /** @description Validation Error */
@@ -8127,6 +8173,41 @@ export interface operations {
                 };
                 content: {
                     "text/event-stream": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_hermes_session_chat_api_sessions__session_id__chat_submit_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HermesSessionChatRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HermesSessionChatSubmitResponse"];
                 };
             };
             /** @description Validation Error */

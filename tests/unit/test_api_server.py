@@ -3172,17 +3172,22 @@ def test_hermes_session_chat_submits_a_durable_coordinator_run(
     store = RunStore(workspace_tmp_path / "api-server-hermes-session-chat.sqlite3")
     app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
     with TestClient(app) as client:
-        path = "/api/sessions/chat-session/chat"
+        path = "/api/sessions/chat-session/chat/submit"
         assert client.post(path, json={"input": "Hello"}).status_code == 401
         capabilities = client.get("/v1/capabilities", headers=HEADERS).json()
-        assert capabilities["features"]["native_session_chat_submit"] is True
-        assert capabilities["features"]["native_session_chat_sync"] is False
+        assert capabilities["features"]["native_session_chat_submit"] is False
+        assert capabilities["features"]["session_chat_submit_local_subset"] is True
+        assert capabilities["features"]["native_session_chat_sync"] is True
         assert capabilities["features"]["native_session_chat_stream"] is True
         assert capabilities["endpoints"]["session_chat_stream"] == {
             "method": "POST",
             "path": "/api/sessions/{session_id}/chat/stream",
         }
         assert capabilities["endpoints"]["session_chat_submit"] == {
+            "method": "POST",
+            "path": "/api/sessions/{session_id}/chat/submit",
+        }
+        assert capabilities["endpoints"]["session_chat_sync"] == {
             "method": "POST",
             "path": "/api/sessions/{session_id}/chat",
         }
@@ -3240,7 +3245,7 @@ def test_hermes_session_chat_submits_a_durable_coordinator_run(
         )
         assert (
             client.post(
-                "/api/sessions/already-active-chat/chat",
+                "/api/sessions/already-active-chat/chat/submit",
                 headers=HEADERS,
                 json={"input": "Second turn"},
             ).status_code
@@ -3307,6 +3312,36 @@ def test_hermes_session_chat_stream_uses_durable_run_events(
         run = store.get_run(run_id)
         assert run is not None
         assert run["model"] == "fixture/model"
+
+
+def test_hermes_session_chat_waits_for_a_durable_coordinator_result(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-hermes-session-chat-sync.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    with TestClient(app) as client:
+        path = "/api/sessions/sync-session/chat"
+        assert client.post(path, json={"input": "Hello"}).status_code == 401
+        created = client.post(
+            "/api/sessions",
+            headers=HEADERS,
+            json={"id": "sync-session", "model": "fixture/model"},
+        )
+        assert created.status_code == 201
+        response = client.post(path, headers=HEADERS, json={"input": "Return a short greeting"})
+        assert response.status_code == 200
+        result = response.json()
+        assert result["object"] == "hermes.session.chat.completion"
+        assert result["session_id"] == "sync-session"
+        assert result["message"]["role"] == "assistant"
+        assert isinstance(result["message"]["content"], str)
+        assert result["usage"]["unmeasured_calls"] >= 0
+        assert result["runtime"]["model"] == "fixture/model"
+        run_id = result["xaa"]["run_id"]
+        run = store.get_run(run_id)
+        assert run is not None
+        assert result["xaa"]["run_status"] == run["state"]
+        assert result["xaa"]["events_url"] == f"/v1/runs/{run_id}/events"
 
 
 def test_hermes_session_model_lock_persists_only_available_models(
