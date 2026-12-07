@@ -19,6 +19,7 @@ _SESSION_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _MAX_MESSAGES = 12
 MAX_SHARED_CHAT_MESSAGE_BYTES = 8192
 _MAX_CONTEXT_BYTES = 96 * 1024
+_MAX_SESSION_PRUNE_MATCHES = 5_000
 
 
 class ChatSessionActiveError(ValueError):
@@ -1288,6 +1289,157 @@ class CLIChatStore:
                 deletable,
             )
             return result.rowcount, skipped_active
+
+    def prune_sessions(
+        self,
+        *,
+        older_than_days: float | None,
+        title_like: str | None,
+        end_reason: str | None,
+        min_messages: int | None,
+        max_messages: int | None,
+        include_archived: bool,
+        dry_run: bool,
+    ) -> dict[str, Any]:
+        """Preview or remove at most 200 stale, ended, unpinned local sessions."""
+        now = datetime.now(UTC).timestamp()
+        cutoff = now - older_than_days * 86400 if older_than_days is not None else None
+        with self.runs.connection() as connection:
+            if not dry_run:
+                connection.execute("BEGIN IMMEDIATE")
+            rows = connection.execute(
+                "SELECT s.id,s.title,s.created_at,s.updated_at,s.ended_at,s.end_reason,"
+                "s.archived,s.pinned,c.model,COUNT(m.id) AS message_count,"
+                "MAX(m.created_at) AS latest_message_at "
+                "FROM sessions AS s JOIN cli_chat_config AS c ON c.session_id=s.id "
+                "LEFT JOIN messages AS m ON m.session_id=s.id "
+                "WHERE s.channel='cli' AND s.account_id='local-user' "
+                "GROUP BY s.id ORDER BY s.id"
+            )
+            matches: list[dict[str, Any]] = []
+            for row in rows:
+                if row["pinned"] or (row["archived"] and not include_archived):
+                    continue
+                title = str(row["title"] or row["id"])
+                reason = row["end_reason"]
+                message_count = int(row["message_count"])
+                if title_like is not None and title_like.casefold() not in title.casefold():
+                    continue
+                if end_reason is not None and reason != end_reason:
+                    continue
+                if min_messages is not None and message_count < min_messages:
+                    continue
+                if max_messages is not None and message_count > max_messages:
+                    continue
+                timestamps: list[float] = []
+                invalid_timestamp = False
+                started_at: float | None = None
+                for value in (row["created_at"], row["updated_at"], row["latest_message_at"]):
+                    if value is None:
+                        continue
+                    try:
+                        parsed = datetime.fromisoformat(str(value))
+                    except ValueError:
+                        invalid_timestamp = True
+                        break
+                    if parsed.tzinfo is None:
+                        parsed = parsed.replace(tzinfo=UTC)
+                    value_timestamp = parsed.timestamp()
+                    timestamps.append(value_timestamp)
+                    if value == row["created_at"]:
+                        started_at = value_timestamp
+                if invalid_timestamp or not timestamps or started_at is None:
+                    continue
+                last_active = max(timestamps)
+                if cutoff is not None and last_active > cutoff:
+                    continue
+                matches.append(
+                    {
+                        "id": str(row["id"]),
+                        "source": "xaa",
+                        "title": title,
+                        "model": str(row["model"]),
+                        "started_at": started_at,
+                        "last_active": last_active,
+                        "message_count": message_count,
+                        "ended": row["ended_at"] is not None,
+                    }
+                )
+                if len(matches) > _MAX_SESSION_PRUNE_MATCHES:
+                    raise ValueError(
+                        "Prune matches exceed the 5,000-session safety limit; add filters."
+                    )
+            matches.sort(key=lambda item: (item["last_active"], item["started_at"], item["id"]))
+            open_matches = [item for item in matches if not item["ended"]]
+            ended_matches = [item for item in matches if item["ended"]]
+            ended_ids = [item["id"] for item in ended_matches]
+            active_ids: set[str] = set()
+            for start in range(0, len(ended_ids), 400):
+                batch = ended_ids[start : start + 400]
+                if not batch:
+                    continue
+                placeholders = ",".join("?" for _ in batch)
+                active_rows = connection.execute(
+                    "SELECT DISTINCT json_extract(e.payload,'$.hermes_session_id') AS session_id "
+                    "FROM run_events AS e JOIN runs AS r ON r.id=e.run_id "
+                    "WHERE e.event_type='run.queued' "
+                    "AND json_extract(e.payload,'$.hermes_session_id') IN (" + placeholders + ") "
+                    "AND r.state NOT IN ('completed','failed','cancelled','blocked','paused')",
+                    batch,
+                ).fetchall()
+                active_ids.update(str(item["session_id"]) for item in active_rows)
+            eligible = [item for item in ended_matches if item["id"] not in active_ids]
+            if dry_run:
+                preview = [
+                    {
+                        key: item[key]
+                        for key in (
+                            "id",
+                            "source",
+                            "title",
+                            "model",
+                            "started_at",
+                            "last_active",
+                            "message_count",
+                        )
+                    }
+                    for item in ended_matches[:200]
+                ]
+                return {
+                    "ok": True,
+                    "removed": 0,
+                    "matched": len(ended_matches),
+                    "skipped_open": len(open_matches),
+                    "skipped_active": len(active_ids),
+                    "oldest_last_active": ended_matches[0]["last_active"]
+                    if ended_matches
+                    else None,
+                    "newest_last_active": ended_matches[-1]["last_active"]
+                    if ended_matches
+                    else None,
+                    "oldest_started_at": min(
+                        (item["started_at"] for item in ended_matches), default=None
+                    ),
+                    "newest_started_at": max(
+                        (item["started_at"] for item in ended_matches), default=None
+                    ),
+                    "sessions": preview,
+                    "preview_truncated": len(ended_matches) > len(preview),
+                }
+            remove_ids = [item["id"] for item in eligible[:200]]
+            for session_id in remove_ids:
+                connection.execute("DELETE FROM messages WHERE session_id=?", (session_id,))
+                connection.execute(
+                    "DELETE FROM sessions WHERE id=? AND channel='cli' AND account_id='local-user'",
+                    (session_id,),
+                )
+            return {
+                "ok": True,
+                "removed": len(remove_ids),
+                "skipped_open": len(open_matches),
+                "skipped_active": len(active_ids),
+                "remaining": max(0, len(eligible) - len(remove_ids)),
+            }
 
     def delete_acp(self, session_id: str, *, model: str, workspace: str, mode: ChatMode) -> bool:
         """Delete only an ACP-shaped session matching its bound runtime settings."""

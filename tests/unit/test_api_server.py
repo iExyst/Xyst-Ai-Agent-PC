@@ -6,6 +6,7 @@ import hashlib
 import json
 import threading
 from collections.abc import AsyncGenerator
+from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -3624,6 +3625,169 @@ def test_hermes_owner_backfill_is_scoped_and_idempotent(workspace_tmp_path: Path
         ).fetchone()[0]
     assert owner == "local-user"
     assert foreign_owner is None
+
+
+def test_hermes_session_prune_previews_then_deletes_a_bounded_safe_subset(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "session-prune.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    now = datetime.now(UTC)
+    old = (now - timedelta(days=120)).isoformat()
+    recent = now.isoformat()
+
+    def add_session(
+        connection,
+        session_id: str,
+        *,
+        created_at: str,
+        updated_at: str,
+        ended: bool = True,
+        pinned: bool = False,
+        archived: bool = False,
+        parent_session_id: str | None = None,
+    ) -> None:
+        connection.execute(
+            "INSERT INTO sessions(id,parent_session_id,channel,account_id,title,pinned,archived,"
+            "created_at,updated_at,ended_at,end_reason) "
+            "VALUES(?,?,'cli','local-user',?,?,?,?,?,?,?)",
+            (
+                session_id,
+                parent_session_id,
+                session_id,
+                int(pinned),
+                int(archived),
+                created_at,
+                updated_at,
+                updated_at if ended else None,
+                "completed" if ended else None,
+            ),
+        )
+        connection.execute(
+            "INSERT INTO cli_chat_config(session_id,model,workspace,mode) "
+            "VALUES(?,'fixture/model',NULL,'observe')",
+            (session_id,),
+        )
+        if session_id == "prune-old":
+            connection.execute(
+                "INSERT INTO messages(id,session_id,sequence,role,content,created_at) "
+                "VALUES('prune-old:1',?,1,'user','old transcript',?)",
+                (session_id, created_at),
+            )
+
+    run = store.create_run(
+        objective="Keep an active linked session",
+        acceptance_criteria=[],
+        workspace=None,
+        mode="observe",
+        model="fixture/model",
+    )
+    with store.connection() as connection:
+        add_session(connection, "prune-old", created_at=old, updated_at=old)
+        add_session(
+            connection,
+            "prune-child",
+            created_at=recent,
+            updated_at=recent,
+            parent_session_id="prune-old",
+        )
+        add_session(connection, "prune-open", created_at=old, updated_at=old, ended=False)
+        add_session(connection, "prune-pinned", created_at=old, updated_at=old, pinned=True)
+        add_session(connection, "prune-archived", created_at=old, updated_at=old, archived=True)
+        add_session(connection, "prune-active", created_at=old, updated_at=old)
+        add_session(connection, "prune-recent", created_at=recent, updated_at=recent)
+        foreign = connection.execute(
+            "INSERT INTO sessions(id,channel,account_id,title,created_at,updated_at,ended_at) "
+            "VALUES('prune-foreign','telegram','remote','Foreign',?,?,?)",
+            (old, old, old),
+        )
+        assert foreign.rowcount == 1
+        store.record_event(
+            connection,
+            run["id"],
+            "run.queued",
+            {"hermes_session_id": "prune-active"},
+        )
+
+    with TestClient(app) as client:
+        path = "/api/sessions/prune"
+        assert client.post(path, json={}).status_code == 401
+        assert client.post(path, headers=HEADERS, json={"cwd_prefix": "C:/"}).status_code == 422
+        capabilities = client.get("/v1/capabilities", headers=HEADERS).json()
+        assert capabilities["features"]["native_session_prune"] is False
+        assert capabilities["features"]["session_prune_local_subset"] is True
+
+        request = {"older_than_days": 90.0, "dry_run": True}
+        preview = client.post(path, headers=HEADERS, json=request)
+        assert preview.status_code == 200
+        assert preview.json()["matched"] == 2
+        assert preview.json()["skipped_open"] == 1
+        assert preview.json()["skipped_active"] == 1
+        assert {item["id"] for item in preview.json()["sessions"]} == {
+            "prune-old",
+            "prune-active",
+        }
+        assert client.get("/api/sessions/prune-old", headers=HEADERS).status_code == 200
+
+        removed = client.post(path, headers=HEADERS, json={"older_than_days": 90.0})
+        assert removed.status_code == 200
+        assert removed.json() == {
+            "ok": True,
+            "removed": 1,
+            "skipped_open": 1,
+            "skipped_active": 1,
+            "remaining": 0,
+        }
+        assert client.get("/api/sessions/prune-old", headers=HEADERS).status_code == 404
+        assert client.get("/api/sessions/prune-active", headers=HEADERS).status_code == 200
+        assert client.get("/api/sessions/prune-open", headers=HEADERS).status_code == 200
+        assert client.get("/api/sessions/prune-pinned", headers=HEADERS).status_code == 200
+        assert client.get("/api/sessions/prune-archived", headers=HEADERS).status_code == 200
+        assert client.get("/api/sessions/prune-recent", headers=HEADERS).status_code == 200
+
+    with store.connection() as connection:
+        child_parent = connection.execute(
+            "SELECT parent_session_id FROM sessions WHERE id='prune-child'"
+        ).fetchone()[0]
+    assert child_parent is None
+
+
+def test_hermes_session_prune_caps_each_delete_batch_at_two_hundred(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "session-prune-cap.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    old = (datetime.now(UTC) - timedelta(days=120)).isoformat()
+    with store.connection() as connection:
+        for index in range(201):
+            session_id = f"prune-cap-{index:03d}"
+            connection.execute(
+                "INSERT INTO sessions(id,channel,account_id,title,created_at,updated_at,ended_at) "
+                "VALUES(?,'cli','local-user',?,?,?,?)",
+                (session_id, session_id, old, old, old),
+            )
+            connection.execute(
+                "INSERT INTO cli_chat_config(session_id,model,workspace,mode) "
+                "VALUES(?,'fixture/model',NULL,'observe')",
+                (session_id,),
+            )
+
+    with TestClient(app) as client:
+        path = "/api/sessions/prune"
+        preview = client.post(
+            path,
+            headers=HEADERS,
+            json={"older_than_days": 90.0, "dry_run": True},
+        )
+        assert preview.status_code == 200
+        assert preview.json()["matched"] == 201
+        assert len(preview.json()["sessions"]) == 200
+        assert preview.json()["preview_truncated"] is True
+        removed = client.post(path, headers=HEADERS, json={"older_than_days": 90.0})
+        assert removed.status_code == 200
+        assert removed.json()["removed"] == 200
+        assert removed.json()["remaining"] == 1
+        assert client.get("/api/sessions/prune-cap-200", headers=HEADERS).status_code == 200
 
 
 def test_chat_completion_request_schema_is_published_in_openapi(workspace_tmp_path: Path) -> None:

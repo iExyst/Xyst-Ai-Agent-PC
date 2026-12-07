@@ -224,6 +224,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sessions/prune": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Prune Hermes Sessions */
+        post: operations["prune_hermes_sessions_api_sessions_prune_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sessions/search": {
         parameters: {
             query?: never;
@@ -4801,6 +4818,37 @@ export interface components {
          * @description Empty request for the single local-profile legacy-owner repair.
          */
         HermesSessionOwnerBackfillRequest: Record<string, never>;
+        /**
+         * HermesSessionPruneRequest
+         * @description Safe local-session subset of Hermes' filterable prune request.
+         */
+        HermesSessionPruneRequest: {
+            /**
+             * Dry Run
+             * @default false
+             */
+            dry_run: boolean;
+            /** End Reason */
+            end_reason?: string | null;
+            /**
+             * Include Archived
+             * @default false
+             */
+            include_archived: boolean;
+            /** Max Messages */
+            max_messages?: number | null;
+            /** Min Messages */
+            min_messages?: number | null;
+            /**
+             * Older Than Days
+             * @default 90
+             */
+            older_than_days: number | null;
+            /** Source */
+            source?: "xaa" | null;
+            /** Title Like */
+            title_like?: string | null;
+        };
         /** InstalledDistribution */
         InstalledDistribution: {
             /** Name */
@@ -7780,6 +7828,41 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["HermesSessionOwnerBackfillRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    prune_hermes_sessions_api_sessions_prune_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HermesSessionPruneRequest"];
             };
         };
         responses: {

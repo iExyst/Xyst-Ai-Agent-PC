@@ -417,6 +417,31 @@ class HermesBulkDeleteSessionsRequest(BaseModel):
     ids: list[StrictStr] = Field(max_length=500)
 
 
+class HermesSessionPruneRequest(BaseModel):
+    """Safe local-session subset of Hermes' filterable prune request."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    older_than_days: float | None = Field(default=90.0, ge=1.0, le=36500.0)
+    source: Literal["xaa"] | None = None
+    title_like: StrictStr | None = Field(default=None, min_length=1, max_length=80)
+    end_reason: StrictStr | None = Field(default=None, min_length=1, max_length=160)
+    min_messages: StrictInt | None = Field(default=None, ge=0, le=500_000)
+    max_messages: StrictInt | None = Field(default=None, ge=0, le=500_000)
+    include_archived: StrictBool = False
+    dry_run: StrictBool = False
+
+    @model_validator(mode="after")
+    def validate_message_range(self) -> HermesSessionPruneRequest:
+        if (
+            self.min_messages is not None
+            and self.max_messages is not None
+            and self.min_messages > self.max_messages
+        ):
+            raise ValueError("min_messages must not exceed max_messages.")
+        return self
+
+
 class HermesSessionImportMessage(BaseModel):
     """Plain text transcript row accepted by the bounded session importer."""
 
@@ -11341,6 +11366,8 @@ def create_app(
                 "session_import_local_text_subset": True,
                 "native_session_mutation_snapshot": True,
                 "native_session_owner_backfill": True,
+                "native_session_prune": False,
+                "session_prune_local_subset": True,
                 "provider_hosted_files": False,
                 "realtime_voice": False,
             },
@@ -11381,6 +11408,9 @@ def create_app(
                 ),
                 "sessions_owner_backfill": ApiCapabilityEndpoint(
                     method="POST", path="/api/sessions/owner-backfill"
+                ),
+                "sessions_prune_local_subset": ApiCapabilityEndpoint(
+                    method="POST", path="/api/sessions/prune"
                 ),
                 "session_fork": ApiCapabilityEndpoint(
                     method="POST", path="/api/sessions/{session_id}/fork"
@@ -11468,6 +11498,33 @@ def create_app(
     ) -> dict[str, Any]:
         stamped = cli_chat_store.backfill_legacy_owners()
         return {"ok": True, "stamped": stamped, "account_id": "local-user"}
+
+    @app.post("/api/sessions/prune", response_model=dict[str, Any])
+    async def prune_hermes_sessions(
+        payload: HermesSessionPruneRequest, _: None = Depends(authenticate)
+    ) -> dict[str, Any]:
+        attributes = ("source", "title_like", "end_reason", "min_messages", "max_messages")
+        older_than_days = payload.older_than_days
+        if (
+            any(
+                name in payload.model_fields_set and getattr(payload, name) is not None
+                for name in attributes
+            )
+            and "older_than_days" not in payload.model_fields_set
+        ):
+            older_than_days = None
+        try:
+            return cli_chat_store.prune_sessions(
+                older_than_days=older_than_days,
+                title_like=payload.title_like,
+                end_reason=payload.end_reason,
+                min_messages=payload.min_messages,
+                max_messages=payload.max_messages,
+                include_archived=payload.include_archived,
+                dry_run=payload.dry_run,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @app.post(
         "/api/sessions/import",
