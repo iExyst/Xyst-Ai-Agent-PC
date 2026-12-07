@@ -2551,6 +2551,7 @@ def test_hermes_session_list_get_and_delete_are_authenticated(workspace_tmp_path
     app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
     with TestClient(app) as client:
         assert client.get("/api/sessions").status_code == 401
+        assert client.get("/api/sessions/stats").status_code == 401
         assert client.get("/api/sessions/parity-session").status_code == 401
         assert client.delete("/api/sessions/parity-session").status_code == 401
         assert (
@@ -2560,6 +2561,7 @@ def test_hermes_session_list_get_and_delete_are_authenticated(workspace_tmp_path
         capabilities = client.get("/v1/capabilities", headers=HEADERS).json()
         assert capabilities["features"]["native_session_list"] is True
         assert capabilities["features"]["native_session_search"] is True
+        assert capabilities["features"]["native_session_stats"] is True
         assert capabilities["features"]["native_session_create"] is True
         assert capabilities["features"]["native_session_title_update"] is True
         created = client.post(
@@ -2613,6 +2615,15 @@ def test_hermes_session_list_get_and_delete_are_authenticated(workspace_tmp_path
             client.get("/api/sessions/search?q=cobalt&limit=101", headers=HEADERS).status_code
             == 422
         )
+        stats = client.get("/api/sessions/stats", headers=HEADERS)
+        assert stats.status_code == 200
+        assert stats.json() == {
+            "total": 2,
+            "active_store": 2,
+            "archived": 0,
+            "messages": 1,
+            "by_source": {"xaa": 2},
+        }
 
         listed = client.get("/api/sessions?limit=1&offset=0", headers=HEADERS)
         assert listed.status_code == 200

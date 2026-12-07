@@ -11724,6 +11724,31 @@
         "summary": "Search Hermes Sessions"
       }
     },
+    "/api/sessions/stats": {
+      "get": {
+        "operationId": "get_hermes_session_stats_api_sessions_stats_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Hermes Session Stats Api Sessions Stats Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Hermes Session Stats"
+      }
+    },
     "/api/sessions/{session_id}": {
       "delete": {
         "operationId": "delete_hermes_session_api_sessions__session_id__delete",

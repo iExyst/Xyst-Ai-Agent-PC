@@ -226,6 +226,26 @@ class CLIChatStore:
             ).fetchone()
         return dict(row) if row is not None else None
 
+    def get_session_stats(self) -> dict[str, Any]:
+        """Count locally stored CLI sessions and their saved text messages."""
+        with self.runs.connection() as connection:
+            row = connection.execute(
+                "SELECT COUNT(*) AS total, "
+                "SUM(CASE WHEN s.archived=0 THEN 1 ELSE 0 END) AS active_store, "
+                "SUM(CASE WHEN s.archived=1 THEN 1 ELSE 0 END) AS archived, "
+                "(SELECT COUNT(*) FROM messages AS m JOIN sessions AS owned ON owned.id=m.session_id "
+                "WHERE owned.channel='cli' AND owned.account_id='local-user') AS messages "
+                "FROM sessions AS s JOIN cli_chat_config AS c ON c.session_id=s.id "
+                "WHERE s.channel='cli' AND s.account_id='local-user'"
+            ).fetchone()
+        return {
+            "total": int(row["total"] or 0),
+            "active_store": int(row["active_store"] or 0),
+            "archived": int(row["archived"] or 0),
+            "messages": int(row["messages"] or 0),
+            "by_source": {"xaa": int(row["total"] or 0)},
+        }
+
     def search_session_summaries(
         self,
         query: str,
