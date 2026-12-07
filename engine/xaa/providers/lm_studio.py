@@ -252,6 +252,7 @@ class LMStudioProvider:
                     messages=messages,
                     tools=tools,
                     max_output_tokens=DIAGNOSTIC_OUTPUT_TOKENS,
+                    temperature=0.0,
                 )
             choice = validate_completion(response)
             if choice.finish_reason in {"length", "content_filter"}:

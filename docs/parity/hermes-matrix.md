@@ -1,8 +1,20 @@
+## Physical microphone retest is inconclusive (2026-12-07)
+
+One authorized 2-second local capture attempt measured no signal and submitted no audio. The acceptance script checked before asynchronous PCM conversion had finished, so no conclusion can be drawn about the app's no-signal message. It now waits for either the local WAV attachment or no-signal alert and retains only aggregate RMS metrics on failure. There was no second attempt. Evidence: [report](../../.acceptance/physical-microphone-424bfae2-8cc9-45d4-b5d5-02f86b1031b0/report.json). Physical microphone acceptance remains open.
+
+## Pass current-source live Phase 5 procedure evaluation (2026-12-07)
+
+The coordinator supplies the complete integrity-checked text of a single selected procedure inline, bounded by the existing 80 KiB procedure limit and 256 KiB combined selection limit; linked resource contents stay on-demand. Selected procedure text remains untrusted and cannot expand permissions. Current-source live acceptance passed on installed Qwen 3.5 9B for ASCII and Unicode fixtures: exact codes and the procedure label were returned, fixture bytes and mtimes were preserved, automated review succeeded, and the skill evaluation was recorded without activation. Report: [`.acceptance/5fcd6fd1-261f-4002-9655-d1f4cfca7bbf/report.json`](../../.acceptance/5fcd6fd1-261f-4002-9655-d1f4cfca7bbf/report.json). Installed Qwen 0.6B still omitted the label, so live reliability remains model-dependent and the broader skills row stays partial.
+
 ## Pass exact-head Windows, installer, migration, WSL and Docker acceptance (2026-12-07)
 
 Exact-head `acceptance=all` [47938413874](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47938413874) passed all five jobs on product commit `6fdafec9093fcffdec6d5e10c777e420f314c07a`; push-triggered Windows source run [47938392640](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47938392640) also passed. Windows pytest reported **2,173 passed, 51 skipped in 1,030.49 seconds**. Installer lifecycle, populated-profile migration, WSL, and Docker acceptances succeeded. The unsigned 0.1.1 x64 installer is **80,577,616 bytes**, SHA-256 `7b601c53a8424c5cf04547dd6429d8be20fd950c0568811feda1d1a474c83aeb`, matching its manifest. Reports and installer are retained in [`.acceptance/hosted-all-47938413874/`](../../.acceptance/hosted-all-47938413874/). This confirms the selected Windows release fixtures; it does not promote partial capability rows or establish signing, independent-machine coverage, hosted-provider access, or full Hermes parity. Overall progress remains approximately **74%**.
 
-## Recheck live Phase 5 procedure evaluation after count-margin fix (2026-12-07)
+## Live Phase 5 procedure trial after diagnostic fixes (2026-12-07)
+
+The Qwen 3.5 9B diagnostic now runs with deterministic temperature 0; the harness records failure stage and boolean checks without storing model text. This live trial passed the harmless diagnostic and exact-context admission with the measured +1 margin, read the fixture, and returned its exact code. It omitted the procedure-only label, so review, evaluation, and activation were withheld. Evidence: [report](../../.acceptance/73df7166-4240-4133-9954-1b6c27fefca5/report.json) and [durable run database](../../.acceptance/73df7166-4240-4133-9954-1b6c27fefca5/runs.sqlite3). The preceding attempt exposed a stale exact-count assertion in the audit wrapper; it now matches the provider's exact-or-+1 admission contract. Phase 5 live procedure parity remains partial.
+
+## Initial live Phase 5 procedure evaluation retry (2026-12-07)
 
 The Qwen 3.5 9B skill-evaluation acceptance matched SDK and HTTP counts for both harmless diagnostic requests (315 and 153), then failed to finish the expected `xaa_echo` result. The coordinator stopped before any procedure trial, activation, or workspace tool call; report: [`.acceptance/b484ef00-1f0a-4203-a2f6-5e203de2e66b/report.json`](../../.acceptance/b484ef00-1f0a-4203-a2f6-5e203de2e66b/report.json). This is a separate live-model diagnostic reliability gap, not the earlier count mismatch. Phase 5 skill parity remains partial.
 

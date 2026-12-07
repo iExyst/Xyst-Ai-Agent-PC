@@ -27,10 +27,13 @@ class DiagnosticProvider(LMStudioProvider):
         messages,
         tools=None,
         max_output_tokens=None,
+        temperature=None,
         on_admission=None,
         require_exact_context=False,
     ):
         self.calls += 1
+        if (tools and tools[0]["function"]["name"] == "xaa_echo") or messages[-1]["role"] == "tool":
+            assert temperature == 0.0
         if require_exact_context:
             assert on_admission is not None
             on_admission(2, max_output_tokens or 512)

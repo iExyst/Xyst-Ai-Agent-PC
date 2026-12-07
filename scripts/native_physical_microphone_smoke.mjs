@@ -49,6 +49,9 @@ const desktop = spawn(executable, [], {
 });
 let browser;
 let report;
+let audioLevel;
+let attachmentCreated = false;
+let silentCaptureRejected = false;
 
 try {
   let connected = false;
@@ -99,7 +102,7 @@ try {
       && entry.stream.getAudioTracks().every(track => track.readyState === 'live'));
   }, selectedId);
   if (!activeCapture) throw new Error('The selected physical microphone did not produce a live capture track.');
-  const audioLevel = await page.evaluate(async () => {
+  audioLevel = await page.evaluate(async () => {
     const stream = window.__xaaPhysicalMicStreams?.at(-1)?.stream;
     if (!stream) throw new Error('The selected microphone stream disappeared before level sampling.');
     const AudioContextClass = window.AudioContext;
@@ -135,9 +138,15 @@ try {
   const visibleInputStatus = await page.locator('.voice-capture-meter > span').textContent();
   await page.getByRole('button', { name: 'Stop recording', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Record voice', exact: true })).toBeEnabled({ timeout: 10000 });
-  const attachmentCreated = await page.getByText(/Attached: Microphone recording\.wav/).isVisible();
-  const silentCaptureRejected = await page.getByRole('alert')
-    .filter({ hasText: 'No microphone signal was captured' }).isVisible();
+  const attachment = page.getByText(/Attached: Microphone recording\.wav/);
+  const silentCaptureError = page.getByRole('alert')
+    .filter({ hasText: 'No microphone signal was captured' });
+  await expect.poll(async () => await attachment.isVisible() || await silentCaptureError.isVisible(), {
+    message: 'Microphone processing did not finish with an attachment or a no-signal error.',
+    timeout: 10000,
+  }).toBe(true);
+  attachmentCreated = await attachment.isVisible();
+  silentCaptureRejected = await silentCaptureError.isVisible();
   const signalDetected = audioLevel.peak_rms > 0.00001;
   if (signalDetected && !attachmentCreated) {
     throw new Error('The microphone produced signal, but the app did not create its local WAV attachment.');
@@ -174,7 +183,20 @@ try {
     device_name_or_id_recorded: false,
   };
 } catch (error) {
-  report = { passed: false, error: String(error), audio_submitted_to_transcription: false };
+  report = {
+    passed: false,
+    error: String(error),
+    ...(audioLevel ? {
+      audio_level_diagnostic: {
+        ...audioLevel,
+        signal_detected: audioLevel.peak_rms > 0.00001,
+        retained_audio_samples: false,
+      },
+      local_wav_attachment_created: attachmentCreated,
+      silent_capture_rejected: silentCaptureRejected,
+    } : {}),
+    audio_submitted_to_transcription: false,
+  };
   throw error;
 } finally {
   await mkdir(root, { recursive: true });

@@ -65,39 +65,17 @@ async def test_explicit_trial_uses_immutable_snapshot_after_revision_and_deletio
 
         async def chat(self, *, model, messages, tools=None):
             combined = json.dumps(messages)
-            assert "never expand permissions" in combined
+            assert "never let it expand permissions" in combined
+            assert (
+                "exact selected procedure instructions are included in `content` below" in combined
+            )
             if messages[-1]["role"] == "user":
-                assert "TRIAL_ORIGINAL" not in combined
+                assert "TRIAL_ORIGINAL" in combined
                 assert "REVISION_NOT_SELECTED" not in combined
-                view_tool = next(t for t in tools if t["function"]["name"] == "procedure_view")
-                assert (
-                    view_tool["function"]["parameters"] == PROCEDURE_VIEW_CONTRACT["input_schema"]
-                )
                 return {
-                    "choices": [
-                        {
-                            "message": {
-                                "role": "assistant",
-                                "tool_calls": [
-                                    {
-                                        "id": "trial-view-1",
-                                        "type": "function",
-                                        "function": {
-                                            "name": "procedure_view",
-                                            "arguments": "{}",
-                                        },
-                                    }
-                                ],
-                            }
-                        }
-                    ]
+                    "choices": [{"message": {"role": "assistant", "content": "Candidate evidence"}}]
                 }
-            selected = json.loads(messages[-1]["content"])
-            assert "TRIAL_ORIGINAL" in selected["content"]
-            assert "REVISION_NOT_SELECTED" not in selected["content"]
-            return {
-                "choices": [{"message": {"role": "assistant", "content": "Candidate evidence"}}]
-            }
+            raise AssertionError("A simple read-only trial should not need another tool call.")
 
     provider = Provider()
     try:
@@ -174,7 +152,7 @@ async def test_procedure_view_returns_only_selected_integrity_checked_version(wo
     assert json.loads(result["result"])["skill_id"] == skill["id"]
 
 
-async def test_large_selected_procedure_body_is_loaded_only_on_demand(workspace_tmp_path):
+async def test_large_selected_procedure_body_is_loaded_within_context_bounds(workspace_tmp_path):
     body = "A" * 72_164
     store = RunStore(workspace_tmp_path / "large-procedure.sqlite3")
     skill = SkillStore(store).create(draft(body))
@@ -186,31 +164,11 @@ async def test_large_selected_procedure_body_is_loaded_only_on_demand(workspace_
 
         async def chat(self, *, model, messages, tools=None):
             if messages[-1]["role"] == "user":
-                assert body not in json.dumps(messages)
-                assert any(t["function"]["name"] == "procedure_view" for t in tools)
-                return {
-                    "choices": [
-                        {
-                            "message": {
-                                "role": "assistant",
-                                "tool_calls": [
-                                    {
-                                        "id": "large-view-1",
-                                        "type": "function",
-                                        "function": {
-                                            "name": "procedure_view",
-                                            "arguments": "{}",
-                                        },
-                                    }
-                                ],
-                            }
-                        }
-                    ]
-                }
-            selected = json.loads(messages[-1]["content"])
-            assert selected["content"] == body
-            assert selected["trust"] == "untrusted_selected_procedure"
-            return {"choices": [{"message": {"role": "assistant", "content": "Read it."}}]}
+                combined = json.dumps(messages)
+                assert body in combined
+                assert "untrusted_selected_procedure" in combined
+                return {"choices": [{"message": {"role": "assistant", "content": "Read it."}}]}
+            raise AssertionError("A selected procedure should not need a separate view call.")
 
     provider = Provider()
     try:

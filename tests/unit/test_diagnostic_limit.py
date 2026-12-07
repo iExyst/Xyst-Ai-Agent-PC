@@ -64,6 +64,7 @@ async def test_diagnostic_wire_cap_and_no_cached_truncation(truncated_at):
         payload = json.loads(request.content)
         requests.append(payload)
         assert payload["max_tokens"] == DIAGNOSTIC_OUTPUT_TOKENS
+        assert payload["temperature"] == 0.0
         if len(requests) == 1:
             nonce = re.search(r"value ([0-9a-f]{32})", payload["messages"][0]["content"]).group(1)
             message = {
@@ -224,8 +225,11 @@ async def test_tool_diagnostic_retries_lm_studio_engine_fetch_failure_once():
 
 async def test_truncated_run_diagnostic_records_usage_and_blocks_before_tools(workspace_tmp_path):
     class Truncated(LMStudioProvider):
-        async def chat(self, *, model, messages, tools=None, max_output_tokens=None):
+        async def chat(
+            self, *, model, messages, tools=None, max_output_tokens=None, temperature=None
+        ):
             assert max_output_tokens == 512
+            assert temperature == 0.0
             return {
                 "choices": [
                     {

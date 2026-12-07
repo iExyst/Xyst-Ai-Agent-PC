@@ -7,6 +7,7 @@ from typing import Any
 from uuid import uuid4
 
 from xaa.providers.lm_studio import (
+    EXACT_CONTEXT_USAGE_MARGIN_TOKENS,
     AdmissionCallback,
     ContextLimitError,
     LMStudioProvider,
@@ -77,6 +78,7 @@ class AuditedProvider(LMStudioProvider):
                     "sdk_prompt_tokens": exc.counted_prompt_tokens,
                     "http_prompt_tokens": exc.reported_prompt_tokens,
                     "match": False,
+                    "within_admission_margin": False,
                     "response_discarded": True,
                 }
             )
@@ -92,9 +94,17 @@ class AuditedProvider(LMStudioProvider):
                 "sdk_prompt_tokens": counted.prompt_tokens,
                 "http_prompt_tokens": actual,
                 "match": counted.prompt_tokens == actual,
+                "within_admission_margin": actual
+                in {
+                    counted.prompt_tokens,
+                    counted.prompt_tokens + EXACT_CONTEXT_USAGE_MARGIN_TOKENS,
+                },
             }
         )
-        if counted.prompt_tokens != actual:
+        if actual not in {
+            counted.prompt_tokens,
+            counted.prompt_tokens + EXACT_CONTEXT_USAGE_MARGIN_TOKENS,
+        }:
             raise RuntimeError("SDK/HTTP prompt count mismatch in canonical run.")
         return response
 
