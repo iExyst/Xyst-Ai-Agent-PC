@@ -403,6 +403,12 @@ class HermesSessionCreateRequest(BaseModel):
         return self
 
 
+class HermesSessionOwnerBackfillRequest(BaseModel):
+    """Empty request for the single local-profile legacy-owner repair."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
 class HermesBulkDeleteSessionsRequest(BaseModel):
     """Explicit bounded list of local session IDs to delete."""
 
@@ -11334,6 +11340,7 @@ def create_app(
                 "native_session_import": False,
                 "session_import_local_text_subset": True,
                 "native_session_mutation_snapshot": True,
+                "native_session_owner_backfill": True,
                 "provider_hosted_files": False,
                 "realtime_voice": False,
             },
@@ -11371,6 +11378,9 @@ def create_app(
                 "sessions_create": ApiCapabilityEndpoint(method="POST", path="/api/sessions"),
                 "session_mutation_snapshot": ApiCapabilityEndpoint(
                     method="GET", path="/api/sessions/{session_id}/mutation-snapshot"
+                ),
+                "sessions_owner_backfill": ApiCapabilityEndpoint(
+                    method="POST", path="/api/sessions/owner-backfill"
                 ),
                 "session_fork": ApiCapabilityEndpoint(
                     method="POST", path="/api/sessions/{session_id}/fork"
@@ -11451,6 +11461,13 @@ def create_app(
             summary["workspace"] = record["workspace"]
             summary["mode"] = record["mode"]
         return summary
+
+    @app.post("/api/sessions/owner-backfill", response_model=dict[str, Any])
+    async def backfill_hermes_session_owners(
+        _: HermesSessionOwnerBackfillRequest, __: None = Depends(authenticate)
+    ) -> dict[str, Any]:
+        stamped = cli_chat_store.backfill_legacy_owners()
+        return {"ok": True, "stamped": stamped, "account_id": "local-user"}
 
     @app.post(
         "/api/sessions/import",

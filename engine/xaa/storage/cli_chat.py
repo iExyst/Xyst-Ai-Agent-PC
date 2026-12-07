@@ -244,6 +244,17 @@ class CLIChatStore:
             "runtime_generation": str(row["runtime_generation"]) if row is not None else None,
         }
 
+    def backfill_legacy_owners(self) -> int:
+        """Assign the local owner only to legacy CLI sessions with no owner."""
+        with self.runs.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            result = connection.execute(
+                "UPDATE sessions SET account_id='local-user' "
+                "WHERE channel='cli' AND account_id IS NULL "
+                "AND EXISTS (SELECT 1 FROM cli_chat_config AS c WHERE c.session_id=sessions.id)"
+            )
+            return int(result.rowcount)
+
     def get_session_stats(self) -> dict[str, Any]:
         """Count locally stored CLI sessions and their saved text messages."""
         with self.runs.connection() as connection:

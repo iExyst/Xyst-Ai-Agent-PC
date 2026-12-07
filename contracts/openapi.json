@@ -3486,6 +3486,13 @@
         "title": "HermesSessionModelLockRuntime",
         "type": "object"
       },
+      "HermesSessionOwnerBackfillRequest": {
+        "additionalProperties": false,
+        "description": "Empty request for the single local-profile legacy-owner repair.",
+        "properties": {},
+        "title": "HermesSessionOwnerBackfillRequest",
+        "type": "object"
+      },
       "InstalledDistribution": {
         "properties": {
           "name": {
@@ -11893,6 +11900,51 @@
           }
         ],
         "summary": "Import Hermes Sessions"
+      }
+    },
+    "/api/sessions/owner-backfill": {
+      "post": {
+        "operationId": "backfill_hermes_session_owners_api_sessions_owner_backfill_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HermesSessionOwnerBackfillRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Backfill Hermes Session Owners Api Sessions Owner Backfill Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Backfill Hermes Session Owners"
       }
     },
     "/api/sessions/search": {

@@ -3581,6 +3581,51 @@ def test_hermes_session_mutation_snapshot_tracks_changes_and_recreation(
         assert recreated["runtime_generation"] != first["runtime_generation"]
 
 
+def test_hermes_owner_backfill_is_scoped_and_idempotent(workspace_tmp_path: Path) -> None:
+    store = RunStore(workspace_tmp_path / "session-owner-backfill.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    now = "2026-12-07T00:00:00+00:00"
+    with store.connection() as connection:
+        connection.execute(
+            "INSERT INTO sessions(id,channel,account_id,title,created_at,updated_at) "
+            "VALUES('legacy-owner','cli',NULL,'Legacy',?,?)",
+            (now, now),
+        )
+        connection.execute(
+            "INSERT INTO cli_chat_config(session_id,model,workspace,mode) "
+            "VALUES('legacy-owner','fixture/model',NULL,'observe')"
+        )
+        connection.execute(
+            "INSERT INTO sessions(id,channel,account_id,title,created_at,updated_at) "
+            "VALUES('foreign-owner', 'telegram', NULL, 'Foreign', ?, ?)",
+            (now, now),
+        )
+
+    with TestClient(app) as client:
+        path = "/api/sessions/owner-backfill"
+        assert client.post(path, json={}).status_code == 401
+        assert client.post(path, headers=HEADERS, json={"profile": "other"}).status_code == 422
+        result = client.post(path, headers=HEADERS, json={})
+        assert result.status_code == 200
+        assert result.json() == {"ok": True, "stamped": 1, "account_id": "local-user"}
+        session = client.get("/api/sessions/legacy-owner", headers=HEADERS)
+        assert session.status_code == 200
+        assert session.json()["session"]["id"] == "legacy-owner"
+        repeated = client.post(path, headers=HEADERS, json={})
+        assert repeated.status_code == 200
+        assert repeated.json()["stamped"] == 0
+
+    with store.connection() as connection:
+        owner = connection.execute(
+            "SELECT account_id FROM sessions WHERE id='legacy-owner'"
+        ).fetchone()[0]
+        foreign_owner = connection.execute(
+            "SELECT account_id FROM sessions WHERE id='foreign-owner'"
+        ).fetchone()[0]
+    assert owner == "local-user"
+    assert foreign_owner is None
+
+
 def test_chat_completion_request_schema_is_published_in_openapi(workspace_tmp_path: Path) -> None:
     app = create_app(
         FixtureProvider(),
