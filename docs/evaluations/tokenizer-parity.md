@@ -1,5 +1,11 @@
 # LM Studio tokenizer parity probe
 
+## One-token safety margin revalidation (2026-12-07)
+
+The current-source Qwen 3.5 9B Phase 4 run at 16,384 context reported 3,373 and 3,367 prompt tokens for SDK counts of 3,372 and 3,366. Both calls failed closed before specialist tools ran; report: `.acceptance/bbaa954a-280d-4ed8-accb-e4412ace4152/report.json`. Exact-context admission now reserves one extra token against both model context and durable token budgets, and accepts only a measured usage count exactly one token above the SDK count. Larger positive discrepancies still discard the response before any proposed tool can execute. Focused exact-context and token-reservation suites pass (**37 tests**), Ruff, format and strict Pyright pass.
+
+On the first post-change live retry, both specialists passed token admission and read their private source files, but Qwen exhausted the 512-token response cap on subsequent turns without a public answer (`.acceptance/95829a9e-9b76-453c-b38c-fb85499d41e6/report.json`). Repeating the full conflict fixture with a bounded 1,024-token cap passed: both private variants validated in Ubuntu 24.04; ambiguous integration was refused; the selected beta bytes were integrated only after preview-hash review; measured usage was 62,531 tokens with zero unmeasured calls (`.acceptance/477f6b4b-c9cb-4d16-b66a-e85b31470721/report.json`). The mismatch cause is not confirmed. This remains one model/version/template/fixture sample and does not establish universal tokenizer parity or broad model reliability.
+
 Measured 2026-11-04 with optional Python SDK `lmstudio==1.5.0`, the installed `qwen/qwen3.5-9b` model and a 16,384-token loaded context. The original 1.5.0 measurement used a temporary development dependency. The subsequent engine counting service pins and bundles 1.6.0b1 for its API-token support; see the service notes below. No models were downloaded. The exact HTTP-loaded instance was selected through the SDK's loaded inventory.
 
 | Fixture | SDK formatted prompt tokens | HTTP reported prompt tokens |

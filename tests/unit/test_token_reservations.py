@@ -105,7 +105,7 @@ def test_measured_discarded_mismatch_releases_hold_and_counts_tokens(workspace_t
     assert report["outstanding_reserved_tokens"] == 0
 
 
-@pytest.mark.parametrize("limit,predictions", [(129, 0), (130, 1)])
+@pytest.mark.parametrize("limit,predictions", [(130, 0), (131, 1)])
 async def test_coordinator_reserves_before_http_or_blocks_without_prediction(
     workspace_tmp_path, limit, predictions
 ):
@@ -143,7 +143,7 @@ async def test_coordinator_reserves_before_http_or_blocks_without_prediction(
         await provider.close()
 
 
-@pytest.mark.parametrize("allowance,predictions", [(129, 0), (130, 1)])
+@pytest.mark.parametrize("allowance,predictions", [(130, 0), (131, 1)])
 async def test_specialist_reservation_enforces_own_allowance_before_http(
     workspace_tmp_path, allowance, predictions
 ):

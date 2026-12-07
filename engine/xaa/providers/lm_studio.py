@@ -33,6 +33,9 @@ if TYPE_CHECKING:
 
 DIAGNOSTIC_OUTPUT_TOKENS = 512
 CHAT_RETRY_DELAY_SECONDS = 0.25
+# LM Studio can report one more input token than the SDK's formatted prompt
+# count for full runtime prompts. Reserve this slack before inference.
+EXACT_CONTEXT_USAGE_MARGIN_TOKENS = 1
 
 AdmissionCallback = Callable[[int, int], None]
 ReasoningEffort = Literal["none"]
@@ -932,13 +935,15 @@ class LMStudioProvider:
                 reason="prompt_count_model_mismatch",
             )
         assert max_output_tokens is not None
-        if counted.prompt_tokens + max_output_tokens > counted.context_length:
+        reserved_prompt_tokens = counted.prompt_tokens + EXACT_CONTEXT_USAGE_MARGIN_TOKENS
+        if reserved_prompt_tokens + max_output_tokens > counted.context_length:
             raise ContextLimitError(
-                f"Prompt ({counted.prompt_tokens}) plus output allowance ({max_output_tokens}) "
+                f"Prompt ({counted.prompt_tokens}) plus a one-token safety margin and output "
+                f"allowance ({max_output_tokens}) "
                 f"exceeds the loaded context ({counted.context_length})."
             )
         if on_admission is not None:
-            on_admission(counted.prompt_tokens, max_output_tokens)
+            on_admission(reserved_prompt_tokens, max_output_tokens)
         return counted
 
     @staticmethod
@@ -949,14 +954,16 @@ class LMStudioProvider:
         reported = reported_value if type(reported_value) is int else None
         if reported is None or reported == counted.prompt_tokens:
             return
+        if reported == counted.prompt_tokens + EXACT_CONTEXT_USAGE_MARGIN_TOKENS:
+            return
         measured_usage: dict[str, int] | None = None
         try:
             measured_usage = TokenUsage.model_validate(usage).model_dump()
         except (ValueError, TypeError):  # Invalid optional usage cannot be safely accounted.
             measured_usage = None
         raise ContextLimitError(
-            "LM Studio's reported prompt usage differed from the exact pre-inference count. "
-            "The response was discarded before its tools could run.",
+            "LM Studio's reported prompt usage exceeded the pre-inference count and reserved "
+            "one-token safety margin. The response was discarded before its tools could run.",
             reason="prompt_count_mismatch",
             counted_prompt_tokens=counted.prompt_tokens,
             reported_prompt_tokens=reported,

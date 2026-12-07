@@ -187,7 +187,7 @@ async def test_count_failure_or_context_exhaustion_prevents_prediction(failure):
         assert not provider.predictions
         assert not provider._inference_lock.locked()
         provider.failure = False
-        provider.tokens = 999
+        provider.tokens = 998
         assert await provider.chat(
             model="fixture", messages=[{"role": "user", "content": "hello"}], max_output_tokens=25
         ) == {"ok": True}
@@ -319,7 +319,7 @@ async def test_per_request_exact_admission_is_available_when_global_mode_is_off(
             on_admission=lambda prompt, output: admissions.append((prompt, output)),
         )
         assert result == {"ok": True}
-        assert admissions == [(20, 512)]
+        assert admissions == [(21, 512)]
         assert provider.predictions[0]["max_output_tokens"] == 512
     finally:
         await provider.close()
@@ -340,7 +340,7 @@ async def test_per_request_exact_admission_covers_streaming():
             )
         ]
         assert chunks == ["fixture"]
-        assert admissions == [(20, 512)]
+        assert admissions == [(21, 512)]
         assert provider.predictions[0]["max_output_tokens"] == 512
     finally:
         await provider.close()
@@ -363,7 +363,33 @@ async def test_per_request_exact_count_failure_blocks_before_prediction():
         await provider.close()
 
 
-async def test_exact_count_mismatch_discards_response_and_preserves_measured_usage():
+async def test_exact_count_one_token_overage_uses_reserved_margin():
+    provider = CountedProvider()
+    provider.release.set()
+    admissions = []
+
+    async def one_token_overage(**kwargs):
+        provider.predictions.append(kwargs)
+        return {
+            "choices": [{"message": {"role": "assistant", "content": "candidate"}}],
+            "usage": {"prompt_tokens": 21, "completion_tokens": 1, "total_tokens": 22},
+        }
+
+    provider._chat = one_token_overage
+    try:
+        response = await provider.chat(
+            model="fixture",
+            messages=[{"role": "user", "content": "hello"}],
+            require_exact_context=True,
+            on_admission=lambda prompt, output: admissions.append((prompt, output)),
+        )
+        assert response["usage"]["prompt_tokens"] == 21
+        assert admissions == [(21, 512)]
+    finally:
+        await provider.close()
+
+
+async def test_exact_count_mismatch_beyond_reserved_margin_discards_response():
     provider = CountedProvider()
     provider.release.set()
 
@@ -371,7 +397,7 @@ async def test_exact_count_mismatch_discards_response_and_preserves_measured_usa
         provider.predictions.append(kwargs)
         return {
             "choices": [{"message": {"role": "assistant", "tool_calls": []}}],
-            "usage": {"prompt_tokens": 21, "completion_tokens": 1, "total_tokens": 22},
+            "usage": {"prompt_tokens": 22, "completion_tokens": 1, "total_tokens": 23},
         }
 
     provider._chat = mismatching_chat
@@ -384,11 +410,11 @@ async def test_exact_count_mismatch_discards_response_and_preserves_measured_usa
             )
         assert failure.value.reason == "prompt_count_mismatch"
         assert failure.value.counted_prompt_tokens == 20
-        assert failure.value.reported_prompt_tokens == 21
+        assert failure.value.reported_prompt_tokens == 22
         assert failure.value.measured_usage == {
-            "prompt_tokens": 21,
+            "prompt_tokens": 22,
             "completion_tokens": 1,
-            "total_tokens": 22,
+            "total_tokens": 23,
         }
         assert len(provider.predictions) == 1
     finally:
@@ -406,7 +432,7 @@ async def test_exact_count_mismatch_in_stream_discards_final_chunk():
         yield json.dumps(
             {
                 "choices": [],
-                "usage": {"prompt_tokens": 21, "completion_tokens": 1, "total_tokens": 22},
+                "usage": {"prompt_tokens": 22, "completion_tokens": 1, "total_tokens": 23},
             }
         )
 
@@ -550,7 +576,7 @@ async def test_run_blocks_on_prompt_count_mismatch_and_accounts_discarded_usage(
                         }
                     }
                 ],
-                "usage": {"prompt_tokens": 21, "completion_tokens": 1, "total_tokens": 22},
+                "usage": {"prompt_tokens": 22, "completion_tokens": 1, "total_tokens": 23},
             }
 
     provider = MismatchingProvider(exact_context=False)
@@ -568,12 +594,12 @@ async def test_run_blocks_on_prompt_count_mismatch_and_accounts_discarded_usage(
     assert failed["payload"] == {
         "reason": "prompt_count_mismatch",
         "counted_prompt_tokens": 20,
-        "reported_prompt_tokens": 21,
+        "reported_prompt_tokens": 22,
     }
     assert store.token_usage(run["id"]) == {
-        "prompt_tokens": 21,
+        "prompt_tokens": 22,
         "completion_tokens": 1,
-        "total_tokens": 22,
+        "total_tokens": 23,
         "unmeasured_calls": 0,
     }
     assert store.usage_report(run["id"])["outstanding_reservations"] == 0
@@ -621,7 +647,7 @@ async def test_specialist_mismatch_blocks_task_and_accounts_usage_without_tool_i
                         }
                     }
                 ],
-                "usage": {"prompt_tokens": 21, "completion_tokens": 1, "total_tokens": 22},
+                "usage": {"prompt_tokens": 22, "completion_tokens": 1, "total_tokens": 23},
             }
 
     provider = MismatchingProvider(exact_context=False)
@@ -641,8 +667,8 @@ async def test_specialist_mismatch_blocks_task_and_accounts_usage_without_tool_i
     )
     incomplete = next(event for event in events if event["event_type"] == "task.model.incomplete")
     assert incomplete["payload"]["response_discarded"] is True
-    assert incomplete["payload"]["usage"]["total_tokens"] == 22
-    assert store.token_usage(run["id"])["total_tokens"] == 22
+    assert incomplete["payload"]["usage"]["total_tokens"] == 23
+    assert store.token_usage(run["id"])["total_tokens"] == 23
     assert store.usage_report(run["id"])["outstanding_reservations"] == 0
 
 
