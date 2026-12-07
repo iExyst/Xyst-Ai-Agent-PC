@@ -91,12 +91,21 @@ class CLIChatStore:
                     ") ORDER BY sequence DESC",
                     (session_id, _MAX_MESSAGES, session_id),
                 ).fetchall()
+                has_older_compacted_messages = (
+                    connection.execute(
+                        "SELECT 1 FROM session_message_archive WHERE session_id=? "
+                        "ORDER BY sequence DESC LIMIT 1 OFFSET ?",
+                        (session_id, _MAX_MESSAGES),
+                    ).fetchone()
+                    is not None
+                )
             else:
                 messages = connection.execute(
                     "SELECT role,content,run_id,0 AS compacted FROM messages WHERE session_id=? "
                     "ORDER BY sequence DESC LIMIT ?",
                     (session_id, _MAX_MESSAGES),
                 ).fetchall()
+                has_older_compacted_messages = False
             user_run_ids = list({item["run_id"] for item in messages if item["role"] == "user"})
             attachments_by_run: dict[str, list[dict[str, Any]]] = {}
             if user_run_ids:
@@ -138,6 +147,11 @@ class CLIChatStore:
             "workspace": row["workspace"],
             "mode": row["mode"],
             "messages": ordered_messages,
+            **(
+                {"has_older_compacted_messages": has_older_compacted_messages}
+                if include_compacted
+                else {}
+            ),
         }
 
     def get_protocol_history(self, session_id: str) -> list[dict[str, Any]]:
@@ -542,6 +556,7 @@ class CLIChatStore:
         order: Literal["oldest", "latest"],
         include_compacted: bool = False,
         include_protocol: bool = False,
+        include_client_metadata: bool = False,
     ) -> list[dict[str, Any]] | None:
         """Return one chronologically ordered page of messages from an owned CLI session."""
         self.validate_id(session_id)
@@ -560,16 +575,16 @@ class CLIChatStore:
                 return None
             if include_compacted:
                 rows = connection.execute(
-                    "SELECT id,session_id,role,content,created_at,sequence,protocol_data,1 AS compacted "
+                    "SELECT id,session_id,role,content,created_at,sequence,protocol_data,run_id,1 AS compacted "
                     "FROM session_message_archive WHERE session_id=? UNION ALL "
-                    "SELECT id,session_id,role,content,created_at,sequence,protocol_data,0 AS compacted "
+                    "SELECT id,session_id,role,content,created_at,sequence,protocol_data,run_id,0 AS compacted "
                     "FROM messages WHERE session_id=? "
                     f"ORDER BY sequence {direction} LIMIT ? OFFSET ?",
                     (session_id, session_id, limit, offset),
                 ).fetchall()
             else:
                 rows = connection.execute(
-                    "SELECT id,session_id,role,content,created_at,sequence,protocol_data,0 AS compacted "
+                    "SELECT id,session_id,role,content,created_at,sequence,protocol_data,run_id,0 AS compacted "
                     "FROM messages "
                     f"WHERE session_id=? ORDER BY sequence {direction} LIMIT ? OFFSET ?",
                     (session_id, limit, offset),
@@ -577,6 +592,30 @@ class CLIChatStore:
         records = [dict(row) for row in rows]
         if order == "latest":
             records.reverse()
+        user_run_ids = list({item["run_id"] for item in records if item["role"] == "user"})
+        attachments_by_run: dict[str, list[dict[str, Any]]] = {}
+        if user_run_ids:
+            placeholders = ",".join("?" for _ in user_run_ids)
+            with self.runs.connection() as connection:
+                artifacts = connection.execute(
+                    "SELECT id,run_id,media_type,size_bytes,provenance,original_filename "
+                    "FROM artifacts WHERE run_id IN ("
+                    f"{placeholders}) AND provenance IN "
+                    "('user.input_image','user.input_image_original','user.input_document') "
+                    "ORDER BY CASE provenance WHEN 'user.input_image_original' THEN 0 ELSE 1 END",
+                    user_run_ids,
+                ).fetchall()
+            for artifact in artifacts:
+                attachments_by_run.setdefault(artifact["run_id"], []).append(
+                    {
+                        "artifact_id": artifact["id"],
+                        "media_type": artifact["media_type"],
+                        "size_bytes": artifact["size_bytes"],
+                        "filename": safe_upload_filename(
+                            artifact["original_filename"], artifact["media_type"]
+                        ),
+                    }
+                )
         result: list[dict[str, Any]] = []
         for record in records:
             item: dict[str, Any] = {
@@ -587,6 +626,13 @@ class CLIChatStore:
                 "timestamp": record["created_at"],
                 **({"compacted": True} if record["compacted"] else {}),
             }
+            if include_client_metadata:
+                item["run_id"] = record["run_id"]
+                item["attachments"] = (
+                    attachments_by_run.get(record["run_id"], [])[:1]
+                    if record["role"] == "user"
+                    else []
+                )
             if include_protocol and record["role"] == "assistant":
                 item.update(self._public_protocol_projection(record["protocol_data"]))
             result.append(item)

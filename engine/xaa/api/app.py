@@ -11878,6 +11878,13 @@ def create_app(
                 status_code=400, detail="include_protocol must be 'true' or 'false'"
             )
         include_protocol = raw_include_protocol == "true"
+        raw_include_client_metadata = query.get("include_client_metadata", "false")
+        if raw_include_client_metadata not in {"true", "false"}:
+            raise HTTPException(
+                status_code=400,
+                detail="include_client_metadata must be 'true' or 'false'",
+            )
+        include_client_metadata = raw_include_client_metadata == "true"
         if order not in (None, "oldest", "latest"):
             raise HTTPException(status_code=400, detail="order must be one of: oldest, latest")
         try:
@@ -11907,6 +11914,7 @@ def create_app(
                 order=resolved_order,
                 include_compacted=include_compacted,
                 include_protocol=include_protocol,
+                include_client_metadata=include_client_metadata,
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc

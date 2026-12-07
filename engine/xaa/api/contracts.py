@@ -396,6 +396,7 @@ class CLIChatSessionRecord(BaseModel):
     workspace: str | None
     mode: Literal["observe", "workspace"]
     messages: list[CLIChatMessageRecord]
+    has_older_compacted_messages: bool = False
 
 
 class CLIChatSessionSummary(BaseModel):

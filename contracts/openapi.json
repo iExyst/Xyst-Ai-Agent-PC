@@ -689,6 +689,11 @@
       },
       "CLIChatSessionRecord": {
         "properties": {
+          "has_older_compacted_messages": {
+            "default": false,
+            "title": "Has Older Compacted Messages",
+            "type": "boolean"
+          },
           "messages": {
             "items": {
               "$ref": "#/components/schemas/CLIChatMessageRecord"

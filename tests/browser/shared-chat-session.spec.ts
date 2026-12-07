@@ -48,20 +48,21 @@ test('desktop resumes a terminal chat session through coordinator runs and saves
       const readNumber=++sessionReads;
       const readTitle=sessionTitle;
       if(readNumber===2){markSecondSessionReadStarted();await secondSessionReadGate;}
-      const response=await route.fulfill({json:{session_id:'terminal-chat',title:readTitle,model:'fixture/model',workspace:'C:\\fixture',mode:'observe',messages},headers});
+      const response=await route.fulfill({json:{session_id:'terminal-chat',title:readTitle,model:'fixture/model',workspace:'C:\\fixture',mode:'observe',messages,has_older_compacted_messages:true},headers});
       if(readNumber===2)markSecondSessionReadFinished();
       return response;
     }
+    if(path==='/api/sessions/terminal-chat/messages')return route.fulfill({json:{object:'list',session_id:'terminal-chat',data:[{id:1,session_id:'terminal-chat',role:'user',content:'Old compacted question',run_id:'terminal-run-old',timestamp:stamp,attachments:[],compacted:true}],pagination:{limit:13,offset:messages.length,order:'latest',returned:1}},headers});
     if(path==='/artifacts/terminal-image'||path==='/artifacts/chat-image')return route.fulfill({status:200,headers:{...headers,'content-type':'image/png'},body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/hQAAAABJRU5ErkJggg==','base64')});
     if(path==='/artifacts/chat-document')return route.fulfill({status:200,headers:{...headers,'content-type':'application/pdf'},body:Buffer.from('%PDF-1.4 fixture')});
     if(path==='/artifacts/chat-csv')return route.fulfill({status:200,headers:{...headers,'content-type':'text/csv'},body:Buffer.from('name,quantity\nbolts,4\n')});
-    if(path==='/chat/sessions/terminal-chat'&&request.method()==='PATCH'){sessionTitle=request.postDataJSON().title;return route.fulfill({json:{session_id:'terminal-chat',title:sessionTitle,model:'fixture/model',workspace:'C:\\fixture',mode:'observe',messages},headers});}
+    if(path==='/chat/sessions/terminal-chat'&&request.method()==='PATCH'){sessionTitle=request.postDataJSON().title;return route.fulfill({json:{session_id:'terminal-chat',title:sessionTitle,model:'fixture/model',workspace:'C:\\fixture',mode:'observe',messages,has_older_compacted_messages:true},headers});}
     if(path==='/chat/sessions/terminal-chat'&&request.method()==='DELETE'){deleted=true;messages=[];return route.fulfill({status:204,headers});}
     if(path==='/chat/sessions/terminal-chat/turn'&&request.method()==='POST'){
       const turn=request.postDataJSON();savedUserMessage=turn.user_message;savedAssistantMessage=turn.assistant_message;
       const attachment=submittedImage?[{artifact_id:'chat-image',filename:'chat-image.png',media_type:'image/png',size_bytes:32}]:submittedDocument?[{artifact_id:'chat-document',filename:'chat-document.pdf',media_type:'application/pdf',size_bytes:32}]:undefined;
       messages=[...messages,{role:'user',content:turn.user_message,run_id:turn.run_id,attachments:attachment??[]},{role:'assistant',content:turn.assistant_message,run_id:turn.run_id,attachments:[]}];
-      return route.fulfill({json:{session_id:'terminal-chat',title:sessionTitle,model:'fixture/model',workspace:'C:\\fixture',mode:'observe',messages},headers});
+      return route.fulfill({json:{session_id:'terminal-chat',title:sessionTitle,model:'fixture/model',workspace:'C:\\fixture',mode:'observe',messages,has_older_compacted_messages:true},headers});
     }
     if(path==='/runs'&&request.method()==='GET')return route.fulfill({json:{items:[],next_cursor:null},headers});
     if(path==='/runs'&&request.method()==='POST'){
@@ -106,6 +107,9 @@ test('desktop resumes a terminal chat session through coordinator runs and saves
   await expect(page.getByRole('list',{name:'Conversation messages'}).getByText('Earlier reply',{exact:true})).toBeVisible();
   await expect(page.getByText('Earlier compacted messages are shown for reference. They are not automatically sent back to the model.')).toBeVisible();
   await expect(page.getByRole('list',{name:'Conversation messages'}).getByText('X.A.A. · COMPACTED')).toBeVisible();
+  await page.getByRole('button',{name:'Load earlier compacted messages'}).click();
+  await expect(page.getByRole('list',{name:'Conversation messages'}).getByText('Old compacted question',{exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Load earlier compacted messages'})).toHaveCount(0);
   await page.getByRole('button',{name:'New conversation',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Continue the conversation'})).toBeVisible();
   await expect(page.getByRole('heading',{name:'New conversation',exact:true})).toBeVisible();
@@ -124,6 +128,8 @@ test('desktop resumes a terminal chat session through coordinator runs and saves
   await secondSessionReadFinished;
   await expect(page.getByLabel('Conversation title')).toHaveValue('Research notes');
   await expect(page.getByText('Research notes',{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Load earlier compacted messages'}).click();
+  await expect(page.getByRole('list',{name:'Conversation messages'}).getByText('Old compacted question',{exact:true})).toBeVisible();
   const longTurn='A'.repeat(3000);
   await page.getByLabel('Objective',{exact:true}).fill(longTurn);
   await page.getByRole('button',{name:'Send message',exact:true}).click();
@@ -131,6 +137,7 @@ test('desktop resumes a terminal chat session through coordinator runs and saves
   await expect.poll(()=>submittedObjective).toContain('Attachment retained in run terminal-run-2; file contents are not part of this turn.');
   expect(submittedObjective).not.toContain('Earlier question');
   expect(submittedObjective).not.toContain('Earlier reply');
+  expect(submittedObjective).not.toContain('Old compacted question');
   await expect.poll(()=>savedUserMessage).toBe(longTurn);
   await expect.poll(()=>submittedObjective.length).toBeLessThanOrEqual(10000);
   await expect.poll(()=>savedAssistantMessage).toBe('Desktop continued the saved conversation.');

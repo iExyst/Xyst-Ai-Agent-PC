@@ -209,6 +209,7 @@ def test_pruned_session_messages_remain_available_as_compacted_history(workspace
     visible_conversation = chat.get("archive-session", include_compacted=True)
     assert visible_conversation is not None
     assert len(visible_conversation["messages"]) == 14
+    assert visible_conversation["has_older_compacted_messages"] is False
     assert visible_conversation["messages"][0]["content"] == "archived user 0"
     assert visible_conversation["messages"][0]["compacted"] is True
     assert visible_conversation["messages"][-1]["content"] == "archived answer 6"
@@ -279,6 +280,69 @@ def test_pruned_session_messages_remain_available_as_compacted_history(workspace
     assert appended.status_code == 200
     assert appended.json()["messages"][0]["compacted"] is True
     assert appended.json()["messages"][-1]["content"] == "Next answer"
+
+
+def test_old_compacted_session_turns_can_be_paged_for_desktop_history(workspace_tmp_path):
+    store = RunStore(workspace_tmp_path / "cli-chat-compacted-pages.sqlite3")
+    chat = CLIChatStore(store)
+    for turn in range(16):
+        run_id = store.create_run(
+            objective=f"Paged turn {turn}",
+            acceptance_criteria=[],
+            workspace=None,
+            mode="observe",
+            model="local/model",
+        )["id"]
+        chat.append_turn(
+            "paged-session",
+            run_id=run_id,
+            model="local/model",
+            workspace=None,
+            mode="observe",
+            user_message=f"paged user {turn}",
+            assistant_message=f"paged answer {turn}",
+        )
+
+    expanded = chat.get("paged-session", include_compacted=True)
+    assert expanded is not None
+    assert len(expanded["messages"]) == 24
+    assert expanded["messages"][0]["content"] == "paged user 4"
+    assert expanded["has_older_compacted_messages"] is True
+
+    with TestClient(create_app(QuietProvider(), SecretStr(TOKEN), store=store)) as client:
+        session_response = client.get(
+            "/chat/sessions/paged-session?include_compacted=true", headers=HEADERS
+        )
+        page_response = client.get(
+            "/api/sessions/paged-session/messages"
+            "?limit=13&offset=24&order=latest&include_compacted=true"
+            "&include_client_metadata=true",
+            headers=HEADERS,
+        )
+        unauthorized_page = client.get(
+            "/api/sessions/paged-session/messages"
+            "?limit=13&offset=24&order=latest&include_compacted=true"
+            "&include_client_metadata=true"
+        )
+    assert session_response.status_code == 200
+    assert session_response.json()["has_older_compacted_messages"] is True
+    assert unauthorized_page.status_code == 401
+    assert page_response.status_code == 200
+    page = page_response.json()
+    assert page["pagination"]["returned"] == 8
+    assert [item["content"] for item in page["data"]] == [
+        "paged user 0",
+        "paged answer 0",
+        "paged user 1",
+        "paged answer 1",
+        "paged user 2",
+        "paged answer 2",
+        "paged user 3",
+        "paged answer 3",
+    ]
+    assert all(item["compacted"] is True for item in page["data"])
+    assert all(item["run_id"] for item in page["data"])
+    assert page["data"][0]["attachments"] == []
 
 
 def test_session_search_indexes_public_tool_names_but_not_arguments_or_results(

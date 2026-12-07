@@ -3934,6 +3934,11 @@ export interface components {
         };
         /** CLIChatSessionRecord */
         CLIChatSessionRecord: {
+            /**
+             * Has Older Compacted Messages
+             * @default false
+             */
+            has_older_compacted_messages: boolean;
             /** Messages */
             messages: components["schemas"]["CLIChatMessageRecord"][];
             /**
