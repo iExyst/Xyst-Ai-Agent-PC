@@ -110,10 +110,11 @@ def downgrade_to_schema_1(db: sqlite3.Connection) -> None:
     db.execute("PRAGMA foreign_keys=OFF")
     for row in db.execute("SELECT name FROM sqlite_master WHERE type='trigger'").fetchall():
         db.execute(f'DROP TRIGGER "{row["name"]}"')
-    if db.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='conversation_fts'"
-    ).fetchone():
-        db.execute("DROP TABLE conversation_fts")
+    for index_name in ("conversation_fts", "cli_session_fts"):
+        if db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (index_name,)
+        ).fetchone():
+            db.execute(f'DROP TABLE "{index_name}"')
     legacy_tables = {
         "runs",
         "run_limits",
