@@ -226,6 +226,105 @@ class CLIChatStore:
             ).fetchone()
         return dict(row) if row is not None else None
 
+    def search_session_summaries(
+        self,
+        query: str,
+        *,
+        limit: int = 20,
+        source: str | None = None,
+        sources: list[str] | None = None,
+        exclude_sources: list[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Search local session IDs, titles, and saved text with bounded results."""
+        query = query.strip()
+        if not query:
+            return []
+        if not 1 <= limit <= 100:
+            raise ValueError("Session search limit must be 1–100.")
+        included_sources = [source] if source is not None else (sources or [])
+        if included_sources and "xaa" not in included_sources:
+            return []
+        if "xaa" in (exclude_sources or []):
+            return []
+
+        results: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        summary_columns = (
+            "s.id AS session_id,s.parent_session_id,s.created_at,s.updated_at,"
+            "s.ended_at,s.end_reason,s.archived,s.pinned,s.hidden,s.unread,s.title,c.model,"
+            "(SELECT COUNT(*) FROM messages AS count_m WHERE count_m.session_id=s.id) "
+            "AS message_count,(SELECT content FROM messages AS preview_m "
+            "WHERE preview_m.session_id=s.id ORDER BY sequence DESC LIMIT 1) AS preview "
+        )
+        with self.runs.connection() as connection:
+            metadata = connection.execute(
+                "SELECT "
+                + summary_columns
+                + "FROM sessions AS s JOIN cli_chat_config AS c ON c.session_id=s.id "
+                "WHERE s.channel='cli' AND s.account_id='local-user' AND "
+                "instr(lower(s.id),lower(?))>0 "
+                "ORDER BY s.updated_at DESC,s.id LIMIT ?",
+                (query, limit),
+            ).fetchall()
+            for row in metadata:
+                item = dict(row)
+                item["search_snippet"] = item.get("preview") or f"Session ID: {item['session_id']}"
+                item["search_role"] = None
+                results.append(item)
+                seen.add(item["session_id"])
+
+            if len(results) < limit:
+                matches = connection.execute(
+                    "SELECT "
+                    + summary_columns.replace(
+                        "(SELECT content FROM messages AS preview_m "
+                        "WHERE preview_m.session_id=s.id ORDER BY sequence DESC LIMIT 1) AS preview ",
+                        "m.content AS search_snippet,m.role AS search_role ",
+                    )
+                    + "FROM (SELECT session_id,MAX(sequence) AS sequence FROM messages "
+                    "WHERE instr(lower(content),lower(?))>0 GROUP BY session_id) AS hit "
+                    "JOIN messages AS m ON m.session_id=hit.session_id "
+                    "AND m.sequence=hit.sequence JOIN sessions AS s ON s.id=m.session_id "
+                    "JOIN cli_chat_config AS c ON c.session_id=s.id "
+                    "WHERE s.channel='cli' AND s.account_id='local-user' "
+                    "ORDER BY s.updated_at DESC,m.sequence DESC LIMIT ?",
+                    (query, limit),
+                ).fetchall()
+                for row in matches:
+                    item = dict(row)
+                    session_id = item["session_id"]
+                    if session_id in seen:
+                        continue
+                    results.append(item)
+                    seen.add(session_id)
+                    if len(results) >= limit:
+                        break
+
+            if len(results) < limit:
+                title_rows = connection.execute(
+                    "SELECT "
+                    + summary_columns
+                    + "FROM sessions AS s JOIN cli_chat_config AS c ON c.session_id=s.id "
+                    "WHERE s.channel='cli' AND s.account_id='local-user' "
+                    "AND instr(lower(coalesce(s.title,'')),lower(?))>0 "
+                    "ORDER BY s.updated_at DESC,s.id LIMIT ?",
+                    (query, limit),
+                ).fetchall()
+                for row in title_rows:
+                    item = dict(row)
+                    session_id = item["session_id"]
+                    if session_id in seen:
+                        continue
+                    item["search_snippet"] = (
+                        item.get("preview") or f"Session title matched: {query}"
+                    )
+                    item["search_role"] = None
+                    results.append(item)
+                    seen.add(session_id)
+                    if len(results) >= limit:
+                        break
+        return results
+
     def get_session_messages(
         self,
         session_id: str,

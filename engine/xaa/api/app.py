@@ -11209,6 +11209,7 @@ def create_app(
                 "native_run_steering": False,
                 "native_sessions": True,
                 "native_session_list": True,
+                "native_session_search": True,
                 "native_session_get": True,
                 "native_session_delete": True,
                 "native_session_create": True,
@@ -11243,6 +11244,7 @@ def create_app(
                 "run_events": ApiCapabilityEndpoint(method="GET", path="/v1/runs/{run_id}/events"),
                 "run_create": ApiCapabilityEndpoint(method="POST", path="/v1/runs"),
                 "sessions_list": ApiCapabilityEndpoint(method="GET", path="/api/sessions"),
+                "sessions_search": ApiCapabilityEndpoint(method="GET", path="/api/sessions/search"),
                 "sessions_create": ApiCapabilityEndpoint(method="POST", path="/api/sessions"),
                 "session_fork": ApiCapabilityEndpoint(
                     method="POST", path="/api/sessions/{session_id}/fork"
@@ -11427,6 +11429,42 @@ def create_app(
             "offset": offset,
             "has_more": len(sessions) > limit,
         }
+
+    @app.get("/api/sessions/search", response_model=dict[str, Any])
+    async def search_hermes_sessions(
+        q: str = Query(default="", max_length=500),
+        limit: int = Query(default=20, ge=1, le=100),
+        source: str | None = Query(default=None, max_length=100),
+        sources: str | None = Query(default=None, max_length=500),
+        exclude_sources: str | None = Query(default=None, max_length=500),
+        _: None = Depends(authenticate),
+    ) -> dict[str, Any]:
+        records = cli_chat_store.search_session_summaries(
+            q,
+            limit=limit,
+            source=source.strip() if source is not None else None,
+            sources=[item.strip() for item in sources.split(",") if item.strip()]
+            if sources is not None
+            else None,
+            exclude_sources=[item.strip() for item in exclude_sources.split(",") if item.strip()]
+            if exclude_sources is not None
+            else None,
+        )
+        results: list[dict[str, Any]] = []
+        for record in records:
+            result = hermes_session_summary(record)
+            session_id = record["session_id"]
+            result.update(
+                {
+                    "session_id": session_id,
+                    "lineage_root": session_id,
+                    "snippet": str(record.get("search_snippet") or "")[:500],
+                    "role": record.get("search_role"),
+                    "session_started": record.get("created_at"),
+                }
+            )
+            results.append(result)
+        return {"results": results}
 
     @app.get("/api/sessions/{session_id}", response_model=dict[str, Any])
     async def get_hermes_session(

@@ -2559,6 +2559,7 @@ def test_hermes_session_list_get_and_delete_are_authenticated(workspace_tmp_path
         )
         capabilities = client.get("/v1/capabilities", headers=HEADERS).json()
         assert capabilities["features"]["native_session_list"] is True
+        assert capabilities["features"]["native_session_search"] is True
         assert capabilities["features"]["native_session_create"] is True
         assert capabilities["features"]["native_session_title_update"] is True
         created = client.post(
@@ -2573,6 +2574,45 @@ def test_hermes_session_list_get_and_delete_are_authenticated(workspace_tmp_path
             json={"model": "fixture/model", "workspace": None, "mode": "observe"},
         )
         assert older.status_code == 200
+
+        with store.connection() as connection:
+            connection.execute(
+                "INSERT INTO messages(id,session_id,run_id,sequence,role,content,created_at) "
+                "VALUES('search-message','parity-session',NULL,0,'user',?,?)",
+                ("Find the cobalt lantern in the transcript", "2026-12-06T00:00:00+00:00"),
+            )
+
+        assert client.get("/api/sessions/search?q=cobalt").status_code == 401
+        content_search = client.get("/api/sessions/search?q=cobalt", headers=HEADERS)
+        assert content_search.status_code == 200
+        content_result = content_search.json()["results"][0]
+        assert content_result["session_id"] == "parity-session"
+        assert content_result["lineage_root"] == "parity-session"
+        assert content_result["snippet"] == "Find the cobalt lantern in the transcript"
+        assert content_result["role"] == "user"
+        assert (
+            client.get("/api/sessions/search?q=cobalt&source=telegram", headers=HEADERS).json()[
+                "results"
+            ]
+            == []
+        )
+        assert (
+            client.get("/api/sessions/search?q=cobalt&exclude_sources=xaa", headers=HEADERS).json()[
+                "results"
+            ]
+            == []
+        )
+        id_result = client.get("/api/sessions/search?q=parity-session", headers=HEADERS).json()[
+            "results"
+        ]
+        assert {item["session_id"] for item in id_result} == {
+            "parity-session",
+            "parity-session-older",
+        }
+        assert (
+            client.get("/api/sessions/search?q=cobalt&limit=101", headers=HEADERS).status_code
+            == 422
+        )
 
         listed = client.get("/api/sessions?limit=1&offset=0", headers=HEADERS)
         assert listed.status_code == 200

@@ -1,3 +1,7 @@
+## Search Hermes-compatible saved sessions (2026-12-06)
+
+Added authenticated `GET /api/sessions/search` with bounded, case-insensitive substring search across local session IDs, saved message text, and titles. It follows Hermes search ordering and source filters, while retaining branch sessions independently; FTS prefix behavior and compression-lineage deduplication are not claimed. API/CLI regressions pass (**97 tests**); Ruff, strict Pyright, OpenAPI/type generation, desktop typecheck, and 22 client tests pass locally. Exact-head Windows source acceptance is pending. Overall progress remains partial at approximately **74%**.
+
 ## Return locally stored Hermes full session fields (2026-12-06)
 
 `GET /api/sessions?full=true` now includes the persisted workspace and mode fields on each row; default summaries remain unchanged. X.A.A. does not store Hermes system prompts or model configuration, so those full-row fields remain unsupported. The API/CLI regression suite passes locally (**97 tests**); Ruff, strict Pyright, OpenAPI/type generation, desktop typecheck, 22 client tests, and format checks pass. Exact-head Windows source acceptance [47723727598](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47723727598) passed on `a8b32ca5`: **2,150 passed, 51 skipped in 754.05 seconds**, including desktop/browser, A2A, and recovery checks. Reports are preserved in [`.acceptance/hosted-source-47723727598/`](../.acceptance/hosted-source-47723727598/). Overall progress remains partial at approximately **74%**.
