@@ -11225,6 +11225,7 @@ def create_app(
                 "native_session_end_reason_update": True,
                 "native_session_sidebar_metadata_update": True,
                 "native_session_messages": True,
+                "native_session_timeline": True,
                 "native_session_export": True,
                 "provider_hosted_files": False,
                 "realtime_voice": False,
@@ -11278,6 +11279,9 @@ def create_app(
                 ),
                 "session_messages": ApiCapabilityEndpoint(
                     method="GET", path="/api/sessions/{session_id}/messages"
+                ),
+                "session_timeline": ApiCapabilityEndpoint(
+                    method="GET", path="/api/sessions/{session_id}/timeline"
                 ),
                 "session_export": ApiCapabilityEndpoint(
                     method="GET", path="/api/sessions/{session_id}/export"
@@ -11578,6 +11582,23 @@ def create_app(
                 "returned": len(messages),
             },
         }
+
+    @app.get("/api/sessions/{session_id}/timeline", response_model=dict[str, Any])
+    async def get_hermes_session_timeline(
+        session_id: str,
+        limit: int = Query(default=500, ge=1, le=500),
+        after_row_id: int = Query(default=0, ge=0),
+        _: None = Depends(authenticate),
+    ) -> dict[str, Any]:
+        try:
+            timeline = cli_chat_store.get_session_timeline(
+                session_id, limit=limit, after_row_id=after_row_id
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if timeline is None:
+            raise HTTPException(status_code=404, detail="Session not found.")
+        return {"session_id": session_id, **timeline}
 
     @app.get("/api/sessions/{session_id}/export")
     async def export_hermes_session(

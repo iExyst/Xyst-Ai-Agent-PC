@@ -393,6 +393,64 @@ class CLIChatStore:
             for record in records
         ]
 
+    def get_session_timeline(
+        self,
+        session_id: str,
+        *,
+        limit: int,
+        after_row_id: int,
+    ) -> dict[str, Any] | None:
+        """Return bounded user-message previews for a locally owned chat session.
+
+        X.A.A. has no compressed prompt-lineage records, so ``sequence`` is the
+        stable cursor for its plain saved transcript and each non-empty user
+        message is one timeline entry.
+        """
+        self.validate_id(session_id)
+        if not 1 <= limit <= 500 or after_row_id < 0:
+            raise ValueError("Timeline limit must be 1–500 and cursor non-negative.")
+        with self.runs.connection() as connection:
+            owned = connection.execute(
+                "SELECT 1 FROM sessions AS s JOIN cli_chat_config AS c ON c.session_id=s.id "
+                "WHERE s.id=? AND s.channel='cli' AND s.account_id='local-user'",
+                (session_id,),
+            ).fetchone()
+            if owned is None:
+                return None
+            total = int(
+                connection.execute(
+                    "SELECT COUNT(*) FROM messages WHERE session_id=? AND role='user' "
+                    "AND trim(content)<>''",
+                    (session_id,),
+                ).fetchone()[0]
+            )
+            rows = connection.execute(
+                "SELECT sequence,substr(content,1,500) AS preview,created_at "
+                "FROM messages WHERE session_id=? AND role='user' AND trim(content)<>'' "
+                "AND sequence>? ORDER BY sequence LIMIT ?",
+                (session_id, after_row_id, limit + 1),
+            ).fetchall()
+        has_more = len(rows) > limit
+        page = rows[:limit]
+        return {
+            "entries": [
+                {
+                    "row_id": int(row["sequence"]),
+                    "preview": str(row["preview"] or ""),
+                    "timestamp": row["created_at"],
+                }
+                for row in page
+            ],
+            "pagination": {
+                "limit": limit,
+                "after_row_id": after_row_id,
+                "returned": len(page),
+                "total": total,
+                "has_more": has_more,
+                "next_cursor": int(page[-1]["sequence"]) if has_more and page else None,
+            },
+        }
+
     def iter_session_export_messages(self, session_id: str) -> Iterator[dict[str, Any]]:
         """Yield an owned text transcript in bounded batches for JSON export."""
         self.validate_id(session_id)
