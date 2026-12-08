@@ -2499,6 +2499,54 @@ def test_durable_event_stream_reconnects_from_last_event_id(workspace_tmp_path):
         }
 
 
+def test_durable_event_stream_delivers_tool_activity_before_run_finishes(workspace_tmp_path):
+    store = RunStore(workspace_tmp_path / "live-tool-events.sqlite3")
+    headers = {"Authorization": f"Bearer {TOKEN}"}
+    with TestClient(create_app(FakeProvider(), SecretStr(TOKEN), store=store)) as client:
+        run_id = client.post(
+            "/runs", headers=headers, json={"objective": "Run a fixture command"}
+        ).json()["id"]
+        lease = store.acquire_lease(run_id, "fixture-worker")
+        assert lease is not None
+        store.transition(run_id, RunState.PLANNING, owner=lease)
+        store.transition(run_id, RunState.RUNNING, owner=lease)
+        store.append_worker_event(
+            run_id,
+            lease,
+            "tool.intended",
+            {"call_id": "fixture-command", "tool_name": "workspace.run_command"},
+        )
+        store.append_worker_event(
+            run_id,
+            lease,
+            "execution.output.delta",
+            {
+                "call_id": "fixture-command",
+                "stream": "stdout",
+                "chunk_b64": base64.b64encode(b"fixture output").decode("ascii"),
+            },
+        )
+
+        observed: list[dict[str, Any]] = []
+        with client.stream("GET", f"/runs/{run_id}/events/stream", headers=headers) as response:
+            assert response.status_code == 200
+            assert response.headers["content-type"].startswith("text/event-stream")
+            for line in response.iter_lines():
+                if not line.startswith("data: {"):
+                    continue
+                event = json.loads(line.removeprefix("data: "))
+                observed.append(event)
+                if event["event_type"] == "execution.output.delta":
+                    break
+
+        assert [event["event_type"] for event in observed[-2:]] == [
+            "tool.intended",
+            "execution.output.delta",
+        ]
+        assert base64.b64decode(observed[-1]["payload"]["chunk_b64"]) == b"fixture output"
+        assert store.get_run(run_id)["state"] == RunState.RUNNING.value
+
+
 def test_api_capabilities_reports_supported_and_deferred_routes(workspace_tmp_path):
     headers = {"Authorization": f"Bearer {TOKEN}"}
     with TestClient(
