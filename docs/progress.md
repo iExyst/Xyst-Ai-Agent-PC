@@ -1,3 +1,10 @@
+## Repeat local physical microphone acceptance once (2026-12-08, fourth attempt)
+
+The authorized 2-second retest enumerated and selected the physical device and observed a live track, but all 34 sample windows had zero RMS. The app correctly rejected silence, created no WAV, stopped all capture tracks, and sent no audio to transcription or a model. Speech capture remains inconclusive. Evidence: [report](../.acceptance/physical-microphone-a5e35e9e-85ba-4864-b68c-d46ce04a2921/report.json). No additional mic attempts are planned before final acceptance; voice/microphone parity remains partial.
+
+## Run full exact-head acceptance after job-deletion cancellation (2026-12-08)
+
+The automatic push workflow [47998058546](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47998058546) is still running Windows source acceptance; its WSL, Docker, installer, and migration jobs were skipped because the push event does not run the `acceptance=all` matrix. Explicit full acceptance [48000306833](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/48000306833) was dispatched on exact head `e3984b00ed649f33092cde6d68ccec6efb236dd1` and is queued. Results are pending. Overall progress remains approximately **74%**.
 ## Continue caller-owned Responses handoffs through repeated cycles (2026-12-08)
 
 Function-result continuations may now include the caller's function schemas again, allowing a saved handoff response to produce another handoff and continue under its new response ID. Schemas are accepted only with function results for a saved handoff; X.A.A. still verifies the prior blocked run, model and complete proposal/result ID match, preserves call order, and stores outputs as untrusted caller transcript events. The regression covers two successive handoffs, reversed results on both cycles, and a final retrieved response. Focused chain tests, Ruff, formatting and strict Pyright pass. Tool definitions must be re-sent on every cycle; full API parity remains partial. Overall completion remains approximately **74%**.
