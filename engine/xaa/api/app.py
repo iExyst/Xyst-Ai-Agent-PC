@@ -1399,6 +1399,10 @@ class HermesJobRunRequest(BaseModel):
     prompt: str | None = Field(default=None, max_length=5_000)
 
 
+class PinnedHermesJobRunRequest(HermesJobRunRequest):
+    model_config = ConfigDict(extra="forbid")
+
+
 def parse_hermes_job_schedule(
     schedule: str, timezone: str
 ) -> tuple[Literal["cron", "once", "once_utc", "interval"], datetime, str | None, int | None]:
@@ -7527,7 +7531,6 @@ def create_app(
         assert updated is not None
         return {"job": hermes_job_record(updated)}
 
-    @app.post("/api/cron/jobs/{job_id}/trigger")
     @app.post("/api/jobs/{job_id}/run")
     async def run_hermes_job(
         job_id: str,
@@ -7590,6 +7593,20 @@ def create_app(
         if created and run["state"] == RunState.QUEUED.value and run["model"]:
             supervisor.submit(run_id)
         return {"job": hermes_job_record(lookup_hermes_job(job_id)), "run_id": run_id}
+
+    @app.post("/api/cron/jobs/{job_id}/trigger")
+    async def trigger_pinned_hermes_job(
+        job_id: str,
+        payload: PinnedHermesJobRunRequest | None = None,
+        idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+        _: None = Depends(authenticate),
+    ) -> dict[str, Any]:
+        local_payload = (
+            HermesJobRunRequest.model_validate(payload.model_dump())
+            if payload is not None
+            else None
+        )
+        return await run_hermes_job(job_id, local_payload, idempotency_key, None)
 
     @app.get("/schedules", response_model=list[ScheduleRecord])
     def schedules(_: None = Depends(authenticate)) -> list[dict[str, Any]]:

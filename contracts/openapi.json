@@ -5529,6 +5529,25 @@
         "title": "PinnedHermesJobCreateRequest",
         "type": "object"
       },
+      "PinnedHermesJobRunRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "prompt": {
+            "anyOf": [
+              {
+                "maxLength": 5000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt"
+          }
+        },
+        "title": "PinnedHermesJobRunRequest",
+        "type": "object"
+      },
       "PlanRecord": {
         "properties": {
           "blocked": {
@@ -11835,7 +11854,7 @@
     },
     "/api/cron/jobs/{job_id}/trigger": {
       "post": {
-        "operationId": "run_hermes_job_api_cron_jobs__job_id__trigger_post",
+        "operationId": "trigger_pinned_hermes_job_api_cron_jobs__job_id__trigger_post",
         "parameters": [
           {
             "in": "path",
@@ -11869,7 +11888,7 @@
               "schema": {
                 "anyOf": [
                   {
-                    "$ref": "#/components/schemas/HermesJobRunRequest"
+                    "$ref": "#/components/schemas/PinnedHermesJobRunRequest"
                   },
                   {
                     "type": "null"
@@ -11886,7 +11905,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Run Hermes Job Api Cron Jobs  Job Id  Trigger Post",
+                  "title": "Response Trigger Pinned Hermes Job Api Cron Jobs  Job Id  Trigger Post",
                   "type": "object"
                 }
               }
@@ -11909,7 +11928,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Run Hermes Job"
+        "summary": "Trigger Pinned Hermes Job"
       }
     },
     "/api/jobs": {

@@ -164,8 +164,8 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Run Hermes Job */
-        post: operations["run_hermes_job_api_cron_jobs__job_id__trigger_post"];
+        /** Trigger Pinned Hermes Job */
+        post: operations["trigger_pinned_hermes_job_api_cron_jobs__job_id__trigger_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5730,6 +5730,11 @@ export interface components {
              */
             timezone: string;
         };
+        /** PinnedHermesJobRunRequest */
+        PinnedHermesJobRunRequest: {
+            /** Prompt */
+            prompt?: string | null;
+        };
         /** PlanRecord */
         PlanRecord: {
             /** Blocked */
@@ -7974,7 +7979,7 @@ export interface operations {
             };
         };
     };
-    run_hermes_job_api_cron_jobs__job_id__trigger_post: {
+    trigger_pinned_hermes_job_api_cron_jobs__job_id__trigger_post: {
         parameters: {
             query?: never;
             header?: {
@@ -7987,7 +7992,7 @@ export interface operations {
         };
         requestBody?: {
             content: {
-                "application/json": components["schemas"]["HermesJobRunRequest"] | null;
+                "application/json": components["schemas"]["PinnedHermesJobRunRequest"] | null;
             };
         };
         responses: {

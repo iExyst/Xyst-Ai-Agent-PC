@@ -1844,6 +1844,13 @@ def test_pinned_cron_job_route_subset_uses_durable_local_jobs(
         )
         assert active_pause_reason.status_code == 422
 
+        unsupported_trigger = client.post(
+            f"/api/cron/jobs/{job_id}/trigger",
+            headers={**HEADERS, "Idempotency-Key": "unsupported-canonical-trigger"},
+            json={"prompt": "This is not a supported cron field.", "unknown": True},
+        )
+        assert unsupported_trigger.status_code == 422
+        assert submitted == []
         triggered = client.post(
             f"/api/cron/jobs/{job_id}/trigger",
             headers={**HEADERS, "Idempotency-Key": "canonical-cron-trigger"},
