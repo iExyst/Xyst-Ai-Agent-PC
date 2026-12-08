@@ -4934,6 +4934,22 @@ def test_hermes_session_prune_previews_then_deletes_a_bounded_safe_subset(
         assert client.get("/api/sessions/prune-archived", headers=HEADERS).status_code == 200
         assert client.get("/api/sessions/prune-recent", headers=HEADERS).status_code == 200
 
+        include_pinned_preview = client.post(
+            path,
+            headers=HEADERS,
+            json={"older_than_days": 90.0, "include_pinned": True, "dry_run": True},
+        )
+        assert include_pinned_preview.status_code == 200, include_pinned_preview.text
+        assert "prune-pinned" in {item["id"] for item in include_pinned_preview.json()["sessions"]}
+        include_pinned_delete = client.post(
+            path, headers=HEADERS, json={"older_than_days": 90.0, "include_pinned": True}
+        )
+        assert include_pinned_delete.status_code == 200, include_pinned_delete.text
+        assert include_pinned_delete.json()["removed"] == 1
+        assert client.get("/api/sessions/prune-pinned", headers=HEADERS).status_code == 404
+        assert client.get("/api/sessions/prune-active", headers=HEADERS).status_code == 200
+        assert client.get("/api/sessions/prune-open", headers=HEADERS).status_code == 200
+
     with store.connection() as connection:
         child_parent = connection.execute(
             "SELECT parent_session_id FROM sessions WHERE id='prune-child'"

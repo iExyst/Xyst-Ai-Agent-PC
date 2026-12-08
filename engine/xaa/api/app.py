@@ -449,6 +449,7 @@ class HermesSessionPruneRequest(BaseModel):
     max_cost: Decimal | None = Field(default=None, ge=0, max_digits=24, decimal_places=12)
     min_tool_calls: StrictInt | None = Field(default=None, ge=0, le=500_000)
     max_tool_calls: StrictInt | None = Field(default=None, ge=0, le=500_000)
+    include_pinned: StrictBool = False
     include_archived: StrictBool = False
     dry_run: StrictBool = False
 
@@ -12394,6 +12395,7 @@ def create_app(
                 max_cost=payload.max_cost,
                 min_tool_calls=payload.min_tool_calls,
                 max_tool_calls=payload.max_tool_calls,
+                include_pinned=payload.include_pinned,
                 include_archived=payload.include_archived,
                 dry_run=payload.dry_run,
             )

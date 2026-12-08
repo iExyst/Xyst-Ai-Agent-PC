@@ -2066,6 +2066,7 @@ class CLIChatStore:
         max_tokens: int | None,
         min_tool_calls: int | None,
         max_tool_calls: int | None,
+        include_pinned: bool,
         include_archived: bool,
         dry_run: bool,
         min_cost: Decimal | None = None,
@@ -2332,7 +2333,9 @@ class CLIChatStore:
             )
             matches: list[dict[str, Any]] = []
             for row in rows:
-                if row["pinned"] or (row["archived"] and not include_archived):
+                if (row["pinned"] and not include_pinned) or (
+                    row["archived"] and not include_archived
+                ):
                     continue
                 title = str(row["title"] or row["id"])
                 model = str(row["model"])
@@ -2551,9 +2554,11 @@ class CLIChatStore:
                     parent_id = compression_parents[parent_id]
 
             pinned_tail: set[str] = set()
-            pending_pinned = [
-                session_id for session_id, row in lineage_rows.items() if bool(row["pinned"])
-            ]
+            pending_pinned = (
+                []
+                if include_pinned
+                else [session_id for session_id, row in lineage_rows.items() if bool(row["pinned"])]
+            )
             while pending_pinned:
                 pinned_id = pending_pinned.pop()
                 for session_id in compression_children.get(pinned_id, []):

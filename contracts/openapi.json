@@ -3667,6 +3667,11 @@
             "title": "Include Archived",
             "type": "boolean"
           },
+          "include_pinned": {
+            "default": false,
+            "title": "Include Pinned",
+            "type": "boolean"
+          },
           "last_active_after": {
             "anyOf": [
               {
