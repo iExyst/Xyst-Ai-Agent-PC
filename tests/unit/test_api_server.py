@@ -4651,6 +4651,7 @@ def test_hermes_session_prune_previews_then_deletes_a_bounded_safe_subset(
             "removed": 1,
             "skipped_open": 1,
             "skipped_active": 1,
+            "skipped_lineage": 0,
             "remaining": 0,
         }
         assert client.get("/api/sessions/prune-old", headers=HEADERS).status_code == 404
@@ -5117,6 +5118,121 @@ def test_hermes_session_prune_filters_by_measured_tokens(workspace_tmp_path: Pat
             ).status_code
             == 422
         )
+
+
+def test_hermes_session_prune_preserves_incomplete_compression_lineages(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "session-prune-lineage.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    old_parent = (datetime.now(UTC) - timedelta(days=150)).isoformat()
+    old_child = (datetime.now(UTC) - timedelta(days=149)).isoformat()
+    recent = datetime.now(UTC).isoformat()
+    records = (
+        ("lineage-stale-root", None, old_parent, old_parent, "compression"),
+        ("lineage-recent-tip", "lineage-stale-root", recent, recent, None),
+        ("lineage-old-root", None, old_parent, old_parent, "compression"),
+        ("lineage-old-tip", "lineage-old-root", old_child, old_child, None),
+        ("lineage-fork-root", None, old_parent, old_parent, "branched"),
+        ("lineage-fork-child", "lineage-fork-root", recent, recent, None),
+    )
+    with store.connection() as connection:
+        for session_id, parent_id, created_at, updated_at, end_reason in records:
+            connection.execute(
+                "INSERT INTO sessions(id,parent_session_id,channel,account_id,title,created_at,"
+                "updated_at,ended_at,end_reason) VALUES(?,?,'cli','local-user',?,?,?,?,?)",
+                (
+                    session_id,
+                    parent_id,
+                    session_id,
+                    created_at,
+                    updated_at,
+                    updated_at,
+                    end_reason,
+                ),
+            )
+            connection.execute(
+                "INSERT INTO cli_chat_config(session_id,model,workspace,mode) "
+                "VALUES(?, 'qwen/qwen3.5-9b', NULL, 'observe')",
+                (session_id,),
+            )
+
+    with TestClient(app) as client:
+        path = "/api/sessions/prune"
+        preview = client.post(path, headers=HEADERS, json={"dry_run": True})
+        assert preview.status_code == 200, preview.text
+        preview_body = preview.json()
+        preview_ids = {row["id"] for row in preview_body["sessions"]}
+        assert preview_body["skipped_lineage"] == 1
+        assert "lineage-stale-root" not in preview_ids
+        assert "lineage-old-root" in preview_ids
+        assert "lineage-old-tip" in preview_ids
+        assert "lineage-fork-root" in preview_ids
+
+        removed = client.post(path, headers=HEADERS, json={})
+        assert removed.status_code == 200, removed.text
+        assert removed.json()["removed"] == 3
+        with store.connection() as connection:
+            surviving = {
+                str(row["id"])
+                for row in connection.execute("SELECT id FROM sessions WHERE id LIKE 'lineage-%'")
+            }
+            assert surviving == {
+                "lineage-stale-root",
+                "lineage-recent-tip",
+                "lineage-fork-child",
+            }
+
+
+def test_hermes_session_prune_batches_oversized_compression_lineage_from_tip(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "session-prune-long-lineage.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    created = datetime.now(UTC) - timedelta(days=150)
+    with store.connection() as connection:
+        parent_id = None
+        for index in range(201):
+            session_id = f"lineage-cap-{index:03}"
+            created_at = (created + timedelta(seconds=index)).isoformat()
+            end_reason = "compression" if index < 200 else "completed"
+            connection.execute(
+                "INSERT INTO sessions(id,parent_session_id,channel,account_id,title,created_at,"
+                "updated_at,ended_at,end_reason) VALUES(?,?,'cli','local-user',?,?,?,?,?)",
+                (session_id, parent_id, session_id, created_at, created_at, created_at, end_reason),
+            )
+            connection.execute(
+                "INSERT INTO cli_chat_config(session_id,model,workspace,mode) "
+                "VALUES(?, 'qwen/qwen3.5-9b', NULL, 'observe')",
+                (session_id,),
+            )
+            parent_id = session_id
+
+    with TestClient(app) as client:
+        path = "/api/sessions/prune"
+        preview = client.post(path, headers=HEADERS, json={"dry_run": True})
+        assert preview.status_code == 200, preview.text
+        assert preview.json()["matched"] == 201
+        assert len(preview.json()["sessions"]) == 200
+        assert "lineage-cap-000" not in {row["id"] for row in preview.json()["sessions"]}
+        assert "lineage-cap-200" in {row["id"] for row in preview.json()["sessions"]}
+
+        response = client.post(path, headers=HEADERS, json={})
+        assert response.status_code == 200, response.text
+        assert response.json()["removed"] == 200
+        assert response.json()["remaining"] == 1
+        with store.connection() as connection:
+            remaining = [
+                str(row["id"])
+                for row in connection.execute(
+                    "SELECT id FROM sessions WHERE id LIKE 'lineage-cap-%'"
+                )
+            ]
+        assert remaining == ["lineage-cap-000"]
+
+        response = client.post(path, headers=HEADERS, json={})
+        assert response.status_code == 200, response.text
+        assert response.json()["removed"] == 1
 
 
 def test_hermes_session_prune_filters_by_workspace_path_boundary(

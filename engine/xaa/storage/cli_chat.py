@@ -2130,7 +2130,120 @@ class CLIChatStore:
                 ).fetchall()
                 active_ids.update(str(item["session_id"]) for item in active_rows)
             eligible = [item for item in ended_matches if item["id"] not in active_ids]
+
+            # A compression-ended segment is part of the same conversation as
+            # its chronological continuation. Keep an ancestor whenever a
+            # later segment would survive this prune, and carry pinned status
+            # forward through compression edges. Forks (end_reason=branched)
+            # remain independent conversations.
+            lineage_rows = {
+                str(item["id"]): item
+                for item in connection.execute(
+                    "SELECT id,parent_session_id,created_at,ended_at,end_reason,pinned "
+                    "FROM sessions WHERE channel='cli' AND account_id='local-user'"
+                )
+            }
+
+            def compression_parent(session_id: str) -> str | None:
+                child = lineage_rows.get(session_id)
+                if child is None or not isinstance(child["parent_session_id"], str):
+                    return None
+                parent_id = str(child["parent_session_id"])
+                parent = lineage_rows.get(parent_id)
+                if (
+                    parent is None
+                    or parent["end_reason"] != "compression"
+                    or not isinstance(parent["ended_at"], str)
+                    or not isinstance(child["created_at"], str)
+                    or not _compression_edge_precedes_parent_end(
+                        str(parent["ended_at"]), str(child["created_at"])
+                    )
+                ):
+                    return None
+                return parent_id
+
+            compression_parents = {
+                session_id: compression_parent(session_id) for session_id in lineage_rows
+            }
+            compression_children: dict[str, list[str]] = {}
+            for child_id, parent_id in compression_parents.items():
+                if parent_id is not None:
+                    compression_children.setdefault(parent_id, []).append(child_id)
+            eligible_ids = {item["id"] for item in eligible}
+            kept_ancestors: set[str] = set()
+            for session_id in lineage_rows.keys() - eligible_ids:
+                parent_id = compression_parents[session_id]
+                visited: set[str] = set()
+                while parent_id is not None and parent_id not in visited:
+                    visited.add(parent_id)
+                    kept_ancestors.add(parent_id)
+                    parent_id = compression_parents[parent_id]
+
+            pinned_tail: set[str] = set()
+            pending_pinned = [
+                session_id for session_id, row in lineage_rows.items() if bool(row["pinned"])
+            ]
+            while pending_pinned:
+                pinned_id = pending_pinned.pop()
+                for session_id in compression_children.get(pinned_id, []):
+                    if session_id not in pinned_tail:
+                        pinned_tail.add(session_id)
+                        pending_pinned.append(session_id)
+
+            protected_lineage_ids = kept_ancestors | pinned_tail
+            lineage_skipped = {item["id"] for item in ended_matches} & protected_lineage_ids
+            preview_matches = [
+                item for item in ended_matches if item["id"] not in protected_lineage_ids
+            ]
+            eligible = [item for item in eligible if item["id"] not in protected_lineage_ids]
+
+            # The API deletes at most 200 sessions per request. Prefer the
+            # newest 200 segments of an oversized compression chain, leaving
+            # its earlier history for a later prune. For mixed batches, never
+            # delete a selected ancestor whose continuation falls outside the
+            # request's deletion limit.
+            eligible_ids = {item["id"] for item in eligible}
+            lineage_groups: dict[str, list[str]] = {}
+            for item in eligible:
+                session_id = item["id"]
+                root_id = session_id
+                visited = {session_id}
+                parent_id = compression_parents[session_id]
+                while (
+                    parent_id is not None and parent_id in eligible_ids and parent_id not in visited
+                ):
+                    visited.add(parent_id)
+                    root_id = parent_id
+                    parent_id = compression_parents[parent_id]
+                lineage_groups.setdefault(root_id, []).append(session_id)
+            oversized_group = next(
+                (group for group in lineage_groups.values() if len(group) > 200), None
+            )
+            batch_ids = (
+                set(oversized_group[-200:])
+                if oversized_group is not None
+                else {item["id"] for item in eligible[:200]}
+            )
+            cap_kept_ancestors: set[str] = set()
+            for session_id in lineage_rows.keys() - batch_ids:
+                parent_id = compression_parents[session_id]
+                visited: set[str] = set()
+                while parent_id is not None and parent_id not in visited:
+                    visited.add(parent_id)
+                    cap_kept_ancestors.add(parent_id)
+                    parent_id = compression_parents[parent_id]
+            cap_protected = batch_ids & cap_kept_ancestors
+            lineage_skipped.update(cap_protected)
+            preview_matches = [item for item in preview_matches if item["id"] not in cap_protected]
+            eligible_to_remove = [
+                item
+                for item in eligible
+                if item["id"] in batch_ids and item["id"] not in cap_protected
+            ]
             if dry_run:
+                visible_preview = (
+                    eligible_to_remove if oversized_group is not None else preview_matches[:200]
+                )
                 preview = [
                     {
                         key: item[key]
@@ -2144,30 +2257,31 @@ class CLIChatStore:
                             "message_count",
                         )
                     }
-                    for item in ended_matches[:200]
+                    for item in visible_preview
                 ]
                 return {
                     "ok": True,
                     "removed": 0,
-                    "matched": len(ended_matches),
+                    "matched": len(preview_matches),
                     "skipped_open": len(open_matches),
                     "skipped_active": len(active_ids),
-                    "oldest_last_active": ended_matches[0]["last_active"]
-                    if ended_matches
+                    "skipped_lineage": len(lineage_skipped),
+                    "oldest_last_active": preview_matches[0]["last_active"]
+                    if preview_matches
                     else None,
-                    "newest_last_active": ended_matches[-1]["last_active"]
-                    if ended_matches
+                    "newest_last_active": preview_matches[-1]["last_active"]
+                    if preview_matches
                     else None,
                     "oldest_started_at": min(
-                        (item["started_at"] for item in ended_matches), default=None
+                        (item["started_at"] for item in preview_matches), default=None
                     ),
                     "newest_started_at": max(
-                        (item["started_at"] for item in ended_matches), default=None
+                        (item["started_at"] for item in preview_matches), default=None
                     ),
                     "sessions": preview,
-                    "preview_truncated": len(ended_matches) > len(preview),
+                    "preview_truncated": len(preview_matches) > len(preview),
                 }
-            remove_ids = [item["id"] for item in eligible[:200]]
+            remove_ids = [item["id"] for item in eligible_to_remove]
             for session_id in remove_ids:
                 connection.execute("DELETE FROM messages WHERE session_id=?", (session_id,))
                 connection.execute(
@@ -2179,6 +2293,7 @@ class CLIChatStore:
                 "removed": len(remove_ids),
                 "skipped_open": len(open_matches),
                 "skipped_active": len(active_ids),
+                "skipped_lineage": len(lineage_skipped),
                 "remaining": max(0, len(eligible) - len(remove_ids)),
             }
 
