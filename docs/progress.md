@@ -6799,7 +6799,7 @@ The opt-in `include_ancestors=true` timeline now traverses validated local compr
 
 ## Physical-microphone retest result (2026-12-08)
 
-The authorized 2-second native desktop retest enumerated and selected the physical device and observed a live track, but all 34 sample windows had zero RMS. The app rejected silence, created no WAV, stopped all tracks, and submitted no audio to transcription or a model. This verifies device selection and safe silence handling only; speech capture remains inconclusive. Evidence: [report](../.acceptance/physical-microphone-cf599b64-600e-4856-8728-82abf169c52b/report.json).
+The authorized 2-second native desktop retest enumerated and selected the physical device and observed a live track, but all 34 sample windows had zero RMS. The app rejected silence, created no WAV, stopped all tracks, and submitted no audio to transcription or a model. This verifies device selection and safe silence handling only; speech capture remains inconclusive. Evidence: [report](../.acceptance/physical-microphone-11a20b1f-e657-4789-8f7f-61aa6beffab3/report.json).
 
 ## Filter local session pruning by last activity (2026-12-08)
 

@@ -79,7 +79,7 @@ The pinned Hermes prune request includes a `provider` filter ([source](https://g
 
 ## One authorized microphone retest (2026-12-08)
 
-The single authorized 2-second physical-device retest enumerated the device and observed a live capture track, but all 34 sample windows had zero RMS. X.A.A. rejected silence, created no WAV, stopped capture, and sent no audio to transcription or a model. Speech capture remains inconclusive. Evidence: [report](../../.acceptance/physical-microphone-afacb32f-00dc-41d3-afc3-beeb8c2ee297/report.json).
+The single authorized 2-second physical-device retest enumerated the device and observed a live capture track, but all 34 sample windows had zero RMS. X.A.A. rejected silence, created no WAV, stopped capture, and sent no audio to transcription or a model. Speech capture remains inconclusive. Evidence: [report](../../.acceptance/physical-microphone-11a20b1f-e657-4789-8f7f-61aa6beffab3/report.json).
 
 ## Filter local session pruning by identity (2026-12-08)
 
