@@ -1044,6 +1044,14 @@ class ResponsesRequest(BaseModel):
         )
 
     @property
+    def has_previous_function_results(self) -> bool:
+        return (
+            self.previous_response_id is not None
+            and any(isinstance(item, ResponsesFunctionCallOutputItem) for item in self.input_items)
+            and not any(isinstance(item, ResponsesFunctionCallItem) for item in self.input_items)
+        )
+
+    @property
     def structured_output_format(self) -> ChatResponseFormat | None:
         if self.text is None:
             return None
@@ -1115,10 +1123,12 @@ class ResponsesRequest(BaseModel):
         ):
             raise ValueError("Attach one image or file only to the final user message.")
         if self.previous_response_id is not None and (
-            attachment_locations or self.tools or self.has_function_transcript
+            attachment_locations
+            or self.tools
+            or (self.has_function_transcript and not self.has_previous_function_results)
         ):
             raise ValueError(
-                "previous_response_id currently supports text-only requests without tools."
+                "previous_response_id supports text-only requests or function results for a saved handoff."
             )
         if self.instructions is not None and not self.instructions.strip():
             raise ValueError("instructions must not be blank")
@@ -1160,12 +1170,17 @@ class ResponsesRequest(BaseModel):
                 call_ids.append(item.call_id)
                 seen_calls.add(item.call_id)
             elif isinstance(item, ResponsesFunctionCallOutputItem):
-                if item.call_id not in seen_calls:
+                if item.call_id not in seen_calls and not self.has_previous_function_results:
                     raise ValueError("function results must follow their matching function call.")
                 result_ids.append(item.call_id)
         if len(call_ids) != len(set(call_ids)) or len(result_ids) != len(set(result_ids)):
             raise ValueError("function call IDs and function results must be unique.")
-        if set(call_ids) != set(result_ids) and (call_ids or result_ids):
+        if self.has_previous_function_results:
+            if call_ids or len(result_ids) > 32:
+                raise ValueError(
+                    "previous_response_id continuation may contain up to 32 function results."
+                )
+        elif set(call_ids) != set(result_ids) and (call_ids or result_ids):
             raise ValueError("each function call must have exactly one matching function result.")
         if len(call_ids) > 32:
             raise ValueError("a request may contain at most 32 function calls in history.")
@@ -1187,7 +1202,14 @@ class ResponsesRequest(BaseModel):
         return self
 
     def to_chat_request(self) -> ChatCompletionRequest:
-        messages = [item.to_chat_message() for item in self.input_items]
+        messages = [
+            item.to_chat_message()
+            for item in self.input_items
+            if not (
+                self.has_previous_function_results
+                and isinstance(item, ResponsesFunctionCallOutputItem)
+            )
+        ]
         if self.instructions is not None:
             messages.insert(0, ChatMessage(role="system", content=self.instructions))
         return ChatCompletionRequest(
@@ -1211,6 +1233,18 @@ class ResponsesRequest(BaseModel):
         )
 
     def caller_function_transcript_events(self) -> list[dict[str, Any]]:
+        if self.has_previous_function_results:
+            return [
+                {
+                    "event_type": "api.function_result.received",
+                    "call_id": item.call_id,
+                    "content": item.output,
+                    "message_index": index,
+                    "trust": "untrusted_caller_transcript",
+                }
+                for index, item in enumerate(self.input_items)
+                if isinstance(item, ResponsesFunctionCallOutputItem)
+            ]
         return self.to_chat_request().caller_function_transcript_events()
 
 

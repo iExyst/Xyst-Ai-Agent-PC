@@ -2574,6 +2574,130 @@ def test_openai_responses_records_untrusted_function_call_transcript(
     assert not provider.last_chat_tools
 
 
+def test_openai_responses_continues_saved_function_handoff(
+    workspace_tmp_path: Path,
+) -> None:
+    provider = FixtureProvider()
+    provider.caller_function_call = True
+    provider.caller_function_call_count = 2
+    store = RunStore(workspace_tmp_path / "api-server-responses-function-chain.sqlite3")
+    app = create_app(provider, SecretStr(TOKEN), store=store)
+    tool = {
+        "type": "function",
+        "name": "lookup_record",
+        "parameters": {
+            "type": "object",
+            "properties": {"query": {"type": "string"}},
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+    }
+    with TestClient(app) as client:
+        handoff = client.post(
+            "/v1/responses",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "input": "Look up the fixture record.",
+                "tools": [tool],
+            },
+        )
+        assert handoff.status_code == 200, handoff.text
+        handoff_payload = handoff.json()
+        provider.caller_function_call = False
+        continued = client.post(
+            "/v1/responses",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "previous_response_id": handoff_payload["id"],
+                "input": [
+                    {
+                        "type": "function_call_output",
+                        "call_id": "call-fixture-2",
+                        "output": "amber-second",
+                    },
+                    {
+                        "type": "function_call_output",
+                        "call_id": "call-fixture-1",
+                        "output": "amber-first",
+                    },
+                    {"role": "user", "content": "Summarize the lookup result."},
+                ],
+            },
+        )
+        assert continued.status_code == 200, continued.text
+        continued_payload = continued.json()
+        retrieved = client.get(f"/v1/responses/{continued_payload['id']}", headers=HEADERS)
+
+    assert retrieved.status_code == 200, retrieved.text
+    continued_run_id = continued_payload["xaa"]["run_id"]
+    assert continued_payload["id"] == f"resp-{continued_run_id}"
+    continued_run = store.get_run(continued_run_id)
+    assert continued_run is not None
+    assert "Look up the fixture record." in continued_run["objective"]
+    assert "call-fixture-1" in continued_run["objective"]
+    assert continued_run["objective"].index("amber-first") < continued_run["objective"].index(
+        "amber-second"
+    )
+    function_results = [
+        event
+        for event in store.list_events(continued_run_id)
+        if event["event_type"] == "api.function_result.received"
+    ]
+    assert [item["payload"]["call_id"] for item in function_results] == [
+        "call-fixture-2",
+        "call-fixture-1",
+    ]
+    assert all(
+        item["payload"]["trust"] == "untrusted_caller_transcript" for item in function_results
+    )
+    assert not provider.last_chat_tools
+
+
+def test_openai_responses_rejects_function_result_not_in_saved_handoff(
+    workspace_tmp_path: Path,
+) -> None:
+    provider = FixtureProvider()
+    provider.caller_function_call = True
+    store = RunStore(workspace_tmp_path / "api-server-responses-function-chain-invalid.sqlite3")
+    app = create_app(provider, SecretStr(TOKEN), store=store)
+    with TestClient(app) as client:
+        handoff = client.post(
+            "/v1/responses",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "input": "Look up the fixture record.",
+                "tools": [
+                    {
+                        "type": "function",
+                        "name": "lookup_record",
+                        "parameters": {"type": "object", "properties": {}},
+                    }
+                ],
+            },
+        )
+        assert handoff.status_code == 200, handoff.text
+        invalid = client.post(
+            "/v1/responses",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "previous_response_id": handoff.json()["id"],
+                "input": [
+                    {"type": "function_call_output", "call_id": "other-call", "output": "ok"},
+                    {"role": "user", "content": "Continue."},
+                ],
+            },
+        )
+
+    assert invalid.status_code == 400
+    assert "do not match the saved handoff" in invalid.json()["error"]["message"]
+    with store.connection() as connection:
+        assert connection.execute("SELECT count(*) FROM runs").fetchone()[0] == 1
+
+
 def test_openai_responses_rejects_unmatched_function_transcript(
     workspace_tmp_path: Path,
 ) -> None:

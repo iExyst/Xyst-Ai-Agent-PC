@@ -108,6 +108,7 @@ from xaa.channels.api_server import (
     MAX_RESPONSES_REQUEST_BYTES,
     ChatMessage,
     ChatResponseFormat,
+    ResponsesFunctionCallOutputItem,
     chat_completion_json_schema,
     final_assistant_text,
     final_assistant_tool_call_text,
@@ -10915,40 +10916,132 @@ def create_app(
             )
             response_session_id: str | None = None
             if parsed.previous_response_id is not None:
-                if not persistent_turn:
+                if parsed.has_previous_function_results:
+                    if raw_input_role != "user" or len(raw_input_messages) != 1:
+                        raise ValueError(
+                            "A function handoff continuation requires one final user text message."
+                        )
+                    match = re.fullmatch(r"resp-([0-9a-f-]{36})", parsed.previous_response_id)
+                    if match is None:
+                        raise ValueError(
+                            "previous_response_id does not identify a caller function handoff."
+                        )
+                    previous_run_id = match.group(1)
+                    with run_store.connection() as connection:
+                        deleted = connection.execute(
+                            "SELECT 1 FROM deleted_api_responses WHERE response_id=?",
+                            (parsed.previous_response_id,),
+                        ).fetchone()
+                    previous_run = run_store.get_run(previous_run_id)
+                    previous_events = (
+                        run_store.list_events(previous_run_id) if previous_run is not None else []
+                    )
+                    is_handoff = any(
+                        event.get("event_type") == "run.state_changed"
+                        and isinstance(event.get("payload"), dict)
+                        and event["payload"].get("reason") == "caller_function_handoff"
+                        and event["payload"].get("to") == RunState.BLOCKED.value
+                        for event in previous_events
+                    )
+                    proposals = [
+                        cast(dict[str, Any], event["payload"])
+                        for event in previous_events
+                        if event.get("event_type") == "api.function_call.proposed"
+                        and isinstance(event.get("payload"), dict)
+                    ]
+                    result_items = [
+                        item
+                        for item in parsed.input_items
+                        if isinstance(item, ResponsesFunctionCallOutputItem)
+                    ]
+                    proposal_ids = [item.get("call_id") for item in proposals]
+                    result_ids = [item.call_id for item in result_items]
+                    proposal_records_valid = all(
+                        all(
+                            isinstance(item.get(key), str)
+                            for key in ("call_id", "function", "arguments")
+                        )
+                        for item in proposals
+                    )
+                    if (
+                        deleted is not None
+                        or previous_run is None
+                        or previous_run["mode"] != "observe"
+                        or previous_run["model"] != parsed.model
+                        or previous_run["state"] != RunState.BLOCKED.value
+                        or not is_handoff
+                        or not proposals
+                        or not proposal_records_valid
+                        or len(proposal_ids) != len(set(proposal_ids))
+                        or set(proposal_ids) != set(result_ids)
+                    ):
+                        raise ValueError(
+                            "previous_response_id is invalid or its function results do not match the saved handoff."
+                        )
+                    history_call = ChatMessage(
+                        role="assistant",
+                        content=None,
+                        tool_calls=[
+                            {
+                                "id": item["call_id"],
+                                "type": "function",
+                                "function": {
+                                    "name": item["function"],
+                                    "arguments": item["arguments"],
+                                },
+                            }
+                            for item in proposals
+                            if all(
+                                isinstance(item.get(key), str)
+                                for key in ("call_id", "function", "arguments")
+                            )
+                        ],
+                    )
+                    results_by_id = {item.call_id: item for item in result_items}
+                    response_messages = [
+                        ChatMessage(role="user", content=str(previous_run["objective"])),
+                        history_call,
+                        *(
+                            results_by_id[str(call_id)].to_chat_message()
+                            for call_id in proposal_ids
+                        ),
+                        *new_messages,
+                    ]
+                elif not persistent_turn:
                     raise ValueError(
                         "previous_response_id requires exactly one new user text message."
                     )
-                match = re.fullmatch(
-                    r"resp-([0-9a-f]{32})-([0-9a-f-]{36})", parsed.previous_response_id
-                )
-                if match is None:
-                    raise ValueError("previous_response_id is invalid or no longer available.")
-                candidate_session_id = match.group(1) or ""
-                response_session_id = candidate_session_id
-                previous_run_id = match.group(2)
-                with run_store.connection() as connection:
-                    deleted = connection.execute(
-                        "SELECT 1 FROM deleted_api_responses WHERE response_id=?",
-                        (parsed.previous_response_id,),
-                    ).fetchone()
-                saved_session = cli_chat_store.get(candidate_session_id)
-                if (
-                    deleted is not None
-                    or saved_session is None
-                    or saved_session["model"] != parsed.model
-                    or saved_session["workspace"] is not None
-                    or saved_session["mode"] != "observe"
-                    or not saved_session["messages"]
-                    or saved_session["messages"][-1]["role"] != "assistant"
-                    or saved_session["messages"][-1]["run_id"] != previous_run_id
-                ):
-                    raise ValueError("previous_response_id is invalid or no longer available.")
-                history = [
-                    ChatMessage(role=item["role"], content=item["content"])
-                    for item in saved_session["messages"]
-                ]
-                response_messages = [*history, *response_messages]
+                else:
+                    match = re.fullmatch(
+                        r"resp-([0-9a-f]{32})-([0-9a-f-]{36})", parsed.previous_response_id
+                    )
+                    if match is None:
+                        raise ValueError("previous_response_id is invalid or no longer available.")
+                    candidate_session_id = match.group(1) or ""
+                    response_session_id = candidate_session_id
+                    previous_run_id = match.group(2)
+                    with run_store.connection() as connection:
+                        deleted = connection.execute(
+                            "SELECT 1 FROM deleted_api_responses WHERE response_id=?",
+                            (parsed.previous_response_id,),
+                        ).fetchone()
+                    saved_session = cli_chat_store.get(candidate_session_id)
+                    if (
+                        deleted is not None
+                        or saved_session is None
+                        or saved_session["model"] != parsed.model
+                        or saved_session["workspace"] is not None
+                        or saved_session["mode"] != "observe"
+                        or not saved_session["messages"]
+                        or saved_session["messages"][-1]["role"] != "assistant"
+                        or saved_session["messages"][-1]["run_id"] != previous_run_id
+                    ):
+                        raise ValueError("previous_response_id is invalid or no longer available.")
+                    history = [
+                        ChatMessage(role=item["role"], content=item["content"])
+                        for item in saved_session["messages"]
+                    ]
+                    response_messages = [*history, *response_messages]
             objective = request_chat.model_copy(
                 update={"messages": response_messages}
             ).coordinator_objective()
@@ -11050,7 +11143,7 @@ def create_app(
                     else None
                 ),
                 api_function_transcript=parsed.caller_function_transcript_events()
-                if parsed.tools
+                if parsed.has_function_transcript
                 else None,
             )
         except HTTPException as exc:
