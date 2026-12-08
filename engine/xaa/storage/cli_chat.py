@@ -1759,6 +1759,8 @@ class CLIChatStore:
         end_reason: str | None,
         min_messages: int | None,
         max_messages: int | None,
+        min_tool_calls: int | None,
+        max_tool_calls: int | None,
         include_archived: bool,
         dry_run: bool,
     ) -> dict[str, Any]:
@@ -1779,6 +1781,51 @@ class CLIChatStore:
         with self.runs.connection() as connection:
             if not dry_run:
                 connection.execute("BEGIN IMMEDIATE")
+            tool_call_counts: dict[str, int] = {}
+            unknown_tool_call_counts: set[str] = set()
+            if min_tool_calls is not None or max_tool_calls is not None:
+                transcript_rows = connection.execute(
+                    "SELECT m.session_id,m.protocol_data FROM messages AS m "
+                    "JOIN sessions AS s ON s.id=m.session_id "
+                    "WHERE s.channel='cli' AND s.account_id='local-user' "
+                    "AND m.protocol_data IS NOT NULL "
+                    "UNION ALL "
+                    "SELECT a.session_id,a.protocol_data FROM session_message_archive AS a "
+                    "JOIN sessions AS s ON s.id=a.session_id "
+                    "WHERE s.channel='cli' AND s.account_id='local-user' "
+                    "AND a.protocol_data IS NOT NULL"
+                )
+                for transcript_row in transcript_rows:
+                    session_id = str(transcript_row["session_id"])
+                    try:
+                        protocol: Any = json.loads(str(transcript_row["protocol_data"]))
+                    except (TypeError, ValueError):
+                        unknown_tool_call_counts.add(session_id)
+                        continue
+                    if not isinstance(protocol, dict):
+                        unknown_tool_call_counts.add(session_id)
+                        continue
+                    protocol_messages = cast(dict[str, Any], protocol).get("messages")
+                    if not isinstance(protocol_messages, list):
+                        unknown_tool_call_counts.add(session_id)
+                        continue
+                    call_count = 0
+                    for raw_message in cast(list[Any], protocol_messages):
+                        if not isinstance(raw_message, dict):
+                            unknown_tool_call_counts.add(session_id)
+                            continue
+                        message = cast(dict[str, Any], raw_message)
+                        if "tool_calls" not in message:
+                            continue
+                        calls = message["tool_calls"]
+                        if isinstance(calls, list):
+                            call_count += len(cast(list[Any], calls))
+                        else:
+                            unknown_tool_call_counts.add(session_id)
+                    if call_count:
+                        tool_call_counts[session_id] = (
+                            tool_call_counts.get(session_id, 0) + call_count
+                        )
             rows = connection.execute(
                 "SELECT s.id,s.title,s.created_at,s.updated_at,s.ended_at,s.end_reason,"
                 "s.archived,s.pinned,c.model,"
@@ -1809,6 +1856,16 @@ class CLIChatStore:
                 if min_messages is not None and message_count < min_messages:
                     continue
                 if max_messages is not None and message_count > max_messages:
+                    continue
+                session_id = str(row["id"])
+                if (
+                    min_tool_calls is not None or max_tool_calls is not None
+                ) and session_id in unknown_tool_call_counts:
+                    continue
+                tool_call_count = tool_call_counts.get(session_id, 0)
+                if min_tool_calls is not None and tool_call_count < min_tool_calls:
+                    continue
+                if max_tool_calls is not None and tool_call_count > max_tool_calls:
                     continue
                 timestamps: list[float] = []
                 invalid_timestamp = False

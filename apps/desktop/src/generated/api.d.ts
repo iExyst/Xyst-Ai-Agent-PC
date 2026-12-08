@@ -5110,8 +5110,12 @@ export interface components {
             include_archived: boolean;
             /** Max Messages */
             max_messages?: number | null;
+            /** Max Tool Calls */
+            max_tool_calls?: number | null;
             /** Min Messages */
             min_messages?: number | null;
+            /** Min Tool Calls */
+            min_tool_calls?: number | null;
             /** Model Like */
             model_like?: string | null;
             /**

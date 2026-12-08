@@ -4689,6 +4689,38 @@ def test_hermes_session_prune_filters_by_model_and_start_window(
                 "VALUES(?,?,NULL,'observe')",
                 (session_id, model),
             )
+        connection.execute(
+            "INSERT INTO messages(id,session_id,sequence,role,content,created_at,protocol_data) "
+            "VALUES('prune-qwen-old:tool-trace','prune-qwen-old',1,'assistant','done',?,?)",
+            (
+                old,
+                json.dumps(
+                    {
+                        "messages": [
+                            {
+                                "role": "assistant",
+                                "tool_calls": [{"id": "call-1"}, {"id": "call-2"}],
+                            }
+                        ]
+                    }
+                ),
+            ),
+        )
+        connection.execute(
+            "INSERT INTO session_message_archive "
+            "(session_id,sequence,id,run_id,role,content,protocol_data,created_at,archived_at) "
+            "VALUES('prune-qwen-recent',1,'prune-qwen-recent:tool-trace',NULL,'assistant','done',?,?,?)",
+            (
+                json.dumps({"messages": [{"role": "assistant", "tool_calls": [{"id": "call-3"}]}]}),
+                recent,
+                recent,
+            ),
+        )
+        connection.execute(
+            "INSERT INTO messages(id,session_id,sequence,role,content,created_at,protocol_data) "
+            "VALUES('prune-mistral-old:corrupt-trace','prune-mistral-old',1,'assistant','done',?,'not-json')",
+            (old,),
+        )
 
     with TestClient(app) as client:
         path = "/api/sessions/prune"
@@ -4710,6 +4742,58 @@ def test_hermes_session_prune_filters_by_model_and_start_window(
         )
         assert bounded_model_matches.status_code == 200, bounded_model_matches.text
         assert [row["id"] for row in bounded_model_matches.json()["sessions"]] == ["prune-qwen-old"]
+
+        calls_with_at_least_one = client.post(
+            path,
+            headers=HEADERS,
+            json={"model_like": "qwen", "min_tool_calls": 1, "dry_run": True},
+        )
+        assert calls_with_at_least_one.status_code == 200, calls_with_at_least_one.text
+        assert {row["id"] for row in calls_with_at_least_one.json()["sessions"]} == {
+            "prune-qwen-old",
+            "prune-qwen-recent",
+        }
+
+        calls_with_at_most_one = client.post(
+            path,
+            headers=HEADERS,
+            json={"model_like": "qwen", "max_tool_calls": 1, "dry_run": True},
+        )
+        assert calls_with_at_most_one.status_code == 200, calls_with_at_most_one.text
+        assert [row["id"] for row in calls_with_at_most_one.json()["sessions"]] == [
+            "prune-qwen-recent"
+        ]
+
+        unknown_tool_count = client.post(
+            path,
+            headers=HEADERS,
+            json={"model_like": "mistral", "max_tool_calls": 0, "dry_run": True},
+        )
+        assert unknown_tool_count.status_code == 200, unknown_tool_count.text
+        assert unknown_tool_count.json()["matched"] == 0
+
+        explicit_age_and_calls = client.post(
+            path,
+            headers=HEADERS,
+            json={
+                "model_like": "qwen",
+                "min_tool_calls": 1,
+                "older_than_days": 90,
+                "dry_run": True,
+            },
+        )
+        assert explicit_age_and_calls.status_code == 200, explicit_age_and_calls.text
+        assert [row["id"] for row in explicit_age_and_calls.json()["sessions"]] == [
+            "prune-qwen-old"
+        ]
+        assert (
+            client.post(
+                path,
+                headers=HEADERS,
+                json={"min_tool_calls": 2, "max_tool_calls": 1, "dry_run": True},
+            ).status_code
+            == 422
+        )
 
         before = client.post(
             path,

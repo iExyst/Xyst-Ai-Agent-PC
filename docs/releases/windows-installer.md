@@ -1,8 +1,12 @@
-## Latest exact-head Windows installer acceptance (2026-12-08)
+## Latest exact-head Windows, WSL, Docker and migration acceptance (2026-12-08)
+
+Full `acceptance=all` workflow [48025416449](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/48025416449) passed all five jobs on product commit `ffd2c57c76933770f865910d3636d61b876837ec`. Windows source passed **2,194 tests, 51 skipped in 813.04 seconds**; unsigned installer lifecycle, schema migrations, Ubuntu 24.04 WSL checks, and Docker acceptance passed. The unsigned 0.1.1 x64 installer is **80,589,773 bytes**, SHA-256 `540eaa90702443cf49e5285124b700a1a381c76ec14520a08fe0417e4ff102e8`, matching its manifest. Installer, reports, and logs are retained in [`.acceptance/hosted-full-48025416449/`](../../.acceptance/hosted-full-48025416449/). No live model or physical-speech acceptance ran in CI; the separate local physical-mic retest remains inconclusive. The installer is unsigned and not a final release candidate.
+
+## Focused exact-head Windows installer acceptance (2026-12-08)
 
 Installer workflow [47991432614](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47991432614) passed all 61 package acceptance steps on source commit `7bb5a4b50bec5bb9fe35db08d150614b885f2750`. The unsigned 0.1.1 x64 installer is **80,587,413 bytes**, SHA-256 `df63772ae2266c796791093606ca22c80e43a02b337ce509b8a9e760e1559067`, matching its manifest; artifact [16138655941](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47991432614/artifacts/16138655941). The package and reports are preserved in [`.acceptance/hosted-installer-47991432614/`](../../.acceptance/hosted-installer-47991432614/). The installer remains unsigned. This focused workflow did not rerun schema migrations, WSL, or Docker; see the full acceptance below.
 
-## Latest exact-head Windows, WSL, Docker and migration acceptance (2026-12-08)
+## Previous full exact-head Windows, WSL, Docker and migration acceptance (2026-12-08)
 
 The full `acceptance=all` workflow [47956899931](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47956899931) passed on product commit `2cde95bacdd66212c8766a26e2f1a1c2b11a500f`. Windows source passed **2,173 tests, 51 skipped in 788.80 seconds**; the unsigned installer lifecycle, schema-1/schema-35 installed-profile migrations, Ubuntu 24.04 WSL checks, and Docker acceptance (**21/21**) passed. The 0.1.1 x64 installer is **80,567,509 bytes**, SHA-256 `b4af3474da1b1e318845b822e74841b245cbd120393b0a52a72dff4454c7f993`, matching the manifest; artifact [16123745452](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47956899931/artifacts/16123745452). Reports and package are preserved in [`.acceptance/hosted-all-47956899931/`](../../.acceptance/hosted-all-47956899931/). The installer is unsigned; legal review, independent customer-machine coverage, live model reliability, physical speech capture, hosted credentials, and full Hermes parity remain open.
 

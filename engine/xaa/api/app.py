@@ -433,6 +433,8 @@ class HermesSessionPruneRequest(BaseModel):
     end_reason: StrictStr | None = Field(default=None, min_length=1, max_length=160)
     min_messages: StrictInt | None = Field(default=None, ge=0, le=500_000)
     max_messages: StrictInt | None = Field(default=None, ge=0, le=500_000)
+    min_tool_calls: StrictInt | None = Field(default=None, ge=0, le=500_000)
+    max_tool_calls: StrictInt | None = Field(default=None, ge=0, le=500_000)
     include_archived: StrictBool = False
     dry_run: StrictBool = False
 
@@ -448,13 +450,19 @@ class HermesSessionPruneRequest(BaseModel):
         return value
 
     @model_validator(mode="after")
-    def validate_message_range(self) -> HermesSessionPruneRequest:
+    def validate_filter_ranges(self) -> HermesSessionPruneRequest:
         if (
             self.min_messages is not None
             and self.max_messages is not None
             and self.min_messages > self.max_messages
         ):
             raise ValueError("min_messages must not exceed max_messages.")
+        if (
+            self.min_tool_calls is not None
+            and self.max_tool_calls is not None
+            and self.min_tool_calls > self.max_tool_calls
+        ):
+            raise ValueError("min_tool_calls must not exceed max_tool_calls.")
         return self
 
 
@@ -12254,6 +12262,8 @@ def create_app(
             "end_reason",
             "min_messages",
             "max_messages",
+            "min_tool_calls",
+            "max_tool_calls",
         )
         older_than_days = payload.older_than_days
         if (
@@ -12276,6 +12286,8 @@ def create_app(
                 end_reason=payload.end_reason,
                 min_messages=payload.min_messages,
                 max_messages=payload.max_messages,
+                min_tool_calls=payload.min_tool_calls,
+                max_tool_calls=payload.max_tool_calls,
                 include_archived=payload.include_archived,
                 dry_run=payload.dry_run,
             )

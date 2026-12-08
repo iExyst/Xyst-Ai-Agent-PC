@@ -3616,6 +3616,19 @@
             ],
             "title": "Max Messages"
           },
+          "max_tool_calls": {
+            "anyOf": [
+              {
+                "maximum": 500000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Tool Calls"
+          },
           "min_messages": {
             "anyOf": [
               {
@@ -3628,6 +3641,19 @@
               }
             ],
             "title": "Min Messages"
+          },
+          "min_tool_calls": {
+            "anyOf": [
+              {
+                "maximum": 500000.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Tool Calls"
           },
           "model_like": {
             "anyOf": [
