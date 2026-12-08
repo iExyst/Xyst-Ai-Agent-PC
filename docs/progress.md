@@ -6788,3 +6788,7 @@ The opt-in `include_ancestors=true` timeline now traverses validated local compr
 ## Export compression ancestors in local session downloads (2026-12-08)
 
 `GET /api/sessions/{session_id}/export?include_ancestors=true` now streams eligible locally owned compression ancestors before the requested session, preserving each message's source session ID and compacted marker. The default export output remains unchanged; explicit forks and invalid compression edges are excluded. Regression coverage verifies the default tip-only export and the opt-in ordered lineage export with repeated per-session sequence IDs. The full API-server suite passes (**108 tests**); Ruff, formatting, strict Pyright, and diff checks pass. Exact-head hosted release acceptance is pending. Overall progress remains approximately **74%**; final parity and release criteria remain open.
+
+## Physical-microphone retest result (2026-12-08)
+
+The authorized 2-second native desktop retest enumerated and selected the physical device and observed a live track, but all 34 sample windows had zero RMS. The app rejected silence, created no WAV, stopped all tracks, and submitted no audio to transcription or a model. This verifies device selection and safe silence handling only; speech capture remains inconclusive. Evidence: [report](../.acceptance/physical-microphone-cf599b64-600e-4856-8728-82abf169c52b/report.json).
