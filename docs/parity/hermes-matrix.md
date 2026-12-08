@@ -1,6 +1,6 @@
 ## Preserve linked email delivery in scheduled-job responses (2026-12-08)
 
-X.A.A. already accepts linked email recipients for its scheduled jobs. The shared Hermes-shaped job serializer now returns `email:<authorized-recipient>` for a stored email destination rather than incorrectly reporting `local`; the mailbox address and credential remain private. A regression covers persisted job readback, and the 52-test schedule suite plus static/API checks pass. Exact-head acceptance is pending. This is a local X.A.A. extension, not a Hermes-native parity claim.
+X.A.A. already accepts linked email recipients for its scheduled jobs. The shared Hermes-shaped job serializer now returns `email:<authorized-recipient>` for a stored email destination rather than incorrectly reporting `local`; the mailbox address and credential remain private. A regression covers persisted job readback, and the 52-test schedule suite plus static/API checks pass. Exact-head full acceptance [48013209285](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/48013209285) passed all five jobs on `adb7df09db2464a0420c8d0e9395b12382feda6b`: Windows **2,193 passed, 51 skipped**; installer; schema migration; WSL; and Docker **21/21**. The unsigned installer is **80,591,851 bytes**, SHA-256 `716a68cfc47b4876a9655ac6d905c984d6f98573a7fe26609217831bd1537733`; evidence is preserved in [`.acceptance/hosted-full-48013209285/`](../../.acceptance/hosted-full-48013209285/). This is a local X.A.A. extension, not a Hermes-native parity claim.
 
 ## Expose canonical Hermes cron job routes (2026-12-08)
 
