@@ -44,6 +44,7 @@ from pydantic import (
     StrictBool,
     StrictInt,
     StrictStr,
+    ValidationError,
     field_validator,
     model_validator,
 )
@@ -7457,7 +7458,19 @@ def create_app(
         job_id: str,
         _: None = Depends(authenticate),
     ) -> dict[str, Any]:
-        patch = HermesJobPatchRequest.model_validate(payload.updates)
+        unsupported = set(payload.updates) - HermesJobPatchRequest.model_fields.keys()
+        if unsupported:
+            raise HTTPException(
+                status_code=422,
+                detail="Job update contains unsupported fields.",
+            )
+        try:
+            patch = HermesJobPatchRequest.model_validate(payload.updates)
+        except ValidationError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail="Job update contains unsupported or invalid fields.",
+            ) from exc
         return patch_hermes_job(patch, job_id, _)
 
     @app.delete("/api/cron/jobs/{job_id}")

@@ -1791,6 +1791,16 @@ def test_pinned_cron_job_route_subset_uses_durable_local_jobs(
         )
         assert updated.status_code == 200, updated.text
         assert updated.json()["job"]["name"] == "Updated canonical cron route"
+        unknown_put_field = client.put(
+            f"/api/cron/jobs/{job_id}",
+            headers=HEADERS,
+            json={"updates": {"name": "Must not silently apply", "max_runtime": 3600}},
+        )
+        assert unknown_put_field.status_code == 422
+        assert (
+            client.get(f"/api/cron/jobs/{job_id}", headers=HEADERS).json()["job"]["name"]
+            == "Updated canonical cron route"
+        )
         job = updated.json()["job"]
         assert (
             client.put(
