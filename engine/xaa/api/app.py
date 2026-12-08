@@ -7310,9 +7310,7 @@ def create_app(
         payload: PinnedHermesJobCreateRequest,
         _: None = Depends(authenticate),
     ) -> dict[str, Any]:
-        return create_hermes_job(
-            HermesJobCreateRequest.model_validate(payload.model_dump()), None
-        )
+        return create_hermes_job(HermesJobCreateRequest.model_validate(payload.model_dump()), None)
 
     def validate_hermes_job_id(job_id: str) -> str:
         if re.fullmatch(r"[a-f0-9]{12}", job_id) is None:
