@@ -2,6 +2,10 @@
 
 ## Exact-head full acceptance (2026-12-08)
 
+Full `acceptance=all` run [48167718375](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/48167718375) passed all five jobs on `b119113d3feb740f42c140f556f622da22bbeb55`: Windows source (**2,211 passed, 51 skipped in 1,088.89 seconds**), unsigned installer lifecycle, schema-1/schema-35 installed-profile migrations through schema 65, WSL, and Docker. The schema migration reports show integrity `ok`, zero foreign-key violations, and preserved records/artifacts. The unsigned 0.1.1 x64 installer is **80,610,591 bytes**, SHA-256 `6986ed0cf40f02d955bf56c345b0f2a6babab2478052d90c207276d796643c85`, matching the manifest. The installer and run artifacts are preserved in [`.acceptance/hosted-full-48167718375/`](../../.acceptance/hosted-full-48167718375/). No live model or physical microphone capture ran in CI; the separate local microphone attempt recorded no input.
+
+## Exact-head full acceptance (2026-12-08)
+
 The full `acceptance=all` run [48159117329](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/48159117329) passed all five jobs on `291697e26607c14aa0ff2c66aa9f87484a65bf9d`: Windows source (**2,211 passed, 51 skipped in 959.36 seconds**), installer lifecycle, schema-1/schema-35 installed migrations through schema 65, WSL, and Docker. The run also passed browser, desktop, API contract/type, strict Pyright, Ruff/format, offline speech-ingress, A2A SDK, and process-recovery acceptance. Both migration reports show SQLite integrity `ok`, zero foreign-key violations, and preserved records and files. The unsigned 0.1.1 x64 installer is **80,611,242 bytes**, SHA-256 `e373081669851cfcee95b29c2a7e530f287946f4ad36c76e0d2abb5bc622f41b`, matching its manifest. Installer and reports are preserved in [`.acceptance/hosted-full-48159117329/`](../../.acceptance/hosted-full-48159117329/). CI did not run live model inference or physical microphone capture.
 
 ## Exact-head full acceptance (2026-12-08)
