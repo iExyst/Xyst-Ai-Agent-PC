@@ -3667,6 +3667,32 @@
             "title": "Include Archived",
             "type": "boolean"
           },
+          "last_active_after": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Active After"
+          },
+          "last_active_before": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Active Before"
+          },
           "max_messages": {
             "anyOf": [
               {

@@ -5097,6 +5097,92 @@ def test_hermes_session_prune_filters_by_model_and_start_window(
         )
 
 
+def test_hermes_session_prune_filters_by_last_activity_window(workspace_tmp_path: Path) -> None:
+    store = RunStore(workspace_tmp_path / "session-prune-last-activity.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    now = datetime.now(UTC).replace(microsecond=0)
+    created = (now - timedelta(days=120)).isoformat()
+    before = (now - timedelta(days=30)).isoformat()
+    cases = (
+        ("activity-old", (now - timedelta(days=40)).isoformat(), None),
+        (
+            "activity-recent-message",
+            (now - timedelta(days=60)).isoformat(),
+            (now - timedelta(days=5)).isoformat(),
+        ),
+        ("activity-boundary", before, None),
+        ("activity-invalid", "not-a-timestamp", None),
+    )
+    with store.connection() as connection:
+        for session_id, updated_at, message_at in cases:
+            connection.execute(
+                "INSERT INTO sessions(id,channel,account_id,title,created_at,updated_at,ended_at) "
+                "VALUES(?,'cli','local-user',?,?,?,?)",
+                (session_id, session_id, created, updated_at, created),
+            )
+            connection.execute(
+                "INSERT INTO cli_chat_config(session_id,model,workspace,mode) "
+                "VALUES(?, 'qwen/qwen3.5-9b', NULL, 'observe')",
+                (session_id,),
+            )
+            if message_at is not None:
+                connection.execute(
+                    "INSERT INTO messages(id,session_id,sequence,role,content,created_at) "
+                    "VALUES(?,?,1,'user','saved turn',?)",
+                    (f"{session_id}:message", session_id, message_at),
+                )
+
+    with TestClient(app) as client:
+        path = "/api/sessions/prune"
+        older = client.post(
+            path,
+            headers=HEADERS,
+            json={"last_active_before": before, "dry_run": True},
+        )
+        assert older.status_code == 200, older.text
+        assert [row["id"] for row in older.json()["sessions"]] == ["activity-old"]
+
+        newer_with_default_age = client.post(
+            path,
+            headers=HEADERS,
+            json={"last_active_after": before, "dry_run": True},
+        )
+        assert newer_with_default_age.status_code == 200, newer_with_default_age.text
+        assert newer_with_default_age.json()["matched"] == 0
+
+        newer = client.post(
+            path,
+            headers=HEADERS,
+            json={"last_active_after": before, "older_than_days": None, "dry_run": True},
+        )
+        assert newer.status_code == 200, newer.text
+        assert {row["id"] for row in newer.json()["sessions"]} == {
+            "activity-recent-message",
+            "activity-boundary",
+        }
+
+        for field in ("last_active_before", "last_active_after"):
+            invalid = client.post(
+                path,
+                headers=HEADERS,
+                json={field: "not-a-timestamp", "dry_run": True},
+            )
+            assert invalid.status_code == 422
+
+        removed = client.post(
+            path,
+            headers=HEADERS,
+            json={"last_active_before": before},
+        )
+        assert removed.status_code == 200, removed.text
+        assert removed.json()["removed"] == 1
+        assert client.get("/api/sessions/activity-old", headers=HEADERS).status_code == 404
+        assert client.get("/api/sessions/activity-boundary", headers=HEADERS).status_code == 200
+        assert (
+            client.get("/api/sessions/activity-recent-message", headers=HEADERS).status_code == 200
+        )
+
+
 def test_hermes_session_prune_filters_by_provider(workspace_tmp_path: Path) -> None:
     store = RunStore(workspace_tmp_path / "session-prune-provider.sqlite3")
     app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)

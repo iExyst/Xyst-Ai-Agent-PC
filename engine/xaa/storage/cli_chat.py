@@ -2046,6 +2046,8 @@ class CLIChatStore:
         self,
         *,
         older_than_days: float | None,
+        last_active_before: str | None,
+        last_active_after: str | None,
         started_before: str | None,
         started_after: str | None,
         cwd_prefix: str | None,
@@ -2070,7 +2072,7 @@ class CLIChatStore:
         now = datetime.now(UTC).timestamp()
         cutoff = now - older_than_days * 86400 if older_than_days is not None else None
 
-        def parse_started_bound(value: str | None) -> float | None:
+        def parse_time_bound(value: str | None) -> float | None:
             if value is None:
                 return None
             parsed = datetime.fromisoformat(value)
@@ -2078,8 +2080,10 @@ class CLIChatStore:
                 parsed = parsed.replace(tzinfo=UTC)
             return parsed.timestamp()
 
-        started_before_timestamp = parse_started_bound(started_before)
-        started_after_timestamp = parse_started_bound(started_after)
+        last_active_before_timestamp = parse_time_bound(last_active_before)
+        last_active_after_timestamp = parse_time_bound(last_active_after)
+        started_before_timestamp = parse_time_bound(started_before)
+        started_after_timestamp = parse_time_bound(started_after)
         normalized_cwd_prefix: str | None = None
         if cwd_prefix is not None:
             normalized_cwd_prefix = cwd_prefix.strip()
@@ -2355,6 +2359,16 @@ class CLIChatStore:
                 if invalid_timestamp or not timestamps or started_at is None:
                     continue
                 last_active = max(timestamps)
+                if (
+                    last_active_before_timestamp is not None
+                    and last_active >= last_active_before_timestamp
+                ):
+                    continue
+                if (
+                    last_active_after_timestamp is not None
+                    and last_active < last_active_after_timestamp
+                ):
+                    continue
                 if started_before_timestamp is not None and started_at >= started_before_timestamp:
                     continue
                 if started_after_timestamp is not None and started_at <= started_after_timestamp:

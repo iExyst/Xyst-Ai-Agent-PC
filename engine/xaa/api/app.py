@@ -426,6 +426,8 @@ class HermesSessionPruneRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     older_than_days: float | None = Field(default=90.0, ge=1.0, le=36500.0)
+    last_active_before: StrictStr | None = Field(default=None, min_length=1, max_length=64)
+    last_active_after: StrictStr | None = Field(default=None, min_length=1, max_length=64)
     started_before: StrictStr | None = Field(default=None, min_length=1, max_length=64)
     started_after: StrictStr | None = Field(default=None, min_length=1, max_length=64)
     cwd_prefix: StrictStr | None = Field(default=None, min_length=1, max_length=4096)
@@ -447,7 +449,7 @@ class HermesSessionPruneRequest(BaseModel):
     include_archived: StrictBool = False
     dry_run: StrictBool = False
 
-    @field_validator("started_before", "started_after")
+    @field_validator("last_active_before", "last_active_after", "started_before", "started_after")
     @classmethod
     def validate_started_bound(cls, value: str | None) -> str | None:
         if value is None:
@@ -455,7 +457,7 @@ class HermesSessionPruneRequest(BaseModel):
         try:
             datetime.fromisoformat(value)
         except ValueError as exc:
-            raise ValueError("Session start bounds must be ISO-8601 timestamps.") from exc
+            raise ValueError("Session time bounds must be ISO-8601 timestamps.") from exc
         return value
 
     @model_validator(mode="after")
@@ -12332,7 +12334,8 @@ def create_app(
         )
         older_than_days = payload.older_than_days
         if (
-            payload.started_before is not None
+            payload.last_active_before is not None
+            or payload.started_before is not None
             or payload.started_after is not None
             or any(
                 name in payload.model_fields_set and getattr(payload, name) is not None
@@ -12344,6 +12347,8 @@ def create_app(
         try:
             return cli_chat_store.prune_sessions(
                 older_than_days=older_than_days,
+                last_active_before=payload.last_active_before,
+                last_active_after=payload.last_active_after,
                 started_before=payload.started_before,
                 started_after=payload.started_after,
                 cwd_prefix=payload.cwd_prefix,

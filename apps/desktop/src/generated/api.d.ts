@@ -5118,6 +5118,10 @@ export interface components {
              * @default false
              */
             include_archived: boolean;
+            /** Last Active After */
+            last_active_after?: string | null;
+            /** Last Active Before */
+            last_active_before?: string | null;
             /** Max Messages */
             max_messages?: number | null;
             /** Max Tokens */

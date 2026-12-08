@@ -6792,3 +6792,7 @@ The opt-in `include_ancestors=true` timeline now traverses validated local compr
 ## Physical-microphone retest result (2026-12-08)
 
 The authorized 2-second native desktop retest enumerated and selected the physical device and observed a live track, but all 34 sample windows had zero RMS. The app rejected silence, created no WAV, stopped all tracks, and submitted no audio to transcription or a model. This verifies device selection and safe silence handling only; speech capture remains inconclusive. Evidence: [report](../.acceptance/physical-microphone-cf599b64-600e-4856-8728-82abf169c52b/report.json).
+
+## Filter local session pruning by last activity (2026-12-08)
+
+Added Hermes `last_active_before` and `last_active_after` bounds to authenticated `POST /api/sessions/prune`. Activity uses the newest valid session-update or active/compacted transcript timestamp and falls back to session creation time; malformed values fail closed. The before bound is strict and overrides the age cutoff; the after bound is inclusive and composes with the age cutoff. Regressions cover latest-message activity, equality boundaries, malformed bounds and records, and the actual bounded delete path. The full API-server suite passes (**109 tests**); Ruff, format, strict Pyright, OpenAPI audit (**275 operations, 228 schemas**), generated desktop types, TypeScript, and **22 client tests** pass. Exact-head hosted acceptance is pending. Overall project progress remains approximately **74%**; remaining Hermes parity and release gates remain open.
