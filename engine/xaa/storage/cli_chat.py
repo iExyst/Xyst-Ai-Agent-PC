@@ -2106,7 +2106,10 @@ class CLIChatStore:
             if not dry_run:
                 connection.execute("BEGIN IMMEDIATE")
             token_counts: dict[str, int] = {}
-            cost_totals: dict[str, Decimal] = {}
+            actual_cost_totals: dict[str, Decimal] = {}
+            estimated_cost_totals: dict[str, Decimal] = {}
+            sessions_with_actual_cost: set[str] = set()
+            sessions_with_estimated_cost: set[str] = set()
             unknown_token_usage_sessions: set[str] = set()
             unknown_cost_sessions: set[str] = set()
             filter_tokens = min_tokens is not None or max_tokens is not None
@@ -2133,7 +2136,6 @@ class CLIChatStore:
                     run_id_value = linked_row["run_id"]
                     if not isinstance(run_id_value, str):
                         unknown_token_usage_sessions.add(session_id)
-                        unknown_cost_sessions.add(session_id)
                         continue
                     message_run_sessions.setdefault(run_id_value, set()).add(session_id)
                 token_run_sessions: dict[str, set[str]] = {}
@@ -2200,19 +2202,20 @@ class CLIChatStore:
                         usage = self.runs.token_usage_from_events(events)
                     except (KeyError, TypeError, ValueError):
                         unknown_token_usage_sessions.update(session_ids)
-                        unknown_cost_sessions.update(session_ids)
-                        continue
-                    if usage["unmeasured_calls"]:
+                        usage = None
+                    if usage is not None and usage["unmeasured_calls"]:
                         unknown_token_usage_sessions.update(session_ids)
-                        unknown_cost_sessions.update(session_ids)
-                    elif filter_tokens:
+                    elif usage is not None and filter_tokens:
                         for session_id in session_ids:
                             token_counts[session_id] = (
                                 token_counts.get(session_id, 0) + usage["total_tokens"]
                             )
                     if filter_cost:
                         try:
-                            cost_total = Decimal(0)
+                            actual_cost_total = Decimal(0)
+                            estimated_cost_total = Decimal(0)
+                            has_actual_cost = False
+                            has_estimated_cost = False
                             inference_events = [
                                 event
                                 for event in events
@@ -2227,34 +2230,47 @@ class CLIChatStore:
                                     "mcp.sampling.failed",
                                 }
                             ]
-                            if usage["unmeasured_calls"] or not inference_events:
-                                unknown_cost_sessions.update(session_ids)
-                                continue
                             for event in inference_events:
                                 usage_payload = event["payload"].get("usage")
+                                if usage_payload is None:
+                                    continue
                                 if not isinstance(usage_payload, dict):
-                                    raise TypeError("Cost usage is missing.")
-                                usage_data = cast(dict[str, Any], usage_payload)
-                                actual_cost = usage_data.get("actual_cost_usd")
-                                estimated_cost = usage_data.get("estimated_cost_usd")
-                                if actual_cost is None and estimated_cost is None:
-                                    raise ValueError("Cost usage is missing.")
-                                raw_cost = (
-                                    actual_cost if actual_cost is not None else estimated_cost
-                                )
-                                if isinstance(raw_cost, bool):
                                     raise TypeError("Cost usage is invalid.")
-                                parsed_cost = Decimal(str(raw_cost))
-                                if not parsed_cost.is_finite() or parsed_cost < 0:
-                                    raise ValueError("Cost usage is invalid.")
-                                cost_total += parsed_cost
+                                usage_data = cast(dict[str, Any], usage_payload)
+                                for field, is_actual in (
+                                    ("actual_cost_usd", True),
+                                    ("estimated_cost_usd", False),
+                                ):
+                                    raw_cost = usage_data.get(field)
+                                    if raw_cost is None:
+                                        continue
+                                    if isinstance(raw_cost, bool):
+                                        raise TypeError("Cost usage is invalid.")
+                                    parsed_cost = Decimal(str(raw_cost))
+                                    if not parsed_cost.is_finite() or parsed_cost < 0:
+                                        raise ValueError("Cost usage is invalid.")
+                                    if is_actual:
+                                        actual_cost_total += parsed_cost
+                                        has_actual_cost = True
+                                    else:
+                                        estimated_cost_total += parsed_cost
+                                        has_estimated_cost = True
                         except (InvalidOperation, ValueError, TypeError):
                             unknown_cost_sessions.update(session_ids)
                         else:
                             for session_id in session_ids:
-                                cost_totals[session_id] = (
-                                    cost_totals.get(session_id, Decimal(0)) + cost_total
-                                )
+                                if has_actual_cost:
+                                    sessions_with_actual_cost.add(session_id)
+                                    actual_cost_totals[session_id] = (
+                                        actual_cost_totals.get(session_id, Decimal(0))
+                                        + actual_cost_total
+                                    )
+                                if has_estimated_cost:
+                                    sessions_with_estimated_cost.add(session_id)
+                                    estimated_cost_totals[session_id] = (
+                                        estimated_cost_totals.get(session_id, Decimal(0))
+                                        + estimated_cost_total
+                                    )
             tool_call_counts: dict[str, int] = {}
             unknown_tool_call_counts: set[str] = set()
             if min_tool_calls is not None or max_tool_calls is not None:
@@ -2383,9 +2399,17 @@ class CLIChatStore:
                     if max_tokens is not None and token_count > max_tokens:
                         continue
                 if min_cost is not None or max_cost is not None:
-                    if session_id in unknown_cost_sessions or session_id not in cost_totals:
+                    if session_id in unknown_cost_sessions:
                         continue
-                    cost_total = cost_totals[session_id]
+                    # Hermes stores actual and estimated totals separately and prunes
+                    # on COALESCE(actual, estimated, 0). Apply precedence after
+                    # aggregating every run linked to this session.
+                    if session_id in sessions_with_actual_cost:
+                        cost_total = actual_cost_totals[session_id]
+                    elif session_id in sessions_with_estimated_cost:
+                        cost_total = estimated_cost_totals[session_id]
+                    else:
+                        cost_total = Decimal(0)
                     if min_cost is not None and cost_total < min_cost:
                         continue
                     if max_cost is not None and cost_total > max_cost:

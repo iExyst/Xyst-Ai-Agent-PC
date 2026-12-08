@@ -5479,7 +5479,7 @@ def test_hermes_session_prune_filters_by_measured_tokens(workspace_tmp_path: Pat
         )
 
 
-def test_hermes_session_prune_filters_only_sessions_with_reported_cost(
+def test_hermes_session_prune_defaults_missing_cost_to_zero_and_aggregates_by_session(
     workspace_tmp_path: Path,
 ) -> None:
     store = RunStore(workspace_tmp_path / "session-prune-cost.sqlite3")
@@ -5490,8 +5490,15 @@ def test_hermes_session_prune_filters_only_sessions_with_reported_cost(
             "actual_cost_usd": "0.012500",
             "estimated_cost_usd": "0.020000",
         },
+        "prune-cost-cross-run": {"actual_cost_usd": "0.010000"},
         "prune-cost-estimated": {"estimated_cost_usd": "0.020000"},
+        "prune-cost-actual-zero": {
+            "actual_cost_usd": "0",
+            "estimated_cost_usd": "0.020000",
+        },
+        "prune-cost-unmeasured-tokens": {"actual_cost_usd": "0.005000"},
         "prune-cost-unknown": {},
+        "prune-cost-no-run": None,
     }
     with store.connection() as connection:
         for session_id in sessions:
@@ -5505,7 +5512,8 @@ def test_hermes_session_prune_filters_only_sessions_with_reported_cost(
                 "VALUES(?, 'compatible::provider-model', NULL, 'observe')",
                 (session_id,),
             )
-    for session_id, cost_fields in sessions.items():
+
+    def add_cost_run(session_id: str, cost_fields: dict[str, str]) -> None:
         run = store.create_run(
             objective="Persist provider-reported cost",
             acceptance_criteria=[],
@@ -5530,25 +5538,39 @@ def test_hermes_session_prune_filters_only_sessions_with_reported_cost(
             store.record_event(
                 connection, run_id, "model.inference.started", {"inference_id": session_id}
             )
+            usage_payload = {
+                "prompt_tokens": 3,
+                "completion_tokens": 2,
+                "total_tokens": 5,
+                **cost_fields,
+            }
+            if session_id == "prune-cost-unmeasured-tokens":
+                usage_payload = cost_fields
             store.record_event(
                 connection,
                 run_id,
                 "model.message",
                 {
                     "inference_id": session_id,
-                    "usage": {
-                        "prompt_tokens": 3,
-                        "completion_tokens": 2,
-                        "total_tokens": 5,
-                        **cost_fields,
-                    },
+                    "usage": usage_payload,
                 },
+            )
+            next_sequence = int(
+                connection.execute(
+                    "SELECT COALESCE(MAX(sequence), 0) + 1 FROM messages WHERE session_id=?",
+                    (session_id,),
+                ).fetchone()[0]
             )
             connection.execute(
                 "INSERT INTO messages(id,session_id,run_id,sequence,role,content,created_at) "
-                "VALUES(?,?,?,1,'assistant','answer',?)",
-                (f"{session_id}:1", session_id, run_id, old),
+                "VALUES(?,?,?,?,'assistant','answer',?)",
+                (f"{session_id}:{run_id}:{next_sequence}", session_id, run_id, next_sequence, old),
             )
+
+    for session_id, cost_fields in sessions.items():
+        if cost_fields is not None:
+            add_cost_run(session_id, cost_fields)
+    add_cost_run("prune-cost-cross-run", {"estimated_cost_usd": "0.020000"})
 
     with TestClient(app) as client:
         path = "/api/sessions/prune"
@@ -5560,7 +5582,21 @@ def test_hermes_session_prune_filters_only_sessions_with_reported_cost(
         }
         maximum = client.post(path, headers=HEADERS, json={"max_cost": 0.015, "dry_run": True})
         assert maximum.status_code == 200, maximum.text
-        assert [row["id"] for row in maximum.json()["sessions"]] == ["prune-cost-actual"]
+        assert {row["id"] for row in maximum.json()["sessions"]} == {
+            "prune-cost-actual",
+            "prune-cost-cross-run",
+            "prune-cost-actual-zero",
+            "prune-cost-unmeasured-tokens",
+            "prune-cost-unknown",
+            "prune-cost-no-run",
+        }
+        zero = client.post(path, headers=HEADERS, json={"max_cost": 0, "dry_run": True})
+        assert zero.status_code == 200, zero.text
+        assert {row["id"] for row in zero.json()["sessions"]} == {
+            "prune-cost-actual-zero",
+            "prune-cost-unknown",
+            "prune-cost-no-run",
+        }
         invalid_range = client.post(
             path,
             headers=HEADERS,
