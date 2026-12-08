@@ -6942,6 +6942,8 @@ def create_app(
             if len(destination_parts) == 3 and destination_parts[0] == "telegram"
             else "ntfy"
             if len(destination_parts) == 3 and destination_parts[0] == "ntfy"
+            else f"email:{destination_parts[2]}"
+            if len(destination_parts) == 3 and destination_parts[0] == "email"
             else "local"
         )
         return {

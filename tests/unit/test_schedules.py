@@ -219,6 +219,35 @@ def test_hermes_job_exposes_latest_and_live_executions_separately(
     assert summaries["last_failure"]["detail"] == "synthetic_failure"
 
 
+def test_hermes_job_exposes_the_saved_email_delivery_recipient(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "hermes-job-email-delivery.sqlite3")
+    app = create_app(
+        ScheduleProvider(), SecretStr(TOKEN), store=store, shutdown_callback=lambda: None
+    )
+    job = ScheduleStore(store).create(
+        name="Email delivery summary",
+        job_id="e1a2b3c4d5f6",
+        objective="Report through the authorized email recipient.",
+        acceptance_criteria=[],
+        workspace=None,
+        model="fixture/model",
+        start_at=datetime(2030, 1, 1, 12),
+        frequency="daily",
+        schedule_display="daily at 12:00",
+        timezone="UTC",
+        missed_run_policy="skip",
+        max_iterations=2,
+        max_seconds=60,
+        delivery_destination="email:owner@example.com:recipient@example.com",
+    )
+    with TestClient(app) as client:
+        response = client.get(f"/api/jobs/{job['job_id']}", headers=HEADERS)
+    assert response.status_code == 200
+    assert response.json()["job"]["deliver"] == "email:recipient@example.com"
+
+
 def test_hermes_job_reports_sticky_unverified_delivery_until_receipt(
     workspace_tmp_path: Path,
 ) -> None:
