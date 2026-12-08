@@ -1672,6 +1672,58 @@ def test_cancel_hermes_job_run_without_active_run_is_a_safe_no_op(workspace_tmp_
         assert job_after_cancel["next_run_at"] == job["next_run_at"]
 
 
+def test_hermes_job_run_history_is_authenticated_bounded_and_newest_first(
+    workspace_tmp_path: Path, monkeypatch
+) -> None:
+    store = RunStore(workspace_tmp_path / "hermes-job-run-history.sqlite3")
+    app = create_app(
+        ScheduleProvider(), SecretStr(TOKEN), store=store, shutdown_callback=lambda: None
+    )
+    with store.connection() as connection:
+        connection.execute(
+            "UPDATE provider_profiles SET selected_model='fixture/model' WHERE id='lm-studio'"
+        )
+    monkeypatch.setattr("xaa.api.app.RunSupervisor.submit", lambda _self, _run_id: None)
+
+    with TestClient(app) as client:
+        created = client.post(
+            "/api/jobs",
+            headers=HEADERS,
+            json={"name": "History job", "schedule": "0 9 * * *", "prompt": "A saved run."},
+        )
+        assert created.status_code == 200, created.text
+        job_id = created.json()["job"]["id"]
+        run_ids = []
+        for index in range(2):
+            submitted = client.post(
+                f"/api/jobs/{job_id}/run",
+                headers={**HEADERS, "Idempotency-Key": f"history-run-{index}"},
+            )
+            assert submitted.status_code == 200, submitted.text
+            run_id = submitted.json()["run_id"]
+            run_ids.append(run_id)
+            store.transition(run_id, RunState.PLANNING, reason="test_started")
+            store.transition(run_id, RunState.RUNNING, reason="test_started")
+            store.transition(run_id, RunState.VERIFYING, reason="test_finished")
+            store.transition(run_id, RunState.COMPLETED, reason="test_finished")
+
+        assert client.get(f"/api/cron/jobs/{job_id}/runs").status_code == 401
+        latest = client.get(f"/api/cron/jobs/{job_id}/runs?limit=1", headers=HEADERS)
+        assert latest.status_code == 200, latest.text
+        assert latest.json()["limit"] == 1
+        assert [run["run_id"] for run in latest.json()["runs"]] == [run_ids[-1]]
+
+        history = client.get(f"/api/jobs/{job_id}/runs?limit=100", headers=HEADERS)
+        assert history.status_code == 200, history.text
+        assert history.json()["limit"] == 100
+        assert [run["run_id"] for run in history.json()["runs"]] == list(reversed(run_ids))
+        assert all(run["status"] == "completed" for run in history.json()["runs"])
+        assert (
+            client.get(f"/api/cron/jobs/{job_id}/runs?limit=0", headers=HEADERS).status_code == 422
+        )
+        assert client.get("/api/cron/jobs/ffffffffffff/runs", headers=HEADERS).status_code == 404
+
+
 def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monkeypatch) -> None:
     store = RunStore(workspace_tmp_path / "hermes-jobs-api.sqlite3")
     app = create_app(

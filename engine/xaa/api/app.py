@@ -7226,6 +7226,19 @@ def create_app(
             raise HTTPException(status_code=404, detail="Job not found.")
         return job
 
+    @app.get("/api/jobs/{job_id}/runs")
+    @app.get("/api/cron/jobs/{job_id}/runs")
+    def list_hermes_job_runs(
+        job_id: str,
+        limit: int = Query(default=20, ge=1, le=100),
+        _: None = Depends(authenticate),
+    ) -> dict[str, Any]:
+        validate_hermes_job_id(job_id)
+        job_found, runs = schedule_store.hermes_job_run_history(job_id, limit)
+        if not job_found:
+            raise HTTPException(status_code=404, detail="Job not found.")
+        return {"runs": runs, "limit": limit}
+
     @app.post("/api/jobs/{job_id}/cancel")
     @app.post("/api/cron/jobs/{job_id}/cancel")
     async def cancel_hermes_job_run(

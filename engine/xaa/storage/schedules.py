@@ -933,6 +933,51 @@ class ScheduleStore:
             ]
             return True, active_run_ids
 
+    def hermes_job_run_history(self, job_id: str, limit: int) -> tuple[bool, list[dict[str, Any]]]:
+        """Return bounded coordinator execution history for a Hermes job, newest first."""
+        if not 1 <= limit <= 100:
+            raise ValueError("Run history limit must be between 1 and 100.")
+        with self.runs.connection() as connection:
+            schedule = connection.execute(
+                "SELECT id FROM schedules WHERE job_id=?", (job_id,)
+            ).fetchone()
+            if schedule is None:
+                return False, []
+            rows = connection.execute(
+                """SELECT e.id,e.occurrence_id,e.run_id,e.state AS execution_state,
+                          e.delivery_evidence,e.created_at,e.completed_at,
+                          r.state AS run_state,
+                          (SELECT created_at FROM run_events re WHERE re.run_id=r.id
+                           AND re.event_type='run.state_changed'
+                           AND json_extract(re.payload,'$.to')='planning'
+                           ORDER BY re.sequence LIMIT 1) AS started_at,
+                          CASE WHEN r.state IN ('failed','blocked','cancelled') THEN
+                            (SELECT json_extract(re.payload,'$.reason') FROM run_events re
+                             WHERE re.run_id=r.id AND re.event_type='run.state_changed'
+                             AND json_extract(re.payload,'$.to')=r.state
+                             ORDER BY re.sequence DESC LIMIT 1)
+                          ELSE NULL END AS error
+                   FROM schedule_executions e
+                   LEFT JOIN runs r ON r.id=e.run_id
+                   WHERE e.schedule_id=?
+                   ORDER BY e.created_at DESC,e.id DESC LIMIT ?""",
+                (str(schedule["id"]), limit),
+            ).fetchall()
+        return True, [
+            {
+                "id": str(row["id"]),
+                "occurrence_id": str(row["occurrence_id"]),
+                "run_id": row["run_id"],
+                "status": row["run_state"] or row["execution_state"],
+                "created_at": str(row["created_at"]),
+                "started_at": row["started_at"],
+                "completed_at": row["completed_at"],
+                "error": row["error"],
+                "delivery_outcome": row["delivery_evidence"],
+            }
+            for row in rows
+        ]
+
     def set_enabled(self, schedule_id: str, enabled: bool) -> bool:
         with self.runs.connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
