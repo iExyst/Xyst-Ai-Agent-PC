@@ -5118,6 +5118,11 @@ export interface components {
              * @default false
              */
             include_archived: boolean;
+            /**
+             * Include Pinned
+             * @default false
+             */
+            include_pinned: boolean;
             /** Last Active After */
             last_active_after?: string | null;
             /** Last Active Before */
