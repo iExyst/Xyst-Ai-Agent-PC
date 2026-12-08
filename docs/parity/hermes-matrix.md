@@ -2266,7 +2266,7 @@ The pinned sessions router exposes `POST /api/sessions/prune` ([source](https://
 
 ## Preserve structured Hermes transcripts across fork and export (2026-12-07)
 
-The local session export retains ordered public assistant tool calls and results; malformed saved protocol rows are skipped. Opt-in `include_ancestors=true` now also streams eligible compression ancestors before the requested session, while the default export remains unchanged. The full API-server suite passes locally (**108 tests**); exact-head hosted acceptance is pending. Hermes synthetic compression summaries and cross-profile export remain unsupported.
+The local session export retains ordered public assistant tool calls and results; malformed saved protocol rows are skipped. Opt-in `include_ancestors=true` now also streams eligible compression ancestors before the requested session, while the default export remains unchanged. The full API-server suite passes locally (**108 tests**). Exact-head full acceptance [48142459342](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/48142459342) passed all five jobs on `c2ed5bd36165431c08b59036372559856238770f`: Windows **2,206 passed, 51 skipped**, installer lifecycle, schema-1/schema-35 migration through schema 65, WSL, and Docker. The unsigned installer is **80,609,204 bytes**, SHA-256 `dd4958ed32b69d1d756a261c39e51fb5811575701a51d6dd8fcbe6951cd66e87`; reports are in [`.acceptance/hosted-full-48142459342/`](../../.acceptance/hosted-full-48142459342/). Hermes synthetic compression summaries and cross-profile export remain unsupported.
 
 ## Correct session replay and recovery retry boundaries (2026-12-07)
 
