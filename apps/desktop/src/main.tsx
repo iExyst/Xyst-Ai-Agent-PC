@@ -340,6 +340,7 @@ function App() {
     let sharedTurnSaved=false;
     let activeInferenceId:string|undefined;
     const activeTaskInferenceIds=new Map<string,string>();
+    const toolCalls=new Map<string,{name:string;internal:boolean}>();
     const saveSharedTurn=async()=>{
       if(!sharedTurn||sharedTurnSaved||!sharedAnswer.trim()||controller.signal.aborted)return;
       const saved=await client.getRun(next.id,controller.signal);
@@ -353,6 +354,13 @@ function App() {
       if (!controller.signal.aborted) setPlan(initialPlan);
       for await (const event of client.events(next.id, 0, controller.signal)) {
         if(controller.signal.aborted)break;
+        const eventCallId=typeof event.payload.call_id==='string'?event.payload.call_id:undefined;
+        if(event.event_type==='tool.intended'&&eventCallId){
+          const rawName=event.payload.tool;
+          const safeName=typeof rawName==='string'&&/^[a-zA-Z][a-zA-Z0-9_.:-]{0,127}$/.test(rawName)?rawName:'';
+          if(toolCalls.size>=200&&!toolCalls.has(eventCallId))toolCalls.delete(toolCalls.keys().next().value!);
+          toolCalls.set(eventCallId,{name:safeName,internal:event.payload.internal!==false});
+        }
         if(['tokens.reserved','model.inference.started','task.inference.started','model.message','model.incomplete','task.model.message','diagnostic.inference.started','diagnostic.inference.completed'].includes(event.event_type))setUsageRefresh(value=>value+1);
         if(event.event_type==='model.inference.started'){
           activeInferenceId=typeof event.payload.inference_id==='string'?event.payload.inference_id:undefined;
@@ -408,6 +416,17 @@ function App() {
         Object.assign(labels, { 'task.model.stream_rejected': 'Specialist stream was incomplete or invalid; no partial tool call ran' });
         Object.assign(labels, { 'context.admission_failed': 'Exact prompt counter failed; safe SDK error details saved' });
         Object.assign(labels, {'execution.granted':'Isolated commands authorized for this run','execution.reserved':'Sandbox command reserved','execution.snapshot':'Private project copy captured','tool.executing':'Workspace operation executing','tool.reconciled':'Interrupted workspace write closed after owner inspection; it was not repeated','execution.completed':'Sandbox command result saved','execution.reconciled':'Interrupted command reconciled; inspect verification status','model.answer_requested':'Public answer requested; tools disabled for this legacy continuation','model.response_requested':'Model response requested; saved progress retained','diagnostic.inference.started':'Checking model tool support','diagnostic.inference.completed':'Model tool check response saved'});
+        const toolCall=eventCallId?toolCalls.get(eventCallId):undefined;
+        const toolName=toolCall?.name;
+        const internalTool=event.payload.internal===true||toolCall?.internal===true;
+        const toolActivity=event.event_type.startsWith('tool.')
+          ? internalTool?'Internal tool activity recorded'
+            : event.event_type==='tool.intended'?(toolName?`Requested ${toolName}`:'Tool requested')
+            : event.event_type==='tool.executing'?(toolName?`Running ${toolName}`:'Tool running')
+            : event.event_type==='tool.completed'?(toolName?`${toolName} completed`:'Tool completed')
+            : event.event_type==='tool.failed'?(toolName?`${toolName} failed; review required`:'Tool failed; review required')
+            : undefined
+          : undefined;
         const reasons: Record<string,string> = {
           model_no_public_response: 'The model returned another empty response without progress. Inspect the saved evidence before retrying.',
           model_no_public_answer: 'The model returned no public answer after one answer-only retry. Inspect the saved evidence; command results were not replayed.',
@@ -442,7 +461,7 @@ function App() {
             ? `${procedure}${version}: all declared tool, permission, and dependency environment requirements are available to this task.`
             : `${procedure}${version}: unavailable requirements${missing.length ? `: ${missing.join(', ')}` : ' need review'}.`;
         })() : undefined;
-        const description = procedureReadiness ?? (event.event_type === 'run.state_changed' ? `Run is ${String(event.payload.to).replaceAll('_', ' ')}${reason ? `. ${reason}` : ''}` : event.event_type === 'context.admission_failed' ? `${labels[event.event_type]}${counterCode}` : (labels[event.event_type] ?? 'Progress saved'));
+        const description = procedureReadiness ?? toolActivity ?? (event.event_type === 'run.state_changed' ? `Run is ${String(event.payload.to).replaceAll('_', ' ')}${reason ? `. ${reason}` : ''}` : event.event_type === 'context.admission_failed' ? `${labels[event.event_type]}${counterCode}` : (labels[event.event_type] ?? 'Progress saved'));
         setActivity(items => [...items.slice(-199), {...event,description}]);
         if(event.event_type==='procedure.draft_created')setSkillsRefresh(value=>value+1);
         if (event.event_type === 'model.message'&&(typeof event.payload.inference_id!=='string'||event.payload.inference_id===activeInferenceId)) {

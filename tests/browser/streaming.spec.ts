@@ -168,9 +168,12 @@ test('replays durable command output deltas with UTF-8 boundaries and separate s
 test('reveals only bounded public results for completed tools in the activity timeline',async({page})=>{
   const run={id:'tool-result-run',objective:'Inspect a saved tool result',state:'running',revision:1,acceptance_criteria:[]};
   const events=[
-    {sequence:1,event_type:'tool.completed',payload:{call_id:'public-call',internal:false},created_at:'2026-11-16T00:00:00Z'},
-    {sequence:2,event_type:'tool.completed',payload:{call_id:'private-call',internal:true},created_at:'2026-11-16T00:00:01Z'},
-    {sequence:3,event_type:'tool.completed',payload:{call_id:'unspecified-visibility'},created_at:'2026-11-16T00:00:02Z'},
+    {sequence:1,event_type:'tool.intended',payload:{call_id:'public-call',tool:'workspace.read_file',internal:false},created_at:'2026-11-16T00:00:00Z'},
+    {sequence:2,event_type:'tool.executing',payload:{call_id:'public-call'},created_at:'2026-11-16T00:00:01Z'},
+    {sequence:3,event_type:'tool.completed',payload:{call_id:'public-call',internal:false},created_at:'2026-11-16T00:00:02Z'},
+    {sequence:4,event_type:'tool.intended',payload:{call_id:'private-call',tool:'mcp_private_server_id_tool',internal:true},created_at:'2026-11-16T00:00:03Z'},
+    {sequence:5,event_type:'tool.completed',payload:{call_id:'private-call',internal:true},created_at:'2026-11-16T00:00:04Z'},
+    {sequence:6,event_type:'tool.completed',payload:{call_id:'unspecified-visibility'},created_at:'2026-11-16T00:00:05Z'},
   ];
   const resultRequests:string[]=[];
   await page.route('http://127.0.0.1:8765/**',async route=>{
@@ -198,6 +201,11 @@ test('reveals only bounded public results for completed tools in the activity ti
   await page.getByLabel('Objective',{exact:true}).fill(run.objective);
   await page.getByRole('button',{name:'Start objective'}).click();
   const activity=page.getByRole('log',{name:'Run activity history'});
+  await expect(activity).toContainText('Requested workspace.read_file');
+  await expect(activity).toContainText('Running workspace.read_file');
+  await expect(activity).toContainText('workspace.read_file completed');
+  await expect(activity).toContainText('Internal tool activity recorded');
+  await expect(activity).not.toContainText('mcp_private_server_id_tool');
   await expect(activity.getByRole('button',{name:'View saved result'})).toHaveCount(1);
   await expect(activity).not.toContainText('Saved fixture result');
   await activity.getByRole('button',{name:'View saved result'}).click();
