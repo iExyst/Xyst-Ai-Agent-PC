@@ -1,5 +1,9 @@
 ## Latest exact-head Windows, WSL, Docker and migration acceptance (2026-12-08)
 
+Full `acceptance=all` workflow [48072824921](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/48072824921) passed all five jobs on product commit `a4f471c5a90f805dcb05ee12ac8f5175f37a8e72`. Windows source passed **2,196 tests, 51 skipped in 840.42 seconds**; unsigned installer lifecycle, standard-user install, AppContainer, backup/restore, populated schema-1/schema-35 migration, Ubuntu 24.04 WSL, and Docker acceptance passed. The unsigned 0.1.1 x64 installer is **80,597,182 bytes**, SHA-256 `b0b49cca3e21f6de5d8c7c03909160dc5e291c1f59c7217bb9e3006a047a00fa`, matching the manifest. All workflow artifacts are retained in [`.acceptance/hosted-full-48072824921/`](../../.acceptance/hosted-full-48072824921/). No live model or physical-speech acceptance ran in CI; the local physical-microphone retest recorded silence. The installer is unsigned and not a final release candidate.
+
+## Previous exact-head Windows, WSL, Docker and migration acceptance (2026-12-08)
+
 Full `acceptance=all` workflow [48044894214](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/48044894214) passed all five jobs on product commit `530770f9c12779670800507bc288b1cbc5993cf0`. Windows source passed **2,195 tests, 51 skipped in 996.64 seconds**; unsigned installer lifecycle, schema migrations, Ubuntu 24.04 WSL checks, and Docker acceptance passed. The unsigned 0.1.1 x64 installer is **80,593,660 bytes**, SHA-256 `6774977cdd2b9d87edee01b568fa6e1f0f87bede2f0b97facf022a5d07f1b183`, matching its manifest. Installer, reports, and logs are retained in [`.acceptance/hosted-full-48044894214/`](../../.acceptance/hosted-full-48044894214/). No live model or physical-speech acceptance ran in CI; the prior local physical-mic retest remains inconclusive. The installer is unsigned and not a final release candidate.
 
 ## Previous full exact-head Windows, WSL, Docker and migration acceptance (2026-12-08)
