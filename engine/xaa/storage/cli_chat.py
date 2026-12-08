@@ -372,6 +372,48 @@ class CLIChatStore:
             ).fetchone()
         return dict(row) if row is not None else None
 
+    def get_latest_compression_descendant(self, session_id: str) -> list[str] | None:
+        """Return an owned session's validated compression continuation path."""
+        self.validate_id(session_id)
+        with self.runs.connection() as connection:
+            current = connection.execute(
+                "SELECT s.id,s.ended_at,s.end_reason FROM sessions AS s "
+                "JOIN cli_chat_config AS c ON c.session_id=s.id "
+                "WHERE s.id=? AND s.channel='cli' AND s.account_id='local-user'",
+                (session_id,),
+            ).fetchone()
+            if current is None:
+                return None
+            path = [session_id]
+            visited = {session_id}
+            while len(path) < 64 and current["end_reason"] == "compression":
+                ended_at = current["ended_at"]
+                if not isinstance(ended_at, str):
+                    break
+                candidates = connection.execute(
+                    "SELECT s.id,s.created_at,s.ended_at,s.end_reason FROM sessions AS s "
+                    "JOIN cli_chat_config AS c ON c.session_id=s.id "
+                    "WHERE s.parent_session_id=? AND s.channel='cli' "
+                    "AND s.account_id='local-user' ORDER BY s.created_at DESC,s.id DESC LIMIT 64",
+                    (current["id"],),
+                ).fetchall()
+                child = next(
+                    (
+                        candidate
+                        for candidate in candidates
+                        if isinstance(candidate["created_at"], str)
+                        and _compression_edge_precedes_parent_end(ended_at, candidate["created_at"])
+                        and candidate["id"] not in visited
+                    ),
+                    None,
+                )
+                if child is None:
+                    break
+                path.append(str(child["id"]))
+                visited.add(str(child["id"]))
+                current = child
+        return path
+
     def get_mutation_snapshot(self, session_id: str) -> dict[str, Any]:
         """Return the durable revision identity for an owned local session."""
         self.validate_id(session_id)

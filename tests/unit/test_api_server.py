@@ -3751,6 +3751,66 @@ def test_hermes_session_fork_copies_a_local_transcript_independently(
         )
 
 
+def test_hermes_session_latest_descendant_follows_compression_not_forks(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-session-latest-descendant.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    now = datetime.now(UTC).isoformat()
+    records = (
+        (
+            "compression-root",
+            None,
+            "2026-12-01T00:00:00+00:00",
+            "2026-12-01T00:01:00+00:00",
+            "compression",
+        ),
+        (
+            "compression-middle",
+            "compression-root",
+            "2026-12-01T00:02:00+00:00",
+            "2026-12-01T00:03:00+00:00",
+            "compression",
+        ),
+        ("compression-tip", "compression-middle", "2026-12-01T00:04:00+00:00", None, None),
+        ("fork-root", None, "2026-12-02T00:00:00+00:00", "2026-12-02T00:01:00+00:00", "branched"),
+        ("fork-child", "fork-root", "2026-12-02T00:02:00+00:00", None, None),
+    )
+    with store.connection() as connection:
+        for session_id, parent_id, created_at, ended_at, end_reason in records:
+            connection.execute(
+                "INSERT INTO sessions(id,parent_session_id,channel,account_id,title,created_at,"
+                "updated_at,ended_at,end_reason) VALUES(?,?,'cli','local-user',?,?,?,?,?)",
+                (session_id, parent_id, session_id, created_at, now, ended_at, end_reason),
+            )
+            connection.execute(
+                "INSERT INTO cli_chat_config(session_id,model,workspace,mode) "
+                "VALUES(?, 'fixture/model', NULL, 'observe')",
+                (session_id,),
+            )
+
+    with TestClient(app) as client:
+        root = client.get("/api/sessions/compression-root/latest-descendant", headers=HEADERS)
+        assert root.status_code == 200
+        assert root.json() == {
+            "requested_session_id": "compression-root",
+            "session_id": "compression-tip",
+            "path": ["compression-root", "compression-middle", "compression-tip"],
+            "changed": True,
+        }
+        middle = client.get("/api/sessions/compression-middle/latest-descendant", headers=HEADERS)
+        assert middle.json()["path"] == ["compression-middle", "compression-tip"]
+        assert middle.json()["session_id"] == "compression-tip"
+        fork = client.get("/api/sessions/fork-root/latest-descendant", headers=HEADERS)
+        assert fork.status_code == 200
+        assert fork.json() == {
+            "requested_session_id": "fork-root",
+            "session_id": "fork-root",
+            "path": ["fork-root"],
+            "changed": False,
+        }
+
+
 def test_hermes_session_tool_call_history_is_bounded_and_excludes_internal_tools(
     workspace_tmp_path: Path,
 ) -> None:

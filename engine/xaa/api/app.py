@@ -12596,17 +12596,17 @@ def create_app(
         session_id: str, _: None = Depends(authenticate)
     ) -> dict[str, Any]:
         try:
-            record = cli_chat_store.get_session_summary(session_id)
+            path = cli_chat_store.get_latest_compression_descendant(session_id)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        if record is None:
+        if path is None:
             raise HTTPException(status_code=404, detail="Session not found.")
-        # Local forks are alternate conversations, not continuation sessions.
+        latest = path[-1]
         return {
             "requested_session_id": session_id,
-            "session_id": session_id,
-            "path": [session_id],
-            "changed": False,
+            "session_id": latest,
+            "path": path,
+            "changed": latest != session_id,
         }
 
     @app.get("/api/sessions/{session_id}", response_model=dict[str, Any])
