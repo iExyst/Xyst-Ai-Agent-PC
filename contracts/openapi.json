@@ -13964,6 +13964,33 @@
               "title": "After Row Id",
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "include_ancestors",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Ancestors",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after_session_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "After Session Id"
+            }
           }
         ],
         "responses": {
