@@ -883,13 +883,34 @@ class ScheduleStore:
 
     def remove_job(self, job_id: str) -> bool:
         """Retire a Hermes job ID while retaining its native schedule and run history."""
+        removed, _active_run_ids = self.remove_job_and_get_active_run_ids(job_id)
+        return removed
+
+    def remove_job_and_get_active_run_ids(self, job_id: str) -> tuple[bool, list[str]]:
+        """Retire a job atomically and return runs that must be cancelled by the API layer."""
         with self.runs.connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
+            schedule = connection.execute(
+                "SELECT id FROM schedules WHERE job_id=?", (job_id,)
+            ).fetchone()
+            if schedule is None:
+                return False, []
+            schedule_id = str(schedule["id"])
+            active_run_ids = [
+                str(row["run_id"])
+                for row in connection.execute(
+                    "SELECT DISTINCT r.id AS run_id FROM schedule_executions AS e "
+                    "JOIN runs AS r ON r.id=e.run_id WHERE e.schedule_id=? "
+                    "AND r.state IN ('queued','planning','running','verifying',"
+                    "'waiting_for_approval','paused') ORDER BY r.created_at,r.id",
+                    (schedule_id,),
+                ).fetchall()
+            ]
             cursor = connection.execute(
                 "UPDATE schedules SET job_id=NULL,enabled=0,updated_at=? WHERE job_id=?",
                 (utc_now(), job_id),
             )
-        return cursor.rowcount == 1
+            return cursor.rowcount == 1, active_run_ids
 
     def set_enabled(self, schedule_id: str, enabled: bool) -> bool:
         with self.runs.connection() as connection:
@@ -930,6 +951,7 @@ class ScheduleStore:
         *,
         preserve_schedule: bool = False,
         extra_prompt: str | None = None,
+        expected_job_id: str | None = None,
     ) -> tuple[str | None, str, bool]:
         """Queue an idempotent run and indicate whether this call created its execution."""
         if re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", idempotency_key) is None:
@@ -954,6 +976,8 @@ class ScheduleStore:
             ).fetchone()
             if schedule is None:
                 raise KeyError(schedule_id)
+            if expected_job_id is not None and schedule["job_id"] != expected_job_id:
+                raise KeyError(expected_job_id)
             recurrence = json.loads(schedule["recurrence"])
             next_at = parse_local_time(
                 str(recurrence["next_at"]),

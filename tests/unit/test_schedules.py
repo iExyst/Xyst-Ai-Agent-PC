@@ -1520,6 +1520,66 @@ def test_daily_occurrence_is_not_repeated_after_forward_backward_clock_jump_and_
     assert submitted == first + second
 
 
+@pytest.mark.parametrize("active_state", [RunState.QUEUED, RunState.RUNNING])
+def test_deleting_hermes_job_cancels_active_run_and_closes_admission(
+    workspace_tmp_path: Path, monkeypatch, active_state: RunState
+) -> None:
+    store = RunStore(workspace_tmp_path / "hermes-job-delete-running.sqlite3")
+    app = create_app(
+        ScheduleProvider(), SecretStr(TOKEN), store=store, shutdown_callback=lambda: None
+    )
+    with store.connection() as connection:
+        connection.execute(
+            "UPDATE provider_profiles SET selected_model='fixture/model' WHERE id='lm-studio'"
+        )
+    monkeypatch.setattr("xaa.api.app.RunSupervisor.submit", lambda _self, _run_id: None)
+
+    with TestClient(app) as client:
+        created = client.post(
+            "/api/jobs",
+            headers=HEADERS,
+            json={
+                "name": "Cancel on removal",
+                "schedule": "0 9 * * *",
+                "prompt": "This run will be stopped when the job is removed.",
+            },
+        )
+        assert created.status_code == 200, created.text
+        job_id = created.json()["job"]["id"]
+        submitted = client.post(
+            f"/api/jobs/{job_id}/run",
+            headers={**HEADERS, "Idempotency-Key": "delete-active-run"},
+        )
+        assert submitted.status_code == 200, submitted.text
+        run_id = submitted.json()["run_id"]
+        if active_state == RunState.RUNNING:
+            store.transition(run_id, RunState.PLANNING, reason="test_started")
+            store.transition(run_id, RunState.RUNNING, reason="test_started")
+        assert store.get_run(run_id)["state"] == active_state.value
+
+        removed = client.delete(f"/api/jobs/{job_id}", headers=HEADERS)
+        assert removed.status_code == 200, removed.text
+        assert removed.json() == {"ok": True}
+        assert store.get_run(run_id)["state"] == RunState.CANCELLED.value
+        state_events = [
+            event
+            for event in store.list_events(run_id)
+            if event["event_type"] == "run.state_changed"
+        ]
+        assert state_events[-1]["payload"] == {
+            "from": active_state.value,
+            "to": "cancelled",
+            "reason": "job_removed_while_running",
+        }
+        assert (
+            client.post(
+                f"/api/jobs/{job_id}/run",
+                headers={**HEADERS, "Idempotency-Key": "after-delete"},
+            ).status_code
+            == 404
+        )
+
+
 def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monkeypatch) -> None:
     store = RunStore(workspace_tmp_path / "hermes-jobs-api.sqlite3")
     app = create_app(

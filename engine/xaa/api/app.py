@@ -7314,13 +7314,18 @@ def create_app(
         return {"job": hermes_job_record(job)}
 
     @app.delete("/api/jobs/{job_id}")
-    def delete_hermes_job(
+    async def delete_hermes_job(
         job_id: str,
         _: None = Depends(authenticate),
     ) -> dict[str, bool]:
         job = lookup_hermes_job(job_id)
-        if not schedule_store.remove_job(str(job["job_id"])):
+        removed, active_run_ids = schedule_store.remove_job_and_get_active_run_ids(
+            str(job["job_id"])
+        )
+        if not removed:
             raise HTTPException(status_code=404, detail="Job not found.")
+        for run_id in active_run_ids:
+            await cancel_run_with_reason(run_id, "job_removed_while_running")
         return {"ok": True}
 
     @app.post("/api/jobs/{job_id}/pause")
@@ -7378,7 +7383,10 @@ def create_app(
                 idempotency_key,
                 preserve_schedule=True,
                 extra_prompt=extra_prompt,
+                expected_job_id=job_id,
             )
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Job not found.") from exc
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         if execution_state == "overlap_skipped" or run_id is None:
@@ -9637,8 +9645,7 @@ def create_app(
             supervisor.submit(run_id)
         return record
 
-    @app.post("/runs/{run_id}/cancel", response_model=RunRecord)
-    async def cancel_run(run_id: str, _: None = Depends(authenticate)) -> dict[str, Any]:
+    async def cancel_run_with_reason(run_id: str, reason: str) -> dict[str, Any]:
         try:
             run_store.stop_specialists(run_id, cancel=True)
         except KeyError as exc:
@@ -9648,8 +9655,12 @@ def create_app(
         if record is None:
             raise HTTPException(status_code=404, detail="Run not found.")
         if record["state"] not in {RunState.CANCELLED.value, RunState.COMPLETED.value}:
-            record = transition_run(run_id, RunState.CANCELLED, "user_requested")
+            record = transition_run(run_id, RunState.CANCELLED, reason)
         return record
+
+    @app.post("/runs/{run_id}/cancel", response_model=RunRecord)
+    async def cancel_run(run_id: str, _: None = Depends(authenticate)) -> dict[str, Any]:
+        return await cancel_run_with_reason(run_id, "user_requested")
 
     @app.post(
         "/v1/files",
