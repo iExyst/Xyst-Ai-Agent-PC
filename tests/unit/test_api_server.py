@@ -4625,7 +4625,9 @@ def test_hermes_session_prune_previews_then_deletes_a_bounded_safe_subset(
     with TestClient(app) as client:
         path = "/api/sessions/prune"
         assert client.post(path, json={}).status_code == 401
-        assert client.post(path, headers=HEADERS, json={"cwd_prefix": "C:/"}).status_code == 422
+        assert (
+            client.post(path, headers=HEADERS, json={"unknown_filter": "value"}).status_code == 422
+        )
         capabilities = client.get("/v1/capabilities", headers=HEADERS).json()
         assert capabilities["features"]["native_session_prune"] is False
         assert capabilities["features"]["session_prune_local_subset"] is True
@@ -4816,6 +4818,61 @@ def test_hermes_session_prune_filters_by_model_and_start_window(
         assert (
             client.post(
                 path, headers=HEADERS, json={"started_after": "not-a-date", "dry_run": True}
+            ).status_code
+            == 422
+        )
+
+
+def test_hermes_session_prune_filters_by_workspace_path_boundary(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "session-prune-workspace.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    old = (datetime.now(UTC) - timedelta(days=120)).isoformat()
+    with store.connection() as connection:
+        for session_id, workspace in (
+            ("prune-workspace-exact", "/workspace/project"),
+            ("prune-workspace-child", "/workspace/project/subdir"),
+            ("prune-workspace-sibling", "/workspace/project-copy"),
+            ("prune-workspace-windows-child", "C:\\Workspace\\Project\\child"),
+            ("prune-workspace-unknown", None),
+        ):
+            connection.execute(
+                "INSERT INTO sessions(id,channel,account_id,title,created_at,updated_at,ended_at) "
+                "VALUES(?,'cli','local-user',?,?,?,?)",
+                (session_id, session_id, old, old, old),
+            )
+            connection.execute(
+                "INSERT INTO cli_chat_config(session_id,model,workspace,mode) "
+                "VALUES(?,'fixture/model',?,'observe')",
+                (session_id, workspace),
+            )
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/sessions/prune",
+            headers=HEADERS,
+            json={"cwd_prefix": "/workspace/project/", "dry_run": True},
+        )
+        assert response.status_code == 200, response.text
+        assert {row["id"] for row in response.json()["sessions"]} == {
+            "prune-workspace-exact",
+            "prune-workspace-child",
+        }
+        windows_path = client.post(
+            "/api/sessions/prune",
+            headers=HEADERS,
+            json={"cwd_prefix": "C:/Workspace/Project/", "dry_run": True},
+        )
+        assert windows_path.status_code == 200, windows_path.text
+        assert [row["id"] for row in windows_path.json()["sessions"]] == [
+            "prune-workspace-windows-child"
+        ]
+        assert (
+            client.post(
+                "/api/sessions/prune",
+                headers=HEADERS,
+                json={"cwd_prefix": "   ", "dry_run": True},
             ).status_code
             == 422
         )

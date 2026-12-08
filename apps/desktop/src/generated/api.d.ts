@@ -5096,6 +5096,8 @@ export interface components {
          * @description Safe local-session subset of Hermes' filterable prune request.
          */
         HermesSessionPruneRequest: {
+            /** Cwd Prefix */
+            cwd_prefix?: string | null;
             /**
              * Dry Run
              * @default false

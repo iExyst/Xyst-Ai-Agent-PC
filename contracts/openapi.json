@@ -3580,6 +3580,19 @@
         "additionalProperties": false,
         "description": "Safe local-session subset of Hermes' filterable prune request.",
         "properties": {
+          "cwd_prefix": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cwd Prefix"
+          },
           "dry_run": {
             "default": false,
             "title": "Dry Run",

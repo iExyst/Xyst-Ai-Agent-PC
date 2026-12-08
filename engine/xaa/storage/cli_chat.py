@@ -1754,6 +1754,7 @@ class CLIChatStore:
         older_than_days: float | None,
         started_before: str | None,
         started_after: str | None,
+        cwd_prefix: str | None,
         model_like: str | None,
         title_like: str | None,
         end_reason: str | None,
@@ -1778,6 +1779,18 @@ class CLIChatStore:
 
         started_before_timestamp = parse_started_bound(started_before)
         started_after_timestamp = parse_started_bound(started_after)
+        normalized_cwd_prefix: str | None = None
+        if cwd_prefix is not None:
+            normalized_cwd_prefix = cwd_prefix.strip()
+            if not normalized_cwd_prefix:
+                raise ValueError("Workspace path prefix cannot be empty.")
+            is_drive_root = (
+                len(normalized_cwd_prefix) == 3
+                and normalized_cwd_prefix[1] == ":"
+                and normalized_cwd_prefix[2] in "/\\"
+            )
+            if normalized_cwd_prefix not in {"/", "\\"} and not is_drive_root:
+                normalized_cwd_prefix = normalized_cwd_prefix.rstrip("/\\") or cwd_prefix
         with self.runs.connection() as connection:
             if not dry_run:
                 connection.execute("BEGIN IMMEDIATE")
@@ -1829,6 +1842,7 @@ class CLIChatStore:
             rows = connection.execute(
                 "SELECT s.id,s.title,s.created_at,s.updated_at,s.ended_at,s.end_reason,"
                 "s.archived,s.pinned,c.model,"
+                "c.workspace,"
                 "((SELECT COUNT(*) FROM messages AS m WHERE m.session_id=s.id) + "
                 "(SELECT COUNT(*) FROM session_message_archive AS a WHERE a.session_id=s.id)) "
                 "AS message_count,"
@@ -1845,12 +1859,30 @@ class CLIChatStore:
                     continue
                 title = str(row["title"] or row["id"])
                 model = str(row["model"])
+                workspace = row["workspace"]
                 reason = row["end_reason"]
                 message_count = int(row["message_count"])
                 if title_like is not None and title_like.casefold() not in title.casefold():
                     continue
                 if model_like is not None and model_like.casefold() not in model.casefold():
                     continue
+                if normalized_cwd_prefix is not None:
+                    if not isinstance(workspace, str):
+                        continue
+                    prefix = normalized_cwd_prefix
+                    if prefix in {"/", "\\"}:
+                        if not workspace.startswith(("/", "\\")):
+                            continue
+                    else:
+                        candidate = workspace.replace("\\", "/")
+                        compare_prefix = prefix.replace("\\", "/").rstrip("/")
+                        if os.name == "nt":
+                            candidate = candidate.casefold()
+                            compare_prefix = compare_prefix.casefold()
+                        if candidate != compare_prefix and not candidate.startswith(
+                            compare_prefix + "/"
+                        ):
+                            continue
                 if end_reason is not None and reason != end_reason:
                     continue
                 if min_messages is not None and message_count < min_messages:

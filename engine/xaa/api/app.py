@@ -427,6 +427,7 @@ class HermesSessionPruneRequest(BaseModel):
     older_than_days: float | None = Field(default=90.0, ge=1.0, le=36500.0)
     started_before: StrictStr | None = Field(default=None, min_length=1, max_length=64)
     started_after: StrictStr | None = Field(default=None, min_length=1, max_length=64)
+    cwd_prefix: StrictStr | None = Field(default=None, min_length=1, max_length=4096)
     source: Literal["xaa"] | None = None
     title_like: StrictStr | None = Field(default=None, min_length=1, max_length=80)
     model_like: StrictStr | None = Field(default=None, min_length=1, max_length=256)
@@ -12257,6 +12258,7 @@ def create_app(
     ) -> dict[str, Any]:
         attributes = (
             "source",
+            "cwd_prefix",
             "title_like",
             "model_like",
             "end_reason",
@@ -12281,6 +12283,7 @@ def create_app(
                 older_than_days=older_than_days,
                 started_before=payload.started_before,
                 started_after=payload.started_after,
+                cwd_prefix=payload.cwd_prefix,
                 model_like=payload.model_like,
                 title_like=payload.title_like,
                 end_reason=payload.end_reason,
