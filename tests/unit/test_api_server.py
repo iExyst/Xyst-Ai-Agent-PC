@@ -2604,13 +2604,13 @@ def test_openai_responses_continues_saved_function_handoff(
         )
         assert handoff.status_code == 200, handoff.text
         handoff_payload = handoff.json()
-        provider.caller_function_call = False
         continued = client.post(
             "/v1/responses",
             headers=HEADERS,
             json={
                 "model": "fixture/model",
                 "previous_response_id": handoff_payload["id"],
+                "tools": [tool],
                 "input": [
                     {
                         "type": "function_call_output",
@@ -2627,7 +2627,32 @@ def test_openai_responses_continues_saved_function_handoff(
             },
         )
         assert continued.status_code == 200, continued.text
-        continued_payload = continued.json()
+        continued_handoff_payload = continued.json()
+        assert continued_handoff_payload["xaa"]["caller_function_handoff"] is True
+        provider.caller_function_call = False
+        second_continuation = client.post(
+            "/v1/responses",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "previous_response_id": continued_handoff_payload["id"],
+                "input": [
+                    {
+                        "type": "function_call_output",
+                        "call_id": "call-fixture-2",
+                        "output": "violet-second",
+                    },
+                    {
+                        "type": "function_call_output",
+                        "call_id": "call-fixture-1",
+                        "output": "violet-first",
+                    },
+                    {"role": "user", "content": "Summarize both lookups."},
+                ],
+            },
+        )
+        assert second_continuation.status_code == 200, second_continuation.text
+        continued_payload = second_continuation.json()
         retrieved = client.get(f"/v1/responses/{continued_payload['id']}", headers=HEADERS)
 
     assert retrieved.status_code == 200, retrieved.text
@@ -2639,6 +2664,12 @@ def test_openai_responses_continues_saved_function_handoff(
     assert "call-fixture-1" in continued_run["objective"]
     assert continued_run["objective"].index("amber-first") < continued_run["objective"].index(
         "amber-second"
+    )
+    assert continued_run["objective"].index("amber-second") < continued_run["objective"].index(
+        "violet-first"
+    )
+    assert continued_run["objective"].index("violet-first") < continued_run["objective"].index(
+        "violet-second"
     )
     function_results = [
         event

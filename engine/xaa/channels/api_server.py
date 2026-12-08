@@ -1124,7 +1124,7 @@ class ResponsesRequest(BaseModel):
             raise ValueError("Attach one image or file only to the final user message.")
         if self.previous_response_id is not None and (
             attachment_locations
-            or self.tools
+            or (self.tools and not self.has_previous_function_results)
             or (self.has_function_transcript and not self.has_previous_function_results)
         ):
             raise ValueError(
