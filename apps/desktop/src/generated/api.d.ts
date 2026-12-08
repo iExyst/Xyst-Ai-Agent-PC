@@ -60,8 +60,8 @@ export interface paths {
         /** List Hermes Jobs */
         get: operations["list_hermes_jobs_api_cron_jobs_get"];
         put?: never;
-        /** Create Hermes Job */
-        post: operations["create_hermes_job_api_cron_jobs_post"];
+        /** Create Pinned Hermes Job */
+        post: operations["create_pinned_hermes_job_api_cron_jobs_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5696,6 +5696,40 @@ export interface components {
             /** Updated At */
             updated_at: string;
         };
+        /** PinnedHermesJobCreateRequest */
+        PinnedHermesJobCreateRequest: {
+            /**
+             * Deliver
+             * @default local
+             */
+            deliver: string;
+            /** Model */
+            model?: string | null;
+            /** Name */
+            name: string;
+            /**
+             * Paused
+             * @default false
+             */
+            paused: boolean;
+            /** Paused Reason */
+            paused_reason?: string | null;
+            /** Prompt */
+            prompt: string;
+            /** Repeat */
+            repeat?: number | null;
+            /** Schedule */
+            schedule: string;
+            /** Skill */
+            skill?: string | null;
+            /** Skills */
+            skills?: string[] | null;
+            /**
+             * Timezone
+             * @default UTC
+             */
+            timezone: string;
+        };
         /** PlanRecord */
         PlanRecord: {
             /** Blocked */
@@ -7668,7 +7702,7 @@ export interface operations {
             };
         };
     };
-    create_hermes_job_api_cron_jobs_post: {
+    create_pinned_hermes_job_api_cron_jobs_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -7677,7 +7711,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["HermesJobCreateRequest"];
+                "application/json": components["schemas"]["PinnedHermesJobCreateRequest"];
             };
         };
         responses: {

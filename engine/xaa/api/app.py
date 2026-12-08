@@ -1390,6 +1390,10 @@ class HermesJobCreateRequest(BaseModel):
     paused_reason: StrictStr | None = None
 
 
+class PinnedHermesJobCreateRequest(HermesJobCreateRequest):
+    model_config = ConfigDict(extra="forbid")
+
+
 class HermesJobRunRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
     prompt: str | None = Field(default=None, max_length=5_000)
@@ -7220,7 +7224,6 @@ def create_app(
             ]
         }
 
-    @app.post("/api/cron/jobs")
     @app.post("/api/jobs")
     def create_hermes_job(
         payload: HermesJobCreateRequest,
@@ -7301,6 +7304,15 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return {"job": hermes_job_record(schedule)}
+
+    @app.post("/api/cron/jobs")
+    def create_pinned_hermes_job(
+        payload: PinnedHermesJobCreateRequest,
+        _: None = Depends(authenticate),
+    ) -> dict[str, Any]:
+        return create_hermes_job(
+            HermesJobCreateRequest.model_validate(payload.model_dump()), None
+        )
 
     def validate_hermes_job_id(job_id: str) -> str:
         if re.fullmatch(r"[a-f0-9]{12}", job_id) is None:

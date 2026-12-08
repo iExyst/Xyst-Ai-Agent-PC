@@ -1770,6 +1770,18 @@ def test_pinned_cron_job_route_subset_uses_durable_local_jobs(
     )
     with TestClient(app) as client:
         assert client.get("/api/cron/jobs").status_code == 401
+        rejected_create = client.post(
+            "/api/cron/jobs",
+            headers=HEADERS,
+            json={
+                "name": "Unsupported canonical cron create",
+                "schedule": "0 9 * * *",
+                "prompt": "This must not be silently accepted.",
+                "max_runtime": 3600,
+            },
+        )
+        assert rejected_create.status_code == 422
+        assert client.get("/api/cron/jobs", headers=HEADERS).json() == {"jobs": []}
         created = client.post(
             "/api/cron/jobs",
             headers=HEADERS,

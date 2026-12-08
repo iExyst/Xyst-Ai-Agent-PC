@@ -5418,6 +5418,117 @@
         "title": "NtfyUnknownDelivery",
         "type": "object"
       },
+      "PinnedHermesJobCreateRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "deliver": {
+            "default": "local",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Deliver",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "paused": {
+            "default": false,
+            "title": "Paused",
+            "type": "boolean"
+          },
+          "paused_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paused Reason"
+          },
+          "prompt": {
+            "maxLength": 5000,
+            "minLength": 1,
+            "title": "Prompt",
+            "type": "string"
+          },
+          "repeat": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repeat"
+          },
+          "schedule": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Schedule",
+            "type": "string"
+          },
+          "skill": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skill"
+          },
+          "skills": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skills"
+          },
+          "timezone": {
+            "default": "UTC",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Timezone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "schedule",
+          "prompt"
+        ],
+        "title": "PinnedHermesJobCreateRequest",
+        "type": "object"
+      },
       "PlanRecord": {
         "properties": {
           "blocked": {
@@ -11337,12 +11448,12 @@
         "summary": "List Hermes Jobs"
       },
       "post": {
-        "operationId": "create_hermes_job_api_cron_jobs_post",
+        "operationId": "create_pinned_hermes_job_api_cron_jobs_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/HermesJobCreateRequest"
+                "$ref": "#/components/schemas/PinnedHermesJobCreateRequest"
               }
             }
           },
@@ -11354,7 +11465,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Create Hermes Job Api Cron Jobs Post",
+                  "title": "Response Create Pinned Hermes Job Api Cron Jobs Post",
                   "type": "object"
                 }
               }
@@ -11377,7 +11488,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Create Hermes Job"
+        "summary": "Create Pinned Hermes Job"
       }
     },
     "/api/cron/jobs/{job_id}": {
