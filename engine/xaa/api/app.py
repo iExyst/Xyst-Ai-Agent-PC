@@ -7226,6 +7226,44 @@ def create_app(
             raise HTTPException(status_code=404, detail="Job not found.")
         return job
 
+    @app.post("/api/jobs/{job_id}/cancel")
+    @app.post("/api/cron/jobs/{job_id}/cancel")
+    async def cancel_hermes_job_run(
+        job_id: str,
+        _: None = Depends(authenticate),
+    ) -> dict[str, Any]:
+        validate_hermes_job_id(job_id)
+        job_found, active_run_ids = schedule_store.active_run_ids_for_job(job_id)
+        if not job_found:
+            raise HTTPException(status_code=404, detail="Job not found.")
+        if not active_run_ids:
+            return {
+                "success": True,
+                "cancelled": False,
+                "execution_id": None,
+                "job_id": job_id,
+                "detail": "No run of this job is in flight; nothing to cancel.",
+            }
+        cancelled_records = [
+            await cancel_run_with_reason(run_id, "cancelled on request (Stop)")
+            for run_id in active_run_ids
+        ]
+        cancelled_record = next(
+            (record for record in cancelled_records if record["state"] == RunState.CANCELLED.value),
+            None,
+        )
+        return {
+            "success": True,
+            "cancelled": cancelled_record is not None,
+            "execution_id": cancelled_record["id"] if cancelled_record else None,
+            "job_id": job_id,
+            "detail": (
+                "Run cancelled."
+                if cancelled_record
+                else "The run finished before the cancel request took effect."
+            ),
+        }
+
     @app.get("/api/jobs/{job_id}")
     def get_hermes_job(
         job_id: str,

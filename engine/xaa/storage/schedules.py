@@ -912,6 +912,27 @@ class ScheduleStore:
             )
             return cursor.rowcount == 1, active_run_ids
 
+    def active_run_ids_for_job(self, job_id: str) -> tuple[bool, list[str]]:
+        """Return whether a Hermes job exists and its queued or active coordinator runs."""
+        with self.runs.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            schedule = connection.execute(
+                "SELECT id FROM schedules WHERE job_id=?", (job_id,)
+            ).fetchone()
+            if schedule is None:
+                return False, []
+            active_run_ids = [
+                str(row["run_id"])
+                for row in connection.execute(
+                    "SELECT DISTINCT r.id AS run_id FROM schedule_executions AS e "
+                    "JOIN runs AS r ON r.id=e.run_id WHERE e.schedule_id=? "
+                    "AND r.state IN ('queued','planning','running','verifying',"
+                    "'waiting_for_approval','paused') ORDER BY r.created_at,r.id",
+                    (str(schedule["id"]),),
+                ).fetchall()
+            ]
+            return True, active_run_ids
+
     def set_enabled(self, schedule_id: str, enabled: bool) -> bool:
         with self.runs.connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
