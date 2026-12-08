@@ -1,6 +1,6 @@
 ## Preserve pause reasons through canonical cron updates (2026-12-08)
 
-Canonical cron updates now support `paused_reason` on a disabled job. The store validates and persists the reason transactionally with recurrence state; supplying a reason while enabled returns HTTP 422. Pause clears stale reasons, and resume clears the saved reason and pause timestamp. Regression coverage checks readback, resume cleanup, and rejection for an active job. All 52 schedule tests, Ruff, formatting, strict Pyright, and diff checks pass locally. Exact-head hosted acceptance is pending. Cron/API parity remains partial.
+Canonical cron updates now support `paused_reason` on a disabled job. The store validates and persists the reason transactionally with recurrence state; supplying a reason while enabled returns HTTP 422. Pause clears stale reasons, and resume clears the saved reason and pause timestamp. Regression coverage checks readback, resume cleanup, and rejection for an active job. All 52 schedule tests, Ruff, formatting, strict Pyright, diff checks, OpenAPI audit (**275 operations, 226 schemas**), and generated client contract checks pass locally. Exact-head hosted acceptance is pending. Cron/API parity remains partial.
 
 ## Reject unsupported fields on canonical cron updates (2026-12-08)
 

@@ -4854,6 +4854,8 @@ export interface components {
             model?: string | null;
             /** Name */
             name?: string | null;
+            /** Paused Reason */
+            paused_reason?: string | null;
             /** Prompt */
             prompt?: string | null;
             /** Repeat */

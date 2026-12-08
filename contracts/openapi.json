@@ -2847,6 +2847,18 @@
             ],
             "title": "Name"
           },
+          "paused_reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paused Reason"
+          },
           "prompt": {
             "anyOf": [
               {
