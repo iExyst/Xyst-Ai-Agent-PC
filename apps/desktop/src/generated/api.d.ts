@@ -15287,7 +15287,7 @@ export interface operations {
             content: {
                 "application/json": {
                     /** Input */
-                    input: string | {
+                    input: string | ({
                         /** Content */
                         content: string | ({
                             /** Text */
@@ -15329,13 +15329,40 @@ export interface operations {
                          * @enum {string}
                          */
                         role: "system" | "developer" | "user" | "assistant";
-                    }[];
+                    } | {
+                        /** Arguments */
+                        arguments: string;
+                        /** Call Id */
+                        call_id: string;
+                        /** Name */
+                        name: string;
+                        /**
+                         * Type
+                         * @constant
+                         */
+                        type: "function_call";
+                    } | {
+                        /** Call Id */
+                        call_id: string;
+                        /** Output */
+                        output: string;
+                        /**
+                         * Type
+                         * @constant
+                         */
+                        type: "function_call_output";
+                    })[];
                     /** Instructions */
                     instructions?: string | null;
                     /** Max Output Tokens */
                     max_output_tokens?: number | null;
                     /** Model */
                     model: string;
+                    /**
+                     * Parallel Tool Calls
+                     * @default true
+                     */
+                    parallel_tool_calls?: boolean;
                     /** Previous Response Id */
                     previous_response_id?: string | null;
                     /**
@@ -15368,6 +15395,43 @@ export interface operations {
                             type: "text" | "json_object" | "json_schema";
                         };
                     } | null;
+                    /**
+                     * Tool Choice
+                     * @default auto
+                     */
+                    tool_choice?: ("none" | "auto" | "required") | {
+                        /** Name */
+                        name: string;
+                        /**
+                         * Type
+                         * @constant
+                         */
+                        type: "function";
+                    };
+                    /** Tools */
+                    tools?: {
+                        /**
+                         * Description
+                         * @default
+                         */
+                        description?: string;
+                        /** Name */
+                        name: string;
+                        /** Parameters */
+                        parameters?: {
+                            [key: string]: unknown;
+                        };
+                        /**
+                         * Strict
+                         * @default false
+                         */
+                        strict?: boolean;
+                        /**
+                         * Type
+                         * @constant
+                         */
+                        type: "function";
+                    }[] | null;
                     /** Top P */
                     top_p?: number | null;
                 };
