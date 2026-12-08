@@ -9947,7 +9947,7 @@ THE SOFTWARE.
 
 ### 137. Rust/Cargo (Windows target) — MIT OR Apache-2.0
 
-**Packages:** `anyhow@1.0.104`, `dtoa@1.0.11`, `dyn-clone@1.0.20`, `erased-serde@0.4.11`, `itoa@1.0.18`, `libc@0.2.191`, `proc-macro2@1.0.107`, `quote@1.0.47`, `ref-cast-impl@1.0.27`, `ref-cast@1.0.27`, `semver@1.0.28`, `serde-untagged@0.1.9`, `serde@1.0.229`, `serde_core@1.0.229`, `serde_derive@1.0.229`, `serde_derive_internals@0.29.1`, `serde_json@1.0.154`, `serde_repr@0.1.21`, `syn@2.0.119`, `syn@3.0.9`, `thiserror-impl@2.0.21`, `thiserror@2.0.21`, `typeid@1.0.3`
+**Packages:** `anyhow@1.0.104`, `dtoa@1.0.11`, `dyn-clone@1.0.20`, `erased-serde@0.4.11`, `itoa@1.0.18`, `libc@0.2.191`, `proc-macro2@1.0.107`, `quote@1.0.47`, `ref-cast-impl@1.0.27`, `ref-cast@1.0.27`, `semver@1.0.28`, `serde-untagged@0.1.9`, `serde@1.0.229`, `serde_core@1.0.229`, `serde_derive@1.0.229`, `serde_derive_internals@0.29.1`, `serde_json@1.0.157`, `serde_repr@0.1.21`, `syn@2.0.119`, `syn@3.0.9`, `thiserror-impl@2.0.21`, `thiserror@2.0.21`, `typeid@1.0.3`
 
 ```text
 Apache License
@@ -10130,7 +10130,7 @@ END OF TERMS AND CONDITIONS
 
 ### 138. Rust/Cargo (Windows target) — MIT OR Apache-2.0
 
-**Packages:** `anyhow@1.0.104`, `camino@1.2.6`, `cargo-platform@0.1.9`, `displaydoc@0.2.7`, `dtoa@1.0.11`, `dyn-clone@1.0.20`, `erased-serde@0.4.11`, `itoa@1.0.18`, `once_cell@1.21.4`, `proc-macro2@1.0.107`, `quote@1.0.47`, `ref-cast-impl@1.0.27`, `ref-cast@1.0.27`, `semver@1.0.28`, `serde-untagged@0.1.9`, `serde@1.0.229`, `serde_core@1.0.229`, `serde_derive@1.0.229`, `serde_derive_internals@0.29.1`, `serde_json@1.0.154`, `serde_repr@0.1.21`, `servo_arc@0.4.3`, `syn@2.0.119`, `syn@3.0.9`, `thiserror-impl@2.0.21`, `thiserror@2.0.21`, `typeid@1.0.3`
+**Packages:** `anyhow@1.0.104`, `camino@1.2.6`, `cargo-platform@0.1.9`, `displaydoc@0.2.7`, `dtoa@1.0.11`, `dyn-clone@1.0.20`, `erased-serde@0.4.11`, `itoa@1.0.18`, `once_cell@1.21.4`, `proc-macro2@1.0.107`, `quote@1.0.47`, `ref-cast-impl@1.0.27`, `ref-cast@1.0.27`, `semver@1.0.28`, `serde-untagged@0.1.9`, `serde@1.0.229`, `serde_core@1.0.229`, `serde_derive@1.0.229`, `serde_derive_internals@0.29.1`, `serde_json@1.0.157`, `serde_repr@0.1.21`, `servo_arc@0.4.3`, `syn@2.0.119`, `syn@3.0.9`, `thiserror-impl@2.0.21`, `thiserror@2.0.21`, `typeid@1.0.3`
 
 ```text
 Permission is hereby granted, free of charge, to any
