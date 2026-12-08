@@ -2,6 +2,10 @@
 
 ## Exact-head full acceptance (2026-12-08)
 
+The full `acceptance=all` run [48159117329](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/48159117329) passed all five jobs on `291697e26607c14aa0ff2c66aa9f87484a65bf9d`: Windows source (**2,211 passed, 51 skipped in 959.36 seconds**), installer lifecycle, schema-1/schema-35 installed migrations through schema 65, WSL, and Docker. The run also passed browser, desktop, API contract/type, strict Pyright, Ruff/format, offline speech-ingress, A2A SDK, and process-recovery acceptance. Both migration reports show SQLite integrity `ok`, zero foreign-key violations, and preserved records and files. The unsigned 0.1.1 x64 installer is **80,611,242 bytes**, SHA-256 `e373081669851cfcee95b29c2a7e530f287946f4ad36c76e0d2abb5bc622f41b`, matching its manifest. Installer and reports are preserved in [`.acceptance/hosted-full-48159117329/`](../../.acceptance/hosted-full-48159117329/). CI did not run live model inference or physical microphone capture.
+
+## Exact-head full acceptance (2026-12-08)
+
 The full `acceptance=all` run [48150669105](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/48150669105) passed all five jobs on `47c6627226b749bebb5ba87701597caf86359cc3`: Windows source (**2,207 passed, 51 skipped in 973.66 seconds**), installer lifecycle, schema-1/schema-35 installed migrations through schema 65, WSL, and Docker. The run also passed desktop/source acceptance, API contract and generated-type checks, strict Pyright, Ruff/format, browser and recovery acceptance. Both migration reports show SQLite integrity `ok`, zero foreign-key violations, and preserved records and files. The unsigned 0.1.1 x64 installer is **80,611,379 bytes**, SHA-256 `3aac0c469e0278b712a8a30db47b379bfe3f8d54b06281ad75aed7bc6afb3df8`, matching its manifest. Installer and reports are preserved in [`.acceptance/hosted-full-48150669105/`](../../.acceptance/hosted-full-48150669105/). No live model inference or physical microphone capture ran in CI; the most recent authorized microphone retest recorded silence.
 
 ## Exact-head full acceptance (2026-12-08)
