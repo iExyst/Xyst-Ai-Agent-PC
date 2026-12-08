@@ -1778,6 +1778,14 @@ def test_telegram_credential_and_pairing_api_never_returns_saved_token(
     assert saved.json()["bot_username"] == "xaa_test_bot"
     assert "telegram-secret-value" not in saved.text
     assert credentials.get("telegram-bot") == "telegram-secret-value"
+    assert client.get("/api/cron/delivery-targets", headers=HEADERS).json()["targets"] == [
+        {
+            "id": "local",
+            "name": "Local (save only)",
+            "home_target_set": True,
+            "home_env_var": None,
+        }
+    ]
     pairing = client.post("/channels/telegram/pairing", headers=HEADERS)
     assert pairing.status_code == 201
     assert pairing.json()["code"]
@@ -1791,6 +1799,13 @@ def test_telegram_credential_and_pairing_api_never_returns_saved_token(
         "bot_account_id": "42",
         "users": [{"user_id": "456"}],
     }
+    telegram_targets = client.get("/api/cron/delivery-targets", headers=HEADERS)
+    assert telegram_targets.status_code == 200
+    assert [target["id"] for target in telegram_targets.json()["targets"]] == [
+        "local",
+        "telegram:456",
+    ]
+    assert "telegram-secret-value" not in telegram_targets.text
     uncertain = telegram_store.process_update(
         IDENTITY, private_update(12, 456, "uncertain reply"), model="fixture/model"
     )

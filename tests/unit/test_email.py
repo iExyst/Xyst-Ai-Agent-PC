@@ -1270,6 +1270,15 @@ def test_email_api_keeps_password_secret_and_rejects_unauthorized_access(
     raw, _ = message_bytes("owner@example.test", "API reconciliation")
     run_id = email_store.accept_message("agent@example.test", "77", "3", raw, "fixture/model")
     assert run_id
+    delivery_targets = client.get(
+        "/api/cron/delivery-targets", headers={"Authorization": f"Bearer {'a' * 40}"}
+    )
+    assert delivery_targets.status_code == 200
+    assert [target["id"] for target in delivery_targets.json()["targets"]] == [
+        "local",
+        "email:owner@example.test",
+    ]
+    assert "highly-secret-app-password" not in delivery_targets.text
     with runs.connection() as connection:
         connection.execute(
             "UPDATE email_messages SET delivery_state='unknown' WHERE uid_validity='77' AND uid='3'"
