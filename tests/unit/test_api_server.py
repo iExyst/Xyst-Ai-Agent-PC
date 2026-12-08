@@ -4916,6 +4916,168 @@ def test_hermes_session_prune_filters_by_provider(workspace_tmp_path: Path) -> N
         assert other_chat_type.json()["matched"] == 0
 
 
+def test_hermes_session_prune_filters_by_measured_tokens(workspace_tmp_path: Path) -> None:
+    store = RunStore(workspace_tmp_path / "session-prune-tokens.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    now = datetime.now(UTC).isoformat()
+    old = (datetime.now(UTC) - timedelta(days=120)).isoformat()
+    with store.connection() as connection:
+        for session_id, created_at in (
+            ("prune-token-known", old),
+            ("prune-token-unknown", now),
+            ("prune-token-empty", now),
+            ("prune-token-unmeasured", now),
+            ("prune-token-malformed", now),
+            ("prune-token-broken-link", now),
+        ):
+            connection.execute(
+                "INSERT INTO sessions(id,channel,account_id,title,created_at,updated_at,ended_at) "
+                "VALUES(?,'cli','local-user',?,?,?,?)",
+                (session_id, session_id, created_at, created_at, created_at),
+            )
+            connection.execute(
+                "INSERT INTO cli_chat_config(session_id,model,workspace,mode) "
+                "VALUES(?, 'qwen/qwen3.5-9b', NULL, 'observe')",
+                (session_id,),
+            )
+
+    run = store.create_run(
+        objective="Persist measured session usage",
+        acceptance_criteria=[],
+        workspace=None,
+        mode="observe",
+        model="qwen/qwen3.5-9b",
+    )
+    run_id = str(run["id"])
+    with store.connection() as connection:
+        connection.execute("UPDATE runs SET state='completed' WHERE id=?", (run_id,))
+        queued_row = connection.execute(
+            "SELECT payload FROM run_events WHERE run_id=? AND event_type='run.queued'",
+            (run_id,),
+        ).fetchone()
+        assert queued_row is not None
+        queued_payload = json.loads(str(queued_row["payload"]))
+        queued_payload["hermes_session_id"] = "prune-token-known"
+        connection.execute(
+            "UPDATE run_events SET payload=? WHERE run_id=? AND event_type='run.queued'",
+            (json.dumps(queued_payload), run_id),
+        )
+        store.record_event(
+            connection,
+            run_id,
+            "model.inference.started",
+            {"inference_id": "token-call"},
+        )
+        store.record_event(
+            connection,
+            run_id,
+            "model.message",
+            {
+                "inference_id": "token-call",
+                "usage": {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5},
+            },
+        )
+        connection.execute(
+            "INSERT INTO messages(id,session_id,run_id,sequence,role,content,created_at) "
+            "VALUES('prune-token-known:1','prune-token-known',?,1,'assistant','answer',?)",
+            (run_id, old),
+        )
+        connection.execute(
+            "INSERT INTO messages(id,session_id,sequence,role,content,created_at) "
+            "VALUES('prune-token-unknown:1','prune-token-unknown',1,'user','imported',?)",
+            (now,),
+        )
+        connection.execute(
+            "INSERT INTO messages(id,session_id,run_id,sequence,role,content,created_at) "
+            "VALUES('prune-token-broken-link:1','prune-token-broken-link',?,1,'assistant','answer',?)",
+            (run_id, now),
+        )
+
+    unmeasured_run = store.create_run(
+        objective="Persist unmeasured session usage",
+        acceptance_criteria=[],
+        workspace=None,
+        mode="observe",
+        model="qwen/qwen3.5-9b",
+    )
+    unmeasured_run_id = str(unmeasured_run["id"])
+    malformed_run = store.create_run(
+        objective="Persist malformed session usage",
+        acceptance_criteria=[],
+        workspace=None,
+        mode="observe",
+        model="qwen/qwen3.5-9b",
+    )
+    malformed_run_id = str(malformed_run["id"])
+    with store.connection() as connection:
+        for session_id, linked_run_id in (
+            ("prune-token-unmeasured", unmeasured_run_id),
+            ("prune-token-malformed", malformed_run_id),
+        ):
+            connection.execute("UPDATE runs SET state='completed' WHERE id=?", (linked_run_id,))
+            queued_row = connection.execute(
+                "SELECT payload FROM run_events WHERE run_id=? AND event_type='run.queued'",
+                (linked_run_id,),
+            ).fetchone()
+            assert queued_row is not None
+            queued_payload = json.loads(str(queued_row["payload"]))
+            queued_payload["hermes_session_id"] = session_id
+            connection.execute(
+                "UPDATE run_events SET payload=? WHERE run_id=? AND event_type='run.queued'",
+                (json.dumps(queued_payload), linked_run_id),
+            )
+            connection.execute(
+                "INSERT INTO messages(id,session_id,run_id,sequence,role,content,created_at) "
+                "VALUES(?,?,?,1,'assistant','answer',?)",
+                (f"{session_id}:1", session_id, linked_run_id, now),
+            )
+        store.record_event(
+            connection,
+            unmeasured_run_id,
+            "model.inference.started",
+            {"inference_id": "unmeasured-call"},
+        )
+        connection.execute(
+            "INSERT INTO run_events(run_id,sequence,event_type,payload,created_at) "
+            "VALUES(?,(SELECT MAX(sequence)+1 FROM run_events WHERE run_id=?),'model.message','[]',?)",
+            (malformed_run_id, malformed_run_id, now),
+        )
+
+    with TestClient(app) as client:
+        path = "/api/sessions/prune"
+        at_least_five = client.post(
+            path,
+            headers=HEADERS,
+            json={"min_tokens": 5, "dry_run": True},
+        )
+        assert at_least_five.status_code == 200, at_least_five.text
+        assert [row["id"] for row in at_least_five.json()["sessions"]] == ["prune-token-known"]
+
+        at_most_four = client.post(
+            path,
+            headers=HEADERS,
+            json={"max_tokens": 4, "dry_run": True},
+        )
+        assert at_most_four.status_code == 200, at_most_four.text
+        assert [row["id"] for row in at_most_four.json()["sessions"]] == ["prune-token-empty"]
+
+        explicit_age = client.post(
+            path,
+            headers=HEADERS,
+            json={"min_tokens": 5, "older_than_days": 90, "dry_run": True},
+        )
+        assert explicit_age.status_code == 200, explicit_age.text
+        assert [row["id"] for row in explicit_age.json()["sessions"]] == ["prune-token-known"]
+        assert (
+            client.post(
+                path,
+                headers=HEADERS,
+                json={"min_tokens": 6, "max_tokens": 5, "dry_run": True},
+            ).status_code
+            == 422
+        )
+
+
 def test_hermes_session_prune_filters_by_workspace_path_boundary(
     workspace_tmp_path: Path,
 ) -> None:

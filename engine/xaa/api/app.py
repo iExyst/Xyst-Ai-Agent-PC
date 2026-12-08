@@ -439,6 +439,8 @@ class HermesSessionPruneRequest(BaseModel):
     end_reason: StrictStr | None = Field(default=None, min_length=1, max_length=160)
     min_messages: StrictInt | None = Field(default=None, ge=0, le=500_000)
     max_messages: StrictInt | None = Field(default=None, ge=0, le=500_000)
+    min_tokens: StrictInt | None = Field(default=None, ge=0, le=100_000_000)
+    max_tokens: StrictInt | None = Field(default=None, ge=0, le=100_000_000)
     min_tool_calls: StrictInt | None = Field(default=None, ge=0, le=500_000)
     max_tool_calls: StrictInt | None = Field(default=None, ge=0, le=500_000)
     include_archived: StrictBool = False
@@ -469,6 +471,12 @@ class HermesSessionPruneRequest(BaseModel):
             and self.min_tool_calls > self.max_tool_calls
         ):
             raise ValueError("min_tool_calls must not exceed max_tool_calls.")
+        if (
+            self.min_tokens is not None
+            and self.max_tokens is not None
+            and self.min_tokens > self.max_tokens
+        ):
+            raise ValueError("min_tokens must not exceed max_tokens.")
         return self
 
 
@@ -12313,6 +12321,8 @@ def create_app(
             "end_reason",
             "min_messages",
             "max_messages",
+            "min_tokens",
+            "max_tokens",
             "min_tool_calls",
             "max_tool_calls",
         )
@@ -12342,6 +12352,8 @@ def create_app(
                 end_reason=payload.end_reason,
                 min_messages=payload.min_messages,
                 max_messages=payload.max_messages,
+                min_tokens=payload.min_tokens,
+                max_tokens=payload.max_tokens,
                 min_tool_calls=payload.min_tool_calls,
                 max_tool_calls=payload.max_tool_calls,
                 include_archived=payload.include_archived,

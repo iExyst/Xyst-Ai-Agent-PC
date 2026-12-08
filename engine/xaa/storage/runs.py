@@ -4059,10 +4059,11 @@ class RunStore:
         return messages
 
     def token_usage(self, run_id: str) -> dict[str, int]:
-        return self._token_usage(self.list_events(run_id))
+        return self.token_usage_from_events(self.list_events(run_id))
 
     @staticmethod
-    def _token_usage(events: list[dict[str, Any]]) -> dict[str, int]:
+    def token_usage_from_events(events: list[dict[str, Any]]) -> dict[str, int]:
+        """Aggregate measured and unmeasured inference usage from one event stream."""
         totals = {
             "prompt_tokens": 0,
             "completion_tokens": 0,
@@ -4127,7 +4128,7 @@ class RunStore:
     def usage_report(self, run_id: str) -> dict[str, int]:
         # One event snapshot keeps measured usage and holds consistent across release.
         events = self.list_events(run_id)
-        measured = self._token_usage(events)
+        measured = self.token_usage_from_events(events)
         answered = {
             event["payload"].get("inference_id")
             for event in events

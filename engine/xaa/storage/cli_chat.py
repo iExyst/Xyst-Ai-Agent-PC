@@ -22,6 +22,7 @@ _MAX_CONTEXT_BYTES = 96 * 1024
 _MAX_PROTOCOL_TURN_BYTES = 48 * 1024
 _MAX_PROTOCOL_HISTORY_BYTES = 8 * 1024
 _MAX_SESSION_PRUNE_MATCHES = 5_000
+_MAX_SESSION_PRUNE_RUNS = 20_000
 
 
 class ChatSessionActiveError(ValueError):
@@ -1764,6 +1765,8 @@ class CLIChatStore:
         end_reason: str | None,
         min_messages: int | None,
         max_messages: int | None,
+        min_tokens: int | None,
+        max_tokens: int | None,
         min_tool_calls: int | None,
         max_tool_calls: int | None,
         include_archived: bool,
@@ -1798,6 +1801,101 @@ class CLIChatStore:
         with self.runs.connection() as connection:
             if not dry_run:
                 connection.execute("BEGIN IMMEDIATE")
+            token_counts: dict[str, int] = {}
+            unknown_token_usage_sessions: set[str] = set()
+            if min_tokens is not None or max_tokens is not None:
+                local_session_ids = {
+                    str(item["id"])
+                    for item in connection.execute(
+                        "SELECT id FROM sessions WHERE channel='cli' AND account_id='local-user'"
+                    )
+                }
+                message_run_sessions: dict[str, set[str]] = {}
+                linked_message_rows = connection.execute(
+                    "SELECT m.session_id,m.run_id FROM messages AS m "
+                    "JOIN sessions AS s ON s.id=m.session_id "
+                    "WHERE s.channel='cli' AND s.account_id='local-user' "
+                    "UNION ALL "
+                    "SELECT a.session_id,a.run_id FROM session_message_archive AS a "
+                    "JOIN sessions AS s ON s.id=a.session_id "
+                    "WHERE s.channel='cli' AND s.account_id='local-user'"
+                )
+                for linked_row in linked_message_rows:
+                    session_id = str(linked_row["session_id"])
+                    run_id_value = linked_row["run_id"]
+                    if not isinstance(run_id_value, str):
+                        unknown_token_usage_sessions.add(session_id)
+                        continue
+                    message_run_sessions.setdefault(run_id_value, set()).add(session_id)
+                token_run_sessions: dict[str, set[str]] = {}
+                queued_rows = connection.execute(
+                    "SELECT run_id,payload FROM run_events WHERE event_type='run.queued'"
+                )
+                for queued_row in queued_rows:
+                    run_id = str(queued_row["run_id"])
+                    try:
+                        queued_payload: Any = json.loads(str(queued_row["payload"]))
+                    except (TypeError, ValueError):
+                        unknown_token_usage_sessions.update(message_run_sessions.get(run_id, set()))
+                        continue
+                    if not isinstance(queued_payload, dict):
+                        unknown_token_usage_sessions.update(message_run_sessions.get(run_id, set()))
+                        continue
+                    session_id = cast(dict[str, Any], queued_payload).get("hermes_session_id")
+                    if isinstance(session_id, str) and session_id in local_session_ids:
+                        token_run_sessions.setdefault(run_id, set()).add(session_id)
+                for run_id, session_ids in message_run_sessions.items():
+                    unknown_token_usage_sessions.update(
+                        session_ids - token_run_sessions.get(run_id, set())
+                    )
+                token_run_ids = sorted(token_run_sessions)
+                if len(token_run_ids) > _MAX_SESSION_PRUNE_RUNS:
+                    raise ValueError("Token-filter scan exceeds the 20,000-run safety limit.")
+                events_by_run: dict[str, list[dict[str, Any]]] = {}
+                malformed_runs: set[str] = set()
+                for start in range(0, len(token_run_ids), 400):
+                    batch = token_run_ids[start : start + 400]
+                    placeholders = ",".join("?" for _ in batch)
+                    event_rows = connection.execute(
+                        "SELECT run_id,sequence,event_type,payload,created_at FROM run_events "
+                        f"WHERE run_id IN ({placeholders}) ORDER BY run_id,sequence",
+                        batch,
+                    )
+                    for event_row in event_rows:
+                        run_id = str(event_row["run_id"])
+                        try:
+                            payload: Any = json.loads(str(event_row["payload"]))
+                        except (TypeError, ValueError):
+                            malformed_runs.add(run_id)
+                            continue
+                        if not isinstance(payload, dict):
+                            malformed_runs.add(run_id)
+                            continue
+                        events_by_run.setdefault(run_id, []).append(
+                            {
+                                "sequence": int(event_row["sequence"]),
+                                "event_type": str(event_row["event_type"]),
+                                "payload": cast(dict[str, Any], payload),
+                                "created_at": str(event_row["created_at"]),
+                            }
+                        )
+                for run_id, session_ids in token_run_sessions.items():
+                    events = events_by_run.get(run_id)
+                    if not events or run_id in malformed_runs:
+                        unknown_token_usage_sessions.update(session_ids)
+                        continue
+                    try:
+                        usage = self.runs.token_usage_from_events(events)
+                    except (KeyError, TypeError, ValueError):
+                        unknown_token_usage_sessions.update(session_ids)
+                        continue
+                    if usage["unmeasured_calls"]:
+                        unknown_token_usage_sessions.update(session_ids)
+                        continue
+                    for session_id in session_ids:
+                        token_counts[session_id] = (
+                            token_counts.get(session_id, 0) + usage["total_tokens"]
+                        )
             tool_call_counts: dict[str, int] = {}
             unknown_tool_call_counts: set[str] = set()
             if min_tool_calls is not None or max_tool_calls is not None:
@@ -1910,6 +2008,14 @@ class CLIChatStore:
                 if max_messages is not None and message_count > max_messages:
                     continue
                 session_id = str(row["id"])
+                if min_tokens is not None or max_tokens is not None:
+                    if session_id in unknown_token_usage_sessions:
+                        continue
+                    token_count = token_counts.get(session_id, 0)
+                    if min_tokens is not None and token_count < min_tokens:
+                        continue
+                    if max_tokens is not None and token_count > max_tokens:
+                        continue
                 if user_id is not None and str(row["account_id"]) != user_id:
                     continue
                 if chat_id is not None and session_id != chat_id:
