@@ -3992,6 +3992,70 @@ def test_hermes_session_tool_call_history_is_bounded_and_excludes_internal_tools
         )
 
 
+def test_hermes_session_export_can_include_compression_ancestors(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-hermes-session-export-lineage.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    with TestClient(app) as client:
+        with store.connection() as connection:
+            for session_id, parent_id, created, ended, reason in (
+                (
+                    "export-root",
+                    None,
+                    "2026-12-06T11:00:00+00:00",
+                    "2026-12-06T11:59:00+00:00",
+                    "compression",
+                ),
+                ("export-tip", "export-root", "2026-12-06T12:00:00+00:00", None, None),
+            ):
+                connection.execute(
+                    "INSERT INTO sessions(id,parent_session_id,channel,account_id,title,created_at,"
+                    "updated_at,ended_at,end_reason) VALUES(?,?,'cli','local-user',?,?,?,?,?)",
+                    (session_id, parent_id, session_id, created, created, ended, reason),
+                )
+                connection.execute(
+                    "INSERT INTO cli_chat_config(session_id,model,workspace,mode) "
+                    "VALUES(?, 'fixture/model', NULL, 'observe')",
+                    (session_id,),
+                )
+            for session_id, message_id, content, timestamp in (
+                (
+                    "export-root",
+                    "export-root-prompt",
+                    "prompt before compression",
+                    "2026-12-06T11:30:00+00:00",
+                ),
+                (
+                    "export-tip",
+                    "export-tip-prompt",
+                    "prompt after compression",
+                    "2026-12-06T12:01:00+00:00",
+                ),
+            ):
+                connection.execute(
+                    "INSERT INTO messages(id,session_id,sequence,role,content,created_at) "
+                    "VALUES(?,?,1,'user',?,?)",
+                    (message_id, session_id, content, timestamp),
+                )
+
+        export_path = "/api/sessions/export-tip/export"
+        default_export = client.get(export_path, headers=HEADERS)
+        assert default_export.status_code == 200
+        assert [message["content"] for message in default_export.json()["messages"]] == [
+            "prompt after compression"
+        ]
+        lineage_export = client.get(f"{export_path}?include_ancestors=true", headers=HEADERS)
+        assert lineage_export.status_code == 200
+        assert [
+            (message["session_id"], message["content"])
+            for message in lineage_export.json()["messages"]
+        ] == [
+            ("export-root", "prompt before compression"),
+            ("export-tip", "prompt after compression"),
+        ]
+
+
 def test_hermes_session_export_includes_saved_tool_protocol_messages(
     workspace_tmp_path: Path,
 ) -> None:

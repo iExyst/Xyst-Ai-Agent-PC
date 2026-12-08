@@ -12812,6 +12812,7 @@ def create_app(
     @app.get("/api/sessions/{session_id}/export")
     async def export_hermes_session(
         session_id: str,
+        include_ancestors: bool = Query(default=False),
         _: None = Depends(authenticate),
     ) -> StreamingResponse:
         try:
@@ -12826,7 +12827,9 @@ def create_app(
             yield json.dumps(summary, ensure_ascii=False, separators=(",", ":"))[:-1]
             yield ',"messages":['
             first = True
-            for message in cli_chat_store.iter_session_export_messages(session_id):
+            for message in cli_chat_store.iter_session_export_messages(
+                session_id, include_ancestors=include_ancestors
+            ):
                 if not first:
                     yield ","
                 yield json.dumps(message, ensure_ascii=False, separators=(",", ":"))

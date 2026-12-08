@@ -2262,7 +2262,7 @@ The pinned sessions router exposes `POST /api/sessions/prune` ([source](https://
 
 ## Preserve structured Hermes transcripts across fork and export (2026-12-07)
 
-The preceding tool-transcript slice persisted/replayed ordered public assistant tool calls and results for local session chat. This follow-up copies `messages.protocol_data` when forking either CLI or ACP sessions and emits saved assistant/tool protocol messages in native session exports, preserving call/result order and IDs. Corrupt or malformed entries are skipped. API-server and CLI-chat suites pass locally (**112 tests**). Exact-head full gate [47829115762](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47829115762) passed installer, migration, WSL, and Docker checks, but Windows tests had two failures; the fork/export follow-up awaits passing exact-head source acceptance. Hermes compacted-history archives and ancestor pagination remain unsupported, so the session transcript capability remains partial.
+The local session export retains ordered public assistant tool calls and results; malformed saved protocol rows are skipped. Opt-in `include_ancestors=true` now also streams eligible compression ancestors before the requested session, while the default export remains unchanged. The full API-server suite passes locally (**108 tests**); exact-head hosted acceptance is pending. Hermes synthetic compression summaries and cross-profile export remain unsupported.
 
 ## Correct session replay and recovery retry boundaries (2026-12-07)
 

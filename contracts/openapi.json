@@ -13583,6 +13583,16 @@
               "title": "Session Id",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "include_ancestors",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Ancestors",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {

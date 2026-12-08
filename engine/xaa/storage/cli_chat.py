@@ -1180,7 +1180,9 @@ class CLIChatStore:
             projection["protocol_truncated"] = True
         return projection
 
-    def iter_session_export_messages(self, session_id: str) -> Iterator[dict[str, Any]]:
+    def iter_session_export_messages(
+        self, session_id: str, *, include_ancestors: bool = False
+    ) -> Iterator[dict[str, Any]]:
         """Yield an owned text transcript in bounded batches for JSON export."""
         self.validate_id(session_id)
         with self.runs.connection() as connection:
@@ -1191,14 +1193,38 @@ class CLIChatStore:
             ).fetchone()
             if exists is None:
                 return
-            cursor = connection.execute(
-                "SELECT id,session_id,role,content,created_at,protocol_data,compacted FROM ("
-                "SELECT id,session_id,role,content,created_at,protocol_data,sequence,"
-                "1 AS compacted FROM session_message_archive WHERE session_id=? UNION ALL "
-                "SELECT id,session_id,role,content,created_at,protocol_data,sequence,"
-                "0 AS compacted FROM messages WHERE session_id=? ) ORDER BY sequence",
-                (session_id, session_id),
-            )
+            if include_ancestors:
+                lineage = self._compression_lineage_ids(connection, session_id)
+                if lineage is None:
+                    return
+                placeholders = ",".join("?" for _ in lineage)
+                lineage_order = (
+                    "CASE session_id "
+                    + " ".join(f"WHEN ? THEN {index}" for index, _ in enumerate(lineage))
+                    + " END"
+                )
+                cursor = connection.execute(
+                    "SELECT id,session_id,role,content,created_at,protocol_data,compacted FROM ("
+                    "SELECT id,session_id,role,content,created_at,protocol_data,sequence,"
+                    "1 AS compacted FROM session_message_archive WHERE session_id IN ("
+                    + placeholders
+                    + ") UNION ALL SELECT id,session_id,role,content,created_at,protocol_data,"
+                    "sequence,0 AS compacted FROM messages WHERE session_id IN ("
+                    + placeholders
+                    + ")) ORDER BY "
+                    + lineage_order
+                    + ",sequence",
+                    (*lineage, *lineage, *lineage),
+                )
+            else:
+                cursor = connection.execute(
+                    "SELECT id,session_id,role,content,created_at,protocol_data,compacted FROM ("
+                    "SELECT id,session_id,role,content,created_at,protocol_data,sequence,"
+                    "1 AS compacted FROM session_message_archive WHERE session_id=? UNION ALL "
+                    "SELECT id,session_id,role,content,created_at,protocol_data,sequence,"
+                    "0 AS compacted FROM messages WHERE session_id=? ) ORDER BY sequence",
+                    (session_id, session_id),
+                )
             while rows := cursor.fetchmany(500):
                 for row in rows:
                     protocol: Any = None

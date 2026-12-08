@@ -8933,7 +8933,9 @@ export interface operations {
     };
     export_hermes_session_api_sessions__session_id__export_get: {
         parameters: {
-            query?: never;
+            query?: {
+                include_ancestors?: boolean;
+            };
             header?: never;
             path: {
                 session_id: string;
