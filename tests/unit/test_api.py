@@ -2510,24 +2510,9 @@ def test_durable_event_stream_delivers_tool_activity_before_run_finishes(workspa
         assert lease is not None
         store.transition(run_id, RunState.PLANNING, owner=lease)
         store.transition(run_id, RunState.RUNNING, owner=lease)
-        store.append_worker_event(
-            run_id,
-            lease,
-            "tool.intended",
-            {"call_id": "fixture-command", "tool_name": "workspace.run_command"},
-        )
-        store.append_worker_event(
-            run_id,
-            lease,
-            "execution.output.delta",
-            {
-                "call_id": "fixture-command",
-                "stream": "stdout",
-                "chunk_b64": base64.b64encode(b"fixture output").decode("ascii"),
-            },
-        )
 
         observed: list[dict[str, Any]] = []
+        tool_events_added = False
         with client.stream("GET", f"/runs/{run_id}/events/stream", headers=headers) as response:
             assert response.status_code == 200
             assert response.headers["content-type"].startswith("text/event-stream")
@@ -2536,9 +2521,32 @@ def test_durable_event_stream_delivers_tool_activity_before_run_finishes(workspa
                     continue
                 event = json.loads(line.removeprefix("data: "))
                 observed.append(event)
+                if (
+                    not tool_events_added
+                    and event["event_type"] == "run.state_changed"
+                    and event["payload"].get("to") == RunState.RUNNING.value
+                ):
+                    tool_events_added = True
+                    store.append_worker_event(
+                        run_id,
+                        lease,
+                        "tool.intended",
+                        {"call_id": "fixture-command", "tool_name": "workspace.run_command"},
+                    )
+                    store.append_worker_event(
+                        run_id,
+                        lease,
+                        "execution.output.delta",
+                        {
+                            "call_id": "fixture-command",
+                            "stream": "stdout",
+                            "chunk_b64": base64.b64encode(b"fixture output").decode("ascii"),
+                        },
+                    )
                 if event["event_type"] == "execution.output.delta":
                     break
 
+        assert tool_events_added
         assert [event["event_type"] for event in observed[-2:]] == [
             "tool.intended",
             "execution.output.delta",
