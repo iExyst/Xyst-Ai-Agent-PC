@@ -5127,6 +5127,8 @@ export interface components {
              * @default 90
              */
             older_than_days: number | null;
+            /** Provider */
+            provider?: string | null;
             /** Source */
             source?: "xaa" | null;
             /** Started After */

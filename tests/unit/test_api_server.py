@@ -4823,6 +4823,55 @@ def test_hermes_session_prune_filters_by_model_and_start_window(
         )
 
 
+def test_hermes_session_prune_filters_by_provider(workspace_tmp_path: Path) -> None:
+    store = RunStore(workspace_tmp_path / "session-prune-provider.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    now = datetime.now(UTC).isoformat()
+    old = (datetime.now(UTC) - timedelta(days=120)).isoformat()
+    models = (
+        ("prune-lm-studio", "qwen/qwen3.5-9b", now),
+        ("prune-lm-studio-old", "qwen/qwen3.5-9b", old),
+        ("prune-openai-compatible", "openai-compatible::gpt-4o-mini", now),
+        ("prune-profile-one", "openai-compatible-profile::profile-one::gpt-4o-mini", now),
+        ("prune-profile-two", "openai-compatible-profile::profile-two::gpt-4o-mini", now),
+        ("prune-unknown-namespace", "unsupported::model", now),
+    )
+    with store.connection() as connection:
+        for session_id, model, created_at in models:
+            connection.execute(
+                "INSERT INTO sessions(id,channel,account_id,title,created_at,updated_at,ended_at) "
+                "VALUES(?,'cli','local-user',?,?,?,?)",
+                (session_id, session_id, created_at, created_at, created_at),
+            )
+            connection.execute(
+                "INSERT INTO cli_chat_config(session_id,model,workspace,mode) "
+                "VALUES(?,?,NULL,'observe')",
+                (session_id, model),
+            )
+
+    with TestClient(app) as client:
+        path = "/api/sessions/prune"
+        for provider, expected in (
+            ("LM-STUDIO", {"prune-lm-studio", "prune-lm-studio-old"}),
+            ("openai-compatible", {"prune-openai-compatible"}),
+            ("profile-one", {"prune-profile-one"}),
+        ):
+            response = client.post(
+                path,
+                headers=HEADERS,
+                json={"provider": provider, "dry_run": True},
+            )
+            assert response.status_code == 200, response.text
+            assert {row["id"] for row in response.json()["sessions"]} == expected
+        unsupported = client.post(
+            path,
+            headers=HEADERS,
+            json={"provider": "unsupported", "dry_run": True},
+        )
+        assert unsupported.status_code == 200, unsupported.text
+        assert unsupported.json()["matched"] == 0
+
+
 def test_hermes_session_prune_filters_by_workspace_path_boundary(
     workspace_tmp_path: Path,
 ) -> None:

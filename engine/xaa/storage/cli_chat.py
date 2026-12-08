@@ -1755,6 +1755,7 @@ class CLIChatStore:
         started_before: str | None,
         started_after: str | None,
         cwd_prefix: str | None,
+        provider: str | None,
         model_like: str | None,
         title_like: str | None,
         end_reason: str | None,
@@ -1859,6 +1860,22 @@ class CLIChatStore:
                     continue
                 title = str(row["title"] or row["id"])
                 model = str(row["model"])
+                if provider is not None:
+                    if model.startswith("openai-compatible-profile::"):
+                        profile_and_model = model.removeprefix("openai-compatible-profile::")
+                        model_provider, separator, raw_model = profile_and_model.partition("::")
+                        if not separator or not model_provider or not raw_model:
+                            continue
+                    elif model.startswith("openai-compatible::"):
+                        if not model.removeprefix("openai-compatible::"):
+                            continue
+                        model_provider = "openai-compatible"
+                    elif "::" in model:
+                        continue
+                    else:
+                        model_provider = "lm-studio"
+                    if model_provider.casefold() != provider.casefold():
+                        continue
                 workspace = row["workspace"]
                 reason = row["end_reason"]
                 message_count = int(row["message_count"])

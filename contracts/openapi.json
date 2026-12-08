@@ -3707,6 +3707,19 @@
             "default": 90.0,
             "title": "Older Than Days"
           },
+          "provider": {
+            "anyOf": [
+              {
+                "maxLength": 160,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
           "source": {
             "anyOf": [
               {
