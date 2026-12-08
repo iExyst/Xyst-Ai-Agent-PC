@@ -12755,11 +12755,17 @@ def create_app(
         session_id: str,
         limit: int = Query(default=500, ge=1, le=500),
         after_row_id: int = Query(default=0, ge=0),
+        include_ancestors: bool = Query(default=False),
+        after_session_id: str | None = Query(default=None, max_length=64),
         _: None = Depends(authenticate),
     ) -> dict[str, Any]:
         try:
             timeline = cli_chat_store.get_session_timeline(
-                session_id, limit=limit, after_row_id=after_row_id
+                session_id,
+                limit=limit,
+                after_row_id=after_row_id,
+                include_ancestors=include_ancestors,
+                after_session_id=after_session_id,
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -12775,6 +12781,9 @@ def create_app(
         limit: int = Query(default=120, ge=1, le=120),
         _: None = Depends(authenticate),
     ) -> dict[str, Any]:
+        source_session_id = request.query_params.get("source_session_id")
+        if source_session_id is not None and len(source_session_id) > 64:
+            raise HTTPException(status_code=422, detail="Invalid source_session_id.")
         raw_include_protocol = request.query_params.get("include_protocol", "false")
         if raw_include_protocol not in {"true", "false"}:
             raise HTTPException(
@@ -12788,7 +12797,11 @@ def create_app(
             )
         try:
             page = cli_chat_store.get_session_messages_around(
-                session_id, row_id=row_id, limit=limit, include_protocol=include_protocol
+                session_id,
+                row_id=row_id,
+                limit=limit,
+                include_protocol=include_protocol,
+                source_session_id=source_session_id,
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc

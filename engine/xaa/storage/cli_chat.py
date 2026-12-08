@@ -890,12 +890,58 @@ class CLIChatStore:
             "pagination": {"limit": limit, "offset": offset, "total": total},
         }
 
+    def _compression_lineage_ids(self, connection: Any, session_id: str) -> list[str] | None:
+        """Resolve a local session's chronological compression lineage."""
+        current = connection.execute(
+            "SELECT s.id,s.parent_session_id,s.created_at FROM sessions AS s "
+            "JOIN cli_chat_config AS c ON c.session_id=s.id "
+            "WHERE s.id=? AND s.channel='cli' AND s.account_id='local-user'",
+            (session_id,),
+        ).fetchone()
+        if current is None:
+            return None
+        lineage = [session_id]
+        visited = {session_id}
+        while current["parent_session_id"] is not None and len(lineage) < 64:
+            parent_id = str(current["parent_session_id"])
+            if parent_id in visited:
+                break
+            parent = connection.execute(
+                "SELECT s.id,s.ended_at,s.end_reason FROM sessions AS s "
+                "JOIN cli_chat_config AS c ON c.session_id=s.id "
+                "WHERE s.id=? AND s.channel='cli' AND s.account_id='local-user'",
+                (parent_id,),
+            ).fetchone()
+            if (
+                parent is None
+                or parent["end_reason"] != "compression"
+                or not isinstance(parent["ended_at"], str)
+                or not isinstance(current["created_at"], str)
+                or not _compression_edge_precedes_parent_end(
+                    parent["ended_at"], current["created_at"]
+                )
+            ):
+                break
+            visited.add(parent_id)
+            lineage.append(parent_id)
+            current = connection.execute(
+                "SELECT s.id,s.parent_session_id,s.created_at FROM sessions AS s "
+                "JOIN cli_chat_config AS c ON c.session_id=s.id "
+                "WHERE s.id=? AND s.channel='cli' AND s.account_id='local-user'",
+                (parent_id,),
+            ).fetchone()
+            if current is None:
+                break
+        return list(reversed(lineage))
+
     def get_session_timeline(
         self,
         session_id: str,
         *,
         limit: int,
         after_row_id: int,
+        include_ancestors: bool = False,
+        after_session_id: str | None = None,
     ) -> dict[str, Any] | None:
         """Return bounded user-message previews for a locally owned chat session.
 
@@ -903,6 +949,8 @@ class CLIChatStore:
         messages; each non-empty user message is one timeline entry.
         """
         self.validate_id(session_id)
+        if after_session_id is not None:
+            self.validate_id(after_session_id)
         if not 1 <= limit <= 500 or after_row_id < 0:
             raise ValueError("Timeline limit must be 1–500 and cursor non-negative.")
         with self.runs.connection() as connection:
@@ -913,6 +961,68 @@ class CLIChatStore:
             ).fetchone()
             if owned is None:
                 return None
+            if include_ancestors:
+                lineage = self._compression_lineage_ids(connection, session_id)
+                if lineage is None:
+                    return None
+                cursor_session_id = after_session_id or lineage[0]
+                if cursor_session_id not in lineage:
+                    raise ValueError("Timeline cursor session is outside the compression lineage.")
+                lineage_slots = " ".join(f"WHEN ? THEN {index}" for index, _ in enumerate(lineage))
+                placeholders = ",".join("?" for _ in lineage)
+                ranked = (
+                    "WITH prompts AS ("
+                    "SELECT session_id,sequence,substr(content,1,500) AS preview,created_at "
+                    "FROM session_message_archive WHERE session_id IN ("
+                    + placeholders
+                    + ") AND role='user' AND trim(content)<>'' UNION ALL "
+                    "SELECT session_id,sequence,substr(content,1,500) AS preview,created_at "
+                    "FROM messages WHERE session_id IN ("
+                    + placeholders
+                    + ") AND role='user' AND trim(content)<>''), ranked AS ("
+                    "SELECT *,CASE session_id "
+                    + lineage_slots
+                    + " END AS lineage_order FROM prompts) "
+                )
+                lineage_parameters = (*lineage, *lineage, *lineage)
+                total = int(
+                    connection.execute(
+                        ranked + "SELECT COUNT(*) FROM ranked", lineage_parameters
+                    ).fetchone()[0]
+                )
+                cursor_index = lineage.index(cursor_session_id)
+                rows = connection.execute(
+                    ranked + "SELECT session_id,sequence,preview,created_at FROM ranked "
+                    "WHERE lineage_order>? OR (lineage_order=? AND sequence>?) "
+                    "ORDER BY lineage_order,sequence LIMIT ?",
+                    (*lineage_parameters, cursor_index, cursor_index, after_row_id, limit + 1),
+                ).fetchall()
+                has_more = len(rows) > limit
+                page = rows[:limit]
+                return {
+                    "entries": [
+                        {
+                            "row_id": int(row["sequence"]),
+                            "preview": str(row["preview"] or ""),
+                            "timestamp": row["created_at"],
+                            "source_session_id": str(row["session_id"]),
+                        }
+                        for row in page
+                    ],
+                    "pagination": {
+                        "limit": limit,
+                        "after_row_id": after_row_id,
+                        "after_session_id": cursor_session_id,
+                        "returned": len(page),
+                        "total": total,
+                        "has_more": has_more,
+                        "next_cursor": int(page[-1]["sequence"]) if has_more and page else None,
+                        "next_cursor_session_id": (
+                            str(page[-1]["session_id"]) if has_more and page else None
+                        ),
+                        "include_ancestors": True,
+                    },
+                }
             total = int(
                 connection.execute(
                     "SELECT COUNT(*) FROM ("
@@ -961,11 +1071,15 @@ class CLIChatStore:
         row_id: int,
         limit: int,
         include_protocol: bool = False,
+        source_session_id: str | None = None,
     ) -> dict[str, Any] | None:
         """Read a bounded transcript page starting at a saved user-message cursor."""
         self.validate_id(session_id)
+        if source_session_id is not None:
+            self.validate_id(source_session_id)
         if row_id < 1 or not 1 <= limit <= 120:
             raise ValueError("Timeline jump row_id must be positive and limit must be 1–120.")
+        anchor_session_id = source_session_id or session_id
         with self.runs.connection() as connection:
             owned = connection.execute(
                 "SELECT 1 FROM sessions AS s JOIN cli_chat_config AS c ON c.session_id=s.id "
@@ -974,12 +1088,15 @@ class CLIChatStore:
             ).fetchone()
             if owned is None:
                 return None
+            lineage = self._compression_lineage_ids(connection, session_id)
+            if lineage is None or anchor_session_id not in lineage:
+                return None
             anchor = connection.execute(
                 "SELECT 1 FROM ("
                 "SELECT sequence,role FROM session_message_archive WHERE session_id=? UNION ALL "
                 "SELECT sequence,role FROM messages WHERE session_id=? ) "
                 "WHERE sequence=? AND role='user'",
-                (session_id, session_id, row_id),
+                (anchor_session_id, anchor_session_id, row_id),
             ).fetchone()
             if anchor is None:
                 return None
@@ -988,7 +1105,7 @@ class CLIChatStore:
                     "SELECT SUM(n) FROM ("
                     "SELECT COUNT(*) AS n FROM session_message_archive WHERE session_id=? UNION ALL "
                     "SELECT COUNT(*) AS n FROM messages WHERE session_id=? )",
-                    (session_id, session_id),
+                    (anchor_session_id, anchor_session_id),
                 ).fetchone()[0]
             )
             offset = int(
@@ -996,7 +1113,7 @@ class CLIChatStore:
                     "SELECT COUNT(*) FROM ("
                     "SELECT sequence FROM session_message_archive WHERE session_id=? UNION ALL "
                     "SELECT sequence FROM messages WHERE session_id=? ) WHERE sequence<?",
-                    (session_id, session_id, row_id),
+                    (anchor_session_id, anchor_session_id, row_id),
                 ).fetchone()[0]
             )
             rows = connection.execute(
@@ -1005,7 +1122,7 @@ class CLIChatStore:
                 "FROM session_message_archive WHERE session_id=? UNION ALL "
                 "SELECT id,session_id,role,content,created_at,sequence,protocol_data,0 AS compacted "
                 "FROM messages WHERE session_id=? ) WHERE sequence>=? ORDER BY sequence LIMIT ?",
-                (session_id, session_id, row_id, limit),
+                (anchor_session_id, anchor_session_id, row_id, limit),
             ).fetchall()
         messages = [
             {

@@ -3530,6 +3530,73 @@ def test_hermes_session_message_history_is_bounded_and_paginated(workspace_tmp_p
         assert client.get(f"{path}?include_compacted=yes", headers=HEADERS).status_code == 400
 
 
+def test_hermes_timeline_can_page_and_jump_across_compression_lineage(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-hermes-timeline-lineage.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    with TestClient(app) as client:
+        with store.connection() as connection:
+            for session_id, parent_id, created, ended, reason in (
+                (
+                    "timeline-root",
+                    None,
+                    "2026-12-06T11:00:00+00:00",
+                    "2026-12-06T11:59:00+00:00",
+                    "compression",
+                ),
+                ("timeline-tip", "timeline-root", "2026-12-06T12:00:00+00:00", None, None),
+            ):
+                connection.execute(
+                    "INSERT INTO sessions(id,parent_session_id,channel,account_id,title,created_at,"
+                    "updated_at,ended_at,end_reason) VALUES(?,?,'cli','local-user',?,?,?,?,?)",
+                    (session_id, parent_id, session_id, created, created, ended, reason),
+                )
+                connection.execute(
+                    "INSERT INTO cli_chat_config(session_id,model,workspace,mode) "
+                    "VALUES(?, 'fixture/model', NULL, 'observe')",
+                    (session_id,),
+                )
+            for session_id, message_id, content, timestamp in (
+                (
+                    "timeline-root",
+                    "timeline-root-prompt",
+                    "root prompt",
+                    "2026-12-06T11:30:00+00:00",
+                ),
+                ("timeline-tip", "timeline-tip-prompt", "tip prompt", "2026-12-06T12:01:00+00:00"),
+            ):
+                connection.execute(
+                    "INSERT INTO messages(id,session_id,sequence,role,content,created_at) "
+                    "VALUES(?,?,1,'user',?,?)",
+                    (message_id, session_id, content, timestamp),
+                )
+
+        timeline = "/api/sessions/timeline-tip/timeline"
+        first = client.get(f"{timeline}?include_ancestors=true&limit=1", headers=HEADERS)
+        assert first.status_code == 200
+        assert first.json()["entries"][0]["source_session_id"] == "timeline-root"
+        assert first.json()["pagination"]["next_cursor_session_id"] == "timeline-root"
+        second = client.get(
+            f"{timeline}?include_ancestors=true&limit=1&after_row_id=1&after_session_id=timeline-root",
+            headers=HEADERS,
+        )
+        assert second.status_code == 200
+        assert second.json()["entries"][0]["preview"] == "tip prompt"
+        assert second.json()["pagination"]["has_more"] is False
+        around = client.get(
+            "/api/sessions/timeline-tip/messages/around?row_id=1&source_session_id=timeline-root",
+            headers=HEADERS,
+        )
+        assert around.status_code == 200
+        assert around.json()["messages"][0]["content"] == "root prompt"
+        invalid = client.get(
+            "/api/sessions/timeline-tip/messages/around?row_id=1&source_session_id=unrelated",
+            headers=HEADERS,
+        )
+        assert invalid.status_code == 404
+
+
 def test_hermes_session_fork_copies_a_local_transcript_independently(
     workspace_tmp_path: Path,
 ) -> None:
