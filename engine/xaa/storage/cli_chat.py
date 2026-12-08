@@ -2464,7 +2464,7 @@ class CLIChatStore:
                     continue
                 if started_before_timestamp is not None and started_at >= started_before_timestamp:
                     continue
-                if started_after_timestamp is not None and started_at <= started_after_timestamp:
+                if started_after_timestamp is not None and started_at < started_after_timestamp:
                     continue
                 if cutoff is not None and last_active > cutoff:
                     continue

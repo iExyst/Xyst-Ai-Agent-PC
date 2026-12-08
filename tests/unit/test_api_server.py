@@ -4965,10 +4965,12 @@ def test_hermes_session_prune_filters_by_model_and_start_window(
     now = datetime.now(UTC)
     old = (now - timedelta(days=120)).isoformat()
     recent = (now - timedelta(days=10)).isoformat()
+    boundary = (now - timedelta(days=30)).isoformat()
     with store.connection() as connection:
         for session_id, created_at, model in (
             ("prune-qwen-old", old, "qwen/qwen3.5-9b"),
             ("prune-qwen-recent", recent, "qwen/qwen3.5-9b"),
+            ("prune-qwen-boundary", boundary, "qwen/qwen3.5-9b"),
             ("prune-mistral-old", old, "mistral/small"),
         ):
             connection.execute(
@@ -5024,6 +5026,7 @@ def test_hermes_session_prune_filters_by_model_and_start_window(
         assert model_matches.status_code == 200, model_matches.text
         assert {row["id"] for row in model_matches.json()["sessions"]} == {
             "prune-qwen-old",
+            "prune-qwen-boundary",
             "prune-qwen-recent",
         }
 
@@ -5053,7 +5056,8 @@ def test_hermes_session_prune_filters_by_model_and_start_window(
         )
         assert calls_with_at_most_one.status_code == 200, calls_with_at_most_one.text
         assert [row["id"] for row in calls_with_at_most_one.json()["sessions"]] == [
-            "prune-qwen-recent"
+            "prune-qwen-boundary",
+            "prune-qwen-recent",
         ]
 
         unknown_tool_count = client.post(
@@ -5090,7 +5094,7 @@ def test_hermes_session_prune_filters_by_model_and_start_window(
         before = client.post(
             path,
             headers=HEADERS,
-            json={"started_before": (now - timedelta(days=30)).isoformat(), "dry_run": True},
+            json={"started_before": boundary, "dry_run": True},
         )
         assert before.status_code == 200, before.text
         assert {row["id"] for row in before.json()["sessions"]} == {
@@ -5101,10 +5105,13 @@ def test_hermes_session_prune_filters_by_model_and_start_window(
         after = client.post(
             path,
             headers=HEADERS,
-            json={"started_after": (now - timedelta(days=30)).isoformat(), "dry_run": True},
+            json={"started_after": boundary, "dry_run": True},
         )
         assert after.status_code == 200, after.text
-        assert [row["id"] for row in after.json()["sessions"]] == ["prune-qwen-recent"]
+        assert [row["id"] for row in after.json()["sessions"]] == [
+            "prune-qwen-boundary",
+            "prune-qwen-recent",
+        ]
         assert (
             client.post(
                 path, headers=HEADERS, json={"started_after": "not-a-date", "dry_run": True}
