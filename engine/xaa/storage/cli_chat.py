@@ -484,7 +484,7 @@ class CLIChatStore:
             return []
 
         results: list[dict[str, Any]] = []
-        seen: set[str] = set()
+        seen_lineages: set[str] = set()
         summary_columns = (
             "s.id AS session_id,s.parent_session_id,s.created_at,s.updated_at,"
             "s.ended_at,s.end_reason,s.archived,s.pinned,s.hidden,s.unread,s.title,c.model,"
@@ -496,6 +496,96 @@ class CLIChatStore:
             "ORDER BY sequence DESC LIMIT 1) AS preview "
         )
         with self.runs.connection() as connection:
+            lineage_rows = {
+                str(row["id"]): row
+                for row in connection.execute(
+                    "SELECT id,parent_session_id,created_at,ended_at,end_reason "
+                    "FROM sessions WHERE channel='cli' AND account_id='local-user'"
+                )
+            }
+            compression_parents: dict[str, str] = {}
+            compression_children: dict[str, list[str]] = {}
+            for session_id, child in lineage_rows.items():
+                parent_id = child["parent_session_id"]
+                if not isinstance(parent_id, str):
+                    continue
+                parent = lineage_rows.get(parent_id)
+                if (
+                    parent is None
+                    or parent["end_reason"] != "compression"
+                    or not isinstance(parent["ended_at"], str)
+                    or not isinstance(child["created_at"], str)
+                    or not _compression_edge_precedes_parent_end(
+                        str(parent["ended_at"]), str(child["created_at"])
+                    )
+                ):
+                    continue
+                compression_parents[session_id] = parent_id
+                compression_children.setdefault(parent_id, []).append(session_id)
+
+            for child_ids in compression_children.values():
+                child_ids.sort(
+                    key=lambda child_id: (
+                        str(lineage_rows[child_id]["created_at"]),
+                        child_id,
+                    )
+                )
+            lineage_cache: dict[str, tuple[str, str]] = {}
+
+            def compression_lineage(session_id: str) -> tuple[str, str]:
+                cached = lineage_cache.get(session_id)
+                if cached is not None:
+                    return cached
+                root_id = session_id
+                visited = {session_id}
+                current_id = session_id
+                while current_id in compression_parents and len(visited) < 64:
+                    parent_id = compression_parents[current_id]
+                    if parent_id in visited:
+                        break
+                    visited.add(parent_id)
+                    root_id = current_id = parent_id
+                tip_id = session_id
+                visited = {session_id}
+                current_id = session_id
+                while current_id in compression_children and len(visited) < 64:
+                    candidates = [
+                        child_id
+                        for child_id in compression_children[current_id]
+                        if child_id not in visited
+                    ]
+                    if not candidates:
+                        break
+                    current_id = candidates[-1]
+                    visited.add(current_id)
+                    tip_id = current_id
+                lineage_cache[session_id] = (root_id, tip_id)
+                return root_id, tip_id
+
+            def append_lineage_result(raw_item: dict[str, Any]) -> None:
+                raw_session_id = str(raw_item["session_id"])
+                root_id, tip_id = compression_lineage(raw_session_id)
+                if root_id in seen_lineages or len(results) >= limit:
+                    return
+                snippet = raw_item.get("search_snippet")
+                role = raw_item.get("search_role")
+                if tip_id != raw_session_id:
+                    tip_row = connection.execute(
+                        "SELECT "
+                        + summary_columns
+                        + "FROM sessions AS s JOIN cli_chat_config AS c ON c.session_id=s.id "
+                        "WHERE s.id=? AND s.channel='cli' AND s.account_id='local-user'",
+                        (tip_id,),
+                    ).fetchone()
+                    if tip_row is not None:
+                        raw_item = dict(tip_row)
+                raw_item["session_id"] = tip_id
+                raw_item["lineage_root"] = root_id
+                raw_item["search_snippet"] = snippet
+                raw_item["search_role"] = role
+                results.append(raw_item)
+                seen_lineages.add(root_id)
+
             metadata = connection.execute(
                 "SELECT "
                 + summary_columns
@@ -503,14 +593,15 @@ class CLIChatStore:
                 "WHERE s.channel='cli' AND s.account_id='local-user' AND "
                 "instr(lower(s.id),lower(?))>0 "
                 "ORDER BY s.updated_at DESC,s.id LIMIT ?",
-                (query, limit),
+                (query, max(limit * 5, 50)),
             ).fetchall()
             for row in metadata:
                 item = dict(row)
                 item["search_snippet"] = item.get("preview") or f"Session ID: {item['session_id']}"
                 item["search_role"] = None
-                results.append(item)
-                seen.add(item["session_id"])
+                append_lineage_result(item)
+                if len(results) >= limit:
+                    break
 
             if len(results) < limit and fts_query:
                 matches = connection.execute(
@@ -532,15 +623,10 @@ class CLIChatStore:
                     "JOIN cli_session_fts AS matched ON matched.message_id=m.id "
                     "WHERE s.channel='cli' AND s.account_id='local-user' "
                     "ORDER BY s.updated_at DESC,m.sequence DESC LIMIT ?",
-                    (fts_query, limit),
+                    (fts_query, max(limit * 5, 50)),
                 ).fetchall()
                 for row in matches:
-                    item = dict(row)
-                    session_id = item["session_id"]
-                    if session_id in seen:
-                        continue
-                    results.append(item)
-                    seen.add(session_id)
+                    append_lineage_result(dict(row))
                     if len(results) >= limit:
                         break
 
@@ -552,19 +638,15 @@ class CLIChatStore:
                     "WHERE s.channel='cli' AND s.account_id='local-user' "
                     "AND instr(lower(coalesce(s.title,'')),lower(?))>0 "
                     "ORDER BY s.updated_at DESC,s.id LIMIT ?",
-                    (query, limit),
+                    (query, max(limit * 5, 50)),
                 ).fetchall()
                 for row in title_rows:
                     item = dict(row)
-                    session_id = item["session_id"]
-                    if session_id in seen:
-                        continue
                     item["search_snippet"] = (
                         item.get("preview") or f"Session title matched: {query}"
                     )
                     item["search_role"] = None
-                    results.append(item)
-                    seen.add(session_id)
+                    append_lineage_result(item)
                     if len(results) >= limit:
                         break
         return results

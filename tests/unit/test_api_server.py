@@ -3107,6 +3107,88 @@ def test_hermes_session_list_get_and_delete_are_authenticated(workspace_tmp_path
         assert client.get("/api/sessions/parity-session", headers=HEADERS).status_code == 404
 
 
+def test_hermes_session_search_collapses_compression_but_keeps_forks(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "api-session-search-lineage.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    root_created = "2026-09-01T00:00:00+00:00"
+    root_ended = "2026-09-01T00:30:00+00:00"
+    tip_created = "2026-09-01T00:31:00+00:00"
+    branch_created = "2026-09-02T00:00:00+00:00"
+    branch_child_created = "2026-09-02T00:01:00+00:00"
+    now = datetime.now(UTC).isoformat()
+    records = (
+        ("lineage-search-root", None, root_created, root_ended, "compression", "Old title"),
+        ("lineage-search-tip", "lineage-search-root", tip_created, None, None, "Current title"),
+        ("lineage-fork-root", None, branch_created, branch_created, "branched", "Fork root"),
+        (
+            "lineage-fork-child",
+            "lineage-fork-root",
+            branch_child_created,
+            None,
+            None,
+            "Fork child",
+        ),
+    )
+    with store.connection() as connection:
+        for session_id, parent_id, created_at, ended_at, end_reason, title in records:
+            connection.execute(
+                "INSERT INTO sessions(id,parent_session_id,channel,account_id,title,created_at,"
+                "updated_at,ended_at,end_reason) VALUES(?,?,'cli','local-user',?,?,?,?,?)",
+                (session_id, parent_id, title, created_at, now, ended_at, end_reason),
+            )
+            connection.execute(
+                "INSERT INTO cli_chat_config(session_id,model,workspace,mode) "
+                "VALUES(?, 'qwen/qwen3.5-9b', NULL, 'observe')",
+                (session_id,),
+            )
+        for message_id, session_id, content, created_at in (
+            (
+                "lineage-search-root-message",
+                "lineage-search-root",
+                "Ancient blue lantern phrase",
+                root_created,
+            ),
+            (
+                "lineage-search-tip-message",
+                "lineage-search-tip",
+                "Current blue lantern phrase",
+                tip_created,
+            ),
+        ):
+            connection.execute(
+                "INSERT INTO messages(id,session_id,sequence,role,content,created_at) "
+                "VALUES(?,?,1,'user',?,?)",
+                (message_id, session_id, content, created_at),
+            )
+
+    with TestClient(app) as client:
+        content_results = client.get("/api/sessions/search?q=lantern", headers=HEADERS).json()[
+            "results"
+        ]
+        assert len(content_results) == 1
+        assert content_results[0]["session_id"] == "lineage-search-tip"
+        assert content_results[0]["lineage_root"] == "lineage-search-root"
+        assert content_results[0]["title"] == "Current title"
+        assert content_results[0]["snippet"] == "Ancient blue lantern phrase"
+
+        old_title = client.get("/api/sessions/search?q=Old+title", headers=HEADERS).json()[
+            "results"
+        ]
+        assert len(old_title) == 1
+        assert old_title[0]["session_id"] == "lineage-search-tip"
+        assert old_title[0]["lineage_root"] == "lineage-search-root"
+
+        fork_results = client.get("/api/sessions/search?q=lineage-fork", headers=HEADERS).json()[
+            "results"
+        ]
+        assert {item["session_id"] for item in fork_results} == {
+            "lineage-fork-root",
+            "lineage-fork-child",
+        }
+
+
 def test_hermes_session_list_cwd_prefix_matches_workspace_directories(
     workspace_tmp_path: Path,
 ) -> None:

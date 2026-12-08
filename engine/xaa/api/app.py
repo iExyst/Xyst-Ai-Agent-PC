@@ -12558,7 +12558,7 @@ def create_app(
             result.update(
                 {
                     "session_id": session_id,
-                    "lineage_root": session_id,
+                    "lineage_root": str(record.get("lineage_root") or session_id),
                     "snippet": str(record.get("search_snippet") or "")[:500],
                     "role": record.get("search_role"),
                     "session_started": record.get("created_at"),
