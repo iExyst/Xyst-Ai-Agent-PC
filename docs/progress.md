@@ -1,6 +1,6 @@
 ## Refresh locked dependency security scans (2026-12-07)
 
-Locked Python audit (`uv audit --locked`) reported **0 vulnerabilities across 83 packages**; `npm audit` reported **0 across 95 dependencies**. RustSec reported two advisories for locked `serde_json 1.0.154`; the lockfile now resolves patched `serde_json 1.0.157`. The repeat `cargo audit` reported **0 vulnerabilities across the 411-package Rust lockfile**. This dependency-only update awaits exact-head hosted Windows verification. It does not change the approximately **74%** project estimate or any Hermes capability status.
+Locked Python audit (`uv audit --locked`) reported **0 vulnerabilities across 83 packages**; `npm audit` reported **0 across 95 dependencies**. RustSec reported two advisories for locked `serde_json 1.0.154`; the lockfile now resolves patched `serde_json 1.0.157`. The repeat `cargo audit` reported **0 vulnerabilities across the 411-package Rust lockfile**. Exact-head push verification [47967454732](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47967454732) passed its configured Windows browser, desktop, and recovery checks; Python pytest was skipped because no Python inputs changed. Focused Windows installer acceptance [47968353407](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47968353407) is queued to rebuild and exercise the package. This does not change the approximately **74%** project estimate or any Hermes capability status.
 
 ## Pass exact-head Windows, installer, migration, WSL and Docker acceptance (2026-12-08)
 
