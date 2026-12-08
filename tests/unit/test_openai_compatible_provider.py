@@ -48,7 +48,13 @@ async def test_model_inventory_and_tool_diagnostic_use_compatible_api() -> None:
         body = json.loads(request.content)
         assert body["model"] == "fixture/model"
         assert "max_tokens" not in body
-        if not body.get("stream") and "temperature" in body:
+        if body.get("temperature") == 0.0:
+            assert body["max_completion_tokens"] == 512
+            if body.get("tools"):
+                assert body["tools"][0]["function"]["name"] == "xaa_echo"
+            else:
+                assert body["messages"][-1]["role"] == "tool"
+        elif not body.get("stream") and "temperature" in body:
             assert body["top_k"] == 44
             assert body["seed"] == -123
             assert body["logit_bias"] == {"42": -100, "7": 0.5}
@@ -79,7 +85,9 @@ async def test_model_inventory_and_tool_diagnostic_use_compatible_api() -> None:
                     "data: [DONE]\n\n"
                 ),
             )
-        if "temperature" in body:
+        if body.get("temperature") == 0.0:
+            assert body["max_completion_tokens"] == 512
+        elif "temperature" in body:
             assert body["max_completion_tokens"] == 8
         else:
             assert body["max_completion_tokens"] == 512
