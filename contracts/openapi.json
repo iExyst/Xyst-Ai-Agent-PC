@@ -23569,7 +23569,7 @@
             "application/json": {
               "schema": {
                 "additionalProperties": false,
-                "description": "Bounded text, inline-image and inline-document Responses request subset.",
+                "description": "Bounded Responses API text, attachment and caller-function request subset.",
                 "properties": {
                   "input": {
                     "anyOf": [
@@ -23578,146 +23578,213 @@
                       },
                       {
                         "items": {
-                          "additionalProperties": false,
-                          "properties": {
-                            "content": {
-                              "anyOf": [
-                                {
+                          "anyOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "content": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "items": {
+                                        "anyOf": [
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "text": {
+                                                "maxLength": 32000,
+                                                "minLength": 1,
+                                                "title": "Text",
+                                                "type": "string"
+                                              },
+                                              "type": {
+                                                "const": "input_text",
+                                                "title": "Type",
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "type",
+                                              "text"
+                                            ],
+                                            "title": "ResponsesTextPart",
+                                            "type": "object"
+                                          },
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "detail": {
+                                                "const": "auto",
+                                                "default": "auto",
+                                                "title": "Detail",
+                                                "type": "string"
+                                              },
+                                              "image_url": {
+                                                "maxLength": 4200000,
+                                                "minLength": 1,
+                                                "title": "Image Url",
+                                                "type": "string"
+                                              },
+                                              "type": {
+                                                "const": "input_image",
+                                                "title": "Type",
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "type",
+                                              "image_url"
+                                            ],
+                                            "title": "ResponsesImagePart",
+                                            "type": "object"
+                                          },
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "file_data": {
+                                                "anyOf": [
+                                                  {
+                                                    "maxLength": 5600000,
+                                                    "minLength": 1,
+                                                    "type": "string"
+                                                  },
+                                                  {
+                                                    "type": "null"
+                                                  }
+                                                ],
+                                                "title": "File Data"
+                                              },
+                                              "file_id": {
+                                                "anyOf": [
+                                                  {
+                                                    "maxLength": 128,
+                                                    "minLength": 1,
+                                                    "type": "string"
+                                                  },
+                                                  {
+                                                    "type": "null"
+                                                  }
+                                                ],
+                                                "title": "File Id"
+                                              },
+                                              "filename": {
+                                                "anyOf": [
+                                                  {
+                                                    "maxLength": 255,
+                                                    "minLength": 1,
+                                                    "type": "string"
+                                                  },
+                                                  {
+                                                    "type": "null"
+                                                  }
+                                                ],
+                                                "title": "Filename"
+                                              },
+                                              "type": {
+                                                "const": "input_file",
+                                                "title": "Type",
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "type"
+                                            ],
+                                            "title": "ResponsesFilePart",
+                                            "type": "object"
+                                          }
+                                        ]
+                                      },
+                                      "type": "array"
+                                    }
+                                  ],
+                                  "maxLength": 32000,
+                                  "minLength": 1,
+                                  "title": "Content"
+                                },
+                                "role": {
+                                  "enum": [
+                                    "system",
+                                    "developer",
+                                    "user",
+                                    "assistant"
+                                  ],
+                                  "title": "Role",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "role",
+                                "content"
+                              ],
+                              "title": "ResponsesMessage",
+                              "type": "object"
+                            },
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "arguments": {
+                                  "maxLength": 32768,
+                                  "title": "Arguments",
                                   "type": "string"
                                 },
-                                {
-                                  "items": {
-                                    "anyOf": [
-                                      {
-                                        "additionalProperties": false,
-                                        "properties": {
-                                          "text": {
-                                            "maxLength": 32000,
-                                            "minLength": 1,
-                                            "title": "Text",
-                                            "type": "string"
-                                          },
-                                          "type": {
-                                            "const": "input_text",
-                                            "title": "Type",
-                                            "type": "string"
-                                          }
-                                        },
-                                        "required": [
-                                          "type",
-                                          "text"
-                                        ],
-                                        "title": "ResponsesTextPart",
-                                        "type": "object"
-                                      },
-                                      {
-                                        "additionalProperties": false,
-                                        "properties": {
-                                          "detail": {
-                                            "const": "auto",
-                                            "default": "auto",
-                                            "title": "Detail",
-                                            "type": "string"
-                                          },
-                                          "image_url": {
-                                            "maxLength": 4200000,
-                                            "minLength": 1,
-                                            "title": "Image Url",
-                                            "type": "string"
-                                          },
-                                          "type": {
-                                            "const": "input_image",
-                                            "title": "Type",
-                                            "type": "string"
-                                          }
-                                        },
-                                        "required": [
-                                          "type",
-                                          "image_url"
-                                        ],
-                                        "title": "ResponsesImagePart",
-                                        "type": "object"
-                                      },
-                                      {
-                                        "additionalProperties": false,
-                                        "properties": {
-                                          "file_data": {
-                                            "anyOf": [
-                                              {
-                                                "maxLength": 5600000,
-                                                "minLength": 1,
-                                                "type": "string"
-                                              },
-                                              {
-                                                "type": "null"
-                                              }
-                                            ],
-                                            "title": "File Data"
-                                          },
-                                          "file_id": {
-                                            "anyOf": [
-                                              {
-                                                "maxLength": 128,
-                                                "minLength": 1,
-                                                "type": "string"
-                                              },
-                                              {
-                                                "type": "null"
-                                              }
-                                            ],
-                                            "title": "File Id"
-                                          },
-                                          "filename": {
-                                            "anyOf": [
-                                              {
-                                                "maxLength": 255,
-                                                "minLength": 1,
-                                                "type": "string"
-                                              },
-                                              {
-                                                "type": "null"
-                                              }
-                                            ],
-                                            "title": "Filename"
-                                          },
-                                          "type": {
-                                            "const": "input_file",
-                                            "title": "Type",
-                                            "type": "string"
-                                          }
-                                        },
-                                        "required": [
-                                          "type"
-                                        ],
-                                        "title": "ResponsesFilePart",
-                                        "type": "object"
-                                      }
-                                    ]
-                                  },
-                                  "type": "array"
+                                "call_id": {
+                                  "maxLength": 128,
+                                  "minLength": 1,
+                                  "title": "Call Id",
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "maxLength": 64,
+                                  "minLength": 1,
+                                  "title": "Name",
+                                  "type": "string"
+                                },
+                                "type": {
+                                  "const": "function_call",
+                                  "title": "Type",
+                                  "type": "string"
                                 }
+                              },
+                              "required": [
+                                "type",
+                                "call_id",
+                                "name",
+                                "arguments"
                               ],
-                              "maxLength": 32000,
-                              "minLength": 1,
-                              "title": "Content"
+                              "title": "ResponsesFunctionCallItem",
+                              "type": "object"
                             },
-                            "role": {
-                              "enum": [
-                                "system",
-                                "developer",
-                                "user",
-                                "assistant"
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "call_id": {
+                                  "maxLength": 128,
+                                  "minLength": 1,
+                                  "title": "Call Id",
+                                  "type": "string"
+                                },
+                                "output": {
+                                  "maxLength": 32768,
+                                  "title": "Output",
+                                  "type": "string"
+                                },
+                                "type": {
+                                  "const": "function_call_output",
+                                  "title": "Type",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "call_id",
+                                "output"
                               ],
-                              "title": "Role",
-                              "type": "string"
+                              "title": "ResponsesFunctionCallOutputItem",
+                              "type": "object"
                             }
-                          },
-                          "required": [
-                            "role",
-                            "content"
-                          ],
-                          "title": "ResponsesMessage",
-                          "type": "object"
+                          ]
                         },
                         "type": "array"
                       }
@@ -23756,6 +23823,11 @@
                     "minLength": 1,
                     "title": "Model",
                     "type": "string"
+                  },
+                  "parallel_tool_calls": {
+                    "default": true,
+                    "title": "Parallel Tool Calls",
+                    "type": "boolean"
                   },
                   "previous_response_id": {
                     "anyOf": [
@@ -23869,6 +23941,92 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "tool_choice": {
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "none",
+                          "auto",
+                          "required"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "name": {
+                            "maxLength": 64,
+                            "minLength": 1,
+                            "title": "Name",
+                            "type": "string"
+                          },
+                          "type": {
+                            "const": "function",
+                            "title": "Type",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "name"
+                        ],
+                        "title": "ResponsesFunctionChoice",
+                        "type": "object"
+                      }
+                    ],
+                    "default": "auto",
+                    "title": "Tool Choice"
+                  },
+                  "tools": {
+                    "anyOf": [
+                      {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "description": {
+                              "default": "",
+                              "maxLength": 1000,
+                              "title": "Description",
+                              "type": "string"
+                            },
+                            "name": {
+                              "maxLength": 64,
+                              "minLength": 1,
+                              "title": "Name",
+                              "type": "string"
+                            },
+                            "parameters": {
+                              "additionalProperties": true,
+                              "title": "Parameters",
+                              "type": "object"
+                            },
+                            "strict": {
+                              "default": false,
+                              "title": "Strict",
+                              "type": "boolean"
+                            },
+                            "type": {
+                              "const": "function",
+                              "title": "Type",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "name"
+                          ],
+                          "title": "ResponsesFunctionTool",
+                          "type": "object"
+                        },
+                        "maxItems": 32,
+                        "type": "array"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Tools"
                   },
                   "top_p": {
                     "anyOf": [

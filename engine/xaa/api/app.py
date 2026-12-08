@@ -110,6 +110,7 @@ from xaa.channels.api_server import (
     ChatResponseFormat,
     chat_completion_json_schema,
     final_assistant_text,
+    final_assistant_tool_call_text,
     final_assistant_tool_calls,
     parse_chat_completion,
     parse_responses_request,
@@ -9901,27 +9902,39 @@ def create_app(
         run_status: str,
         status_value: str,
         content: str | None,
+        function_calls: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         usage = run_store.token_usage(run_id)
+        output: list[dict[str, Any]] = []
+        if content is not None:
+            output.append(
+                {
+                    "id": f"msg-{run_id}",
+                    "type": "message",
+                    "status": "completed",
+                    "role": "assistant",
+                    "content": [{"type": "output_text", "text": content, "annotations": []}],
+                }
+            )
+        for call in function_calls or []:
+            function = cast(dict[str, Any], call["function"])
+            output.append(
+                {
+                    "id": f"fc-{call['id']}",
+                    "type": "function_call",
+                    "status": "completed",
+                    "call_id": call["id"],
+                    "name": function["name"],
+                    "arguments": function["arguments"],
+                }
+            )
         result: dict[str, Any] = {
             "id": response_id,
             "object": "response",
             "created_at": created_at,
             "status": status_value,
             "model": model,
-            "output": (
-                [
-                    {
-                        "id": f"msg-{run_id}",
-                        "type": "message",
-                        "status": "completed",
-                        "role": "assistant",
-                        "content": [{"type": "output_text", "text": content, "annotations": []}],
-                    }
-                ]
-                if content is not None
-                else []
-            ),
+            "output": output,
         }
         if usage["unmeasured_calls"] == 0:
             result["usage"] = {
@@ -9946,6 +9959,18 @@ def create_app(
                     "run_id": run_id,
                     "status": run_status,
                     "candidate_requires_owner_review": True,
+                }
+            )
+        if function_calls and run_status == RunState.BLOCKED.value:
+            xaa = result.get("xaa")
+            if not isinstance(xaa, dict):
+                xaa = {}
+                result["xaa"] = xaa
+            cast(dict[str, Any], xaa).update(
+                {
+                    "run_id": run_id,
+                    "status": run_status,
+                    "caller_function_handoff": True,
                 }
             )
         return result
@@ -10871,19 +10896,22 @@ def create_app(
             )
         try:
             parsed = parse_responses_request(json.loads(raw))
-            new_messages = parsed.to_chat_request().messages
-            raw_input_messages = parsed.input if isinstance(parsed.input, list) else []
-            raw_input_messages_count = len(raw_input_messages) if raw_input_messages else 1
-            raw_input_role = raw_input_messages[0].role if raw_input_messages else "user"
+            request_chat = parsed.to_chat_request()
+            new_messages = request_chat.messages
+            raw_input_messages = parsed.input_messages
+            raw_input_items_count = len(parsed.input_items)
+            raw_input_role = raw_input_messages[0].role if len(raw_input_messages) == 1 else None
             raw_input_has_attachment = any(
                 message.image_data_url is not None or message.has_file_input
                 for message in raw_input_messages
             )
             response_messages = list(new_messages)
             persistent_turn = (
-                raw_input_messages_count == 1
+                raw_input_items_count == 1
                 and raw_input_role == "user"
                 and not raw_input_has_attachment
+                and not parsed.tools
+                and not parsed.has_function_transcript
             )
             response_session_id: str | None = None
             if parsed.previous_response_id is not None:
@@ -10921,11 +10949,9 @@ def create_app(
                     for item in saved_session["messages"]
                 ]
                 response_messages = [*history, *response_messages]
-            objective = (
-                parsed.to_chat_request()
-                .model_copy(update={"messages": response_messages})
-                .coordinator_objective()
-            )
+            objective = request_chat.model_copy(
+                update={"messages": response_messages}
+            ).coordinator_objective()
         except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as exc:
             return JSONResponse(
                 openai_error(str(exc) or "Invalid Responses API request.", "invalid_request"),
@@ -11013,6 +11039,19 @@ def create_app(
                 ),
                 api_text_only=True,
                 api_stream=parsed.stream,
+                api_function_tools=(
+                    [
+                        tool.model_dump(mode="json")
+                        for tool in parsed.chat_tools
+                        if parsed.named_caller_function is None
+                        or tool.function["name"] == parsed.named_caller_function
+                    ]
+                    if parsed.tools and parsed.tool_choice != "none"
+                    else None
+                ),
+                api_function_transcript=parsed.caller_function_transcript_events()
+                if parsed.tools
+                else None,
             )
         except HTTPException as exc:
             return JSONResponse(
@@ -11067,7 +11106,58 @@ def create_app(
             return run, events, content, inference_id, structured_output_error
 
         if not parsed.stream:
-            run, _events, content, _inference_id, structured_output_error = await final_result()
+            run, events, content, _inference_id, structured_output_error = await final_result()
+            caller_function_handoff = any(
+                event.get("event_type") == "run.state_changed"
+                and isinstance(event.get("payload"), dict)
+                and event["payload"].get("to") == RunState.BLOCKED.value
+                and event["payload"].get("reason") == "caller_function_handoff"
+                for event in events
+            )
+            if caller_function_handoff:
+                try:
+                    raw_calls = final_assistant_tool_calls(events)
+                    if raw_calls is None:
+                        raise ValueError("Coordinator did not persist a function proposal.")
+                    function_calls = validate_caller_function_calls(
+                        raw_calls,
+                        parsed.chat_tools,
+                        parallel_tool_calls=parsed.parallel_tool_calls,
+                    )
+                    for call in function_calls:
+                        run_store.append_api_function_proposal(
+                            run_id,
+                            call_id=call["id"],
+                            function=call["function"]["name"],
+                            arguments=call["function"]["arguments"],
+                        )
+                except (TypeError, ValueError) as exc:
+                    return JSONResponse(
+                        openai_error(str(exc), "invalid_function_call", run_id=run_id), 502
+                    )
+                response = JSONResponse(
+                    responses_payload(
+                        response_id=response_id,
+                        run_id=run_id,
+                        created_at=created_at,
+                        model=parsed.model,
+                        run_status=str(run["state"]),
+                        status_value="completed",
+                        content=None,
+                        function_calls=function_calls,
+                    )
+                )
+                response.headers["X-XAA-Run-Id"] = run_id
+                return response
+            if parsed.requires_caller_function_call:
+                return JSONResponse(
+                    openai_error(
+                        "The model did not return the required caller function call.",
+                        "required_function_call_missing",
+                        run_id=run_id,
+                    ),
+                    502,
+                )
             if (
                 run["state"] not in {RunState.COMPLETED.value, RunState.VERIFYING.value}
                 or content is None
@@ -11100,7 +11190,348 @@ def create_app(
             event_payload = {"type": name, **payload_value}
             return f"event: {name}\ndata: " + json.dumps(event_payload, ensure_ascii=False) + "\n\n"
 
+        async def stream_function_response() -> AsyncIterator[str]:
+            initial: dict[str, Any] = {
+                "id": response_id,
+                "object": "response",
+                "created_at": created_at,
+                "status": "in_progress",
+                "model": parsed.model,
+                "output": [],
+            }
+            yield event_frame("response.created", {"response": initial})
+            yield event_frame("response.in_progress", {"response": initial})
+            item_id = message_id
+            message_started = False
+            streamed_chunks: list[str] = []
+
+            def start_message() -> list[str]:
+                item: dict[str, Any] = {
+                    "id": item_id,
+                    "type": "message",
+                    "status": "in_progress",
+                    "role": "assistant",
+                    "content": [],
+                }
+                return [
+                    event_frame("response.output_item.added", {"output_index": 0, "item": item}),
+                    event_frame(
+                        "response.content_part.added",
+                        {
+                            "item_id": item_id,
+                            "output_index": 0,
+                            "content_index": 0,
+                            "part": {"type": "output_text", "text": "", "annotations": []},
+                        },
+                    ),
+                ]
+
+            def finish_message(text: str) -> list[str]:
+                part: dict[str, Any] = {
+                    "type": "output_text",
+                    "text": text,
+                    "annotations": [],
+                }
+                item = {
+                    "id": item_id,
+                    "type": "message",
+                    "status": "completed",
+                    "role": "assistant",
+                    "content": [part],
+                }
+                return [
+                    event_frame(
+                        "response.output_text.done",
+                        {
+                            "item_id": item_id,
+                            "output_index": 0,
+                            "content_index": 0,
+                            "text": text,
+                        },
+                    ),
+                    event_frame(
+                        "response.content_part.done",
+                        {
+                            "item_id": item_id,
+                            "output_index": 0,
+                            "content_index": 0,
+                            "part": part,
+                        },
+                    ),
+                    event_frame("response.output_item.done", {"output_index": 0, "item": item}),
+                ]
+
+            if parsed.structured_output_format is None:
+                async for _run_snapshot, batch in iter_compat_event_batches(run_id):
+                    for event in batch:
+                        payload_value = event.get("payload")
+                        delta_text: object = None
+                        if event.get("event_type") == "model.delta" and isinstance(
+                            payload_value, dict
+                        ):
+                            delta_text = cast(dict[str, Any], payload_value).get("text")
+                        if not isinstance(delta_text, str) or not delta_text:
+                            continue
+                        if parsed.requires_caller_function_call:
+                            continue
+                        if not message_started:
+                            message_started = True
+                            for frame in start_message():
+                                yield frame
+                        streamed_chunks.append(delta_text)
+                        yield event_frame(
+                            "response.output_text.delta",
+                            {
+                                "item_id": item_id,
+                                "output_index": 0,
+                                "content_index": 0,
+                                "delta": delta_text,
+                            },
+                        )
+
+            run, events, content, inference_id, structured_output_error = await final_result()
+            caller_function_handoff = any(
+                event.get("event_type") == "run.state_changed"
+                and isinstance(event.get("payload"), dict)
+                and event["payload"].get("to") == RunState.BLOCKED.value
+                and event["payload"].get("reason") == "caller_function_handoff"
+                for event in events
+            )
+            if caller_function_handoff:
+                try:
+                    raw_calls = final_assistant_tool_calls(events)
+                    if raw_calls is None:
+                        raise ValueError("Coordinator did not persist a function proposal.")
+                    function_calls = validate_caller_function_calls(
+                        raw_calls,
+                        parsed.chat_tools,
+                        parallel_tool_calls=parsed.parallel_tool_calls,
+                    )
+                except (TypeError, ValueError) as exc:
+                    yield event_frame(
+                        "response.failed",
+                        {
+                            "response": {
+                                "id": response_id,
+                                "object": "response",
+                                "created_at": created_at,
+                                "status": "failed",
+                                "model": parsed.model,
+                                "output": [],
+                                "error": {
+                                    "code": "invalid_function_call",
+                                    "message": str(exc),
+                                },
+                            }
+                        },
+                    )
+                    return
+                for call in function_calls:
+                    run_store.append_api_function_proposal(
+                        run_id,
+                        call_id=call["id"],
+                        function=call["function"]["name"],
+                        arguments=call["function"]["arguments"],
+                    )
+                tool_content, tool_inference_id = final_assistant_tool_call_text(events)
+                if streamed_chunks and "".join(streamed_chunks) != tool_content:
+                    yield event_frame(
+                        "response.failed",
+                        {
+                            "response": {
+                                "id": response_id,
+                                "object": "response",
+                                "created_at": created_at,
+                                "status": "failed",
+                                "model": parsed.model,
+                                "output": [],
+                                "error": {
+                                    "code": "stream_integrity_error",
+                                    "message": "Streamed text did not match the persisted function-call message.",
+                                },
+                            }
+                        },
+                    )
+                    return
+                if tool_content and not streamed_chunks:
+                    if not message_started:
+                        message_started = True
+                        for frame in start_message():
+                            yield frame
+                    for chunk in stream_text_for_inference(events, tool_inference_id, tool_content):
+                        if chunk:
+                            yield event_frame(
+                                "response.output_text.delta",
+                                {
+                                    "item_id": item_id,
+                                    "output_index": 0,
+                                    "content_index": 0,
+                                    "delta": chunk,
+                                },
+                            )
+                if message_started:
+                    for frame in finish_message(tool_content):
+                        yield frame
+                function_output_index = 1 if message_started else 0
+                for offset, call in enumerate(function_calls):
+                    function = cast(dict[str, Any], call["function"])
+                    output_index = function_output_index + offset
+                    item = {
+                        "id": f"fc-{call['id']}",
+                        "type": "function_call",
+                        "status": "in_progress",
+                        "call_id": call["id"],
+                        "name": function["name"],
+                        "arguments": "",
+                    }
+                    yield event_frame(
+                        "response.output_item.added",
+                        {"output_index": output_index, "item": item},
+                    )
+                    arguments = function["arguments"]
+                    for start in range(0, len(arguments), 1024):
+                        yield event_frame(
+                            "response.function_call_arguments.delta",
+                            {
+                                "item_id": item["id"],
+                                "output_index": output_index,
+                                "delta": arguments[start : start + 1024],
+                            },
+                        )
+                    yield event_frame(
+                        "response.function_call_arguments.done",
+                        {
+                            "item_id": item["id"],
+                            "output_index": output_index,
+                            "arguments": arguments,
+                        },
+                    )
+                    yield event_frame(
+                        "response.output_item.done",
+                        {
+                            "output_index": output_index,
+                            "item": {**item, "status": "completed", "arguments": arguments},
+                        },
+                    )
+                yield event_frame(
+                    "response.completed",
+                    {
+                        "response": responses_payload(
+                            response_id=response_id,
+                            run_id=run_id,
+                            created_at=created_at,
+                            model=parsed.model,
+                            run_status=str(run["state"]),
+                            status_value="completed",
+                            content=tool_content or None,
+                            function_calls=function_calls,
+                        )
+                    },
+                )
+                return
+
+            if parsed.requires_caller_function_call:
+                yield event_frame(
+                    "response.failed",
+                    {
+                        "response": {
+                            "id": response_id,
+                            "object": "response",
+                            "created_at": created_at,
+                            "status": "failed",
+                            "model": parsed.model,
+                            "output": [],
+                            "error": {
+                                "code": "required_function_call_missing",
+                                "message": "The model did not return the required caller function call.",
+                            },
+                        }
+                    },
+                )
+                return
+            if (
+                run["state"] not in {RunState.COMPLETED.value, RunState.VERIFYING.value}
+                or content is None
+            ):
+                yield event_frame(
+                    "response.failed",
+                    {
+                        "response": {
+                            "id": response_id,
+                            "object": "response",
+                            "created_at": created_at,
+                            "status": "failed",
+                            "model": parsed.model,
+                            "output": [],
+                            "error": {
+                                "code": "invalid_response_format"
+                                if structured_output_error
+                                else str(run["state"]),
+                                "message": structured_output_error
+                                or "Coordinator run did not produce a text candidate.",
+                            },
+                        }
+                    },
+                )
+                return
+            persist_responses_turn(content)
+            if streamed_chunks and "".join(streamed_chunks) != content:
+                yield event_frame(
+                    "response.failed",
+                    {
+                        "response": {
+                            "id": response_id,
+                            "object": "response",
+                            "created_at": created_at,
+                            "status": "failed",
+                            "model": parsed.model,
+                            "output": [],
+                            "error": {
+                                "code": "stream_integrity_error",
+                                "message": "Streamed text did not match the persisted candidate.",
+                            },
+                        }
+                    },
+                )
+                return
+            if not message_started:
+                message_started = True
+                for frame in start_message():
+                    yield frame
+            if not streamed_chunks:
+                for chunk in stream_text_for_inference(events, inference_id, content):
+                    if chunk:
+                        yield event_frame(
+                            "response.output_text.delta",
+                            {
+                                "item_id": item_id,
+                                "output_index": 0,
+                                "content_index": 0,
+                                "delta": chunk,
+                            },
+                        )
+            for frame in finish_message(content):
+                yield frame
+            yield event_frame(
+                "response.completed",
+                {
+                    "response": responses_payload(
+                        response_id=response_id,
+                        run_id=run_id,
+                        created_at=created_at,
+                        model=parsed.model,
+                        run_status=str(run["state"]),
+                        status_value="completed",
+                        content=content,
+                    )
+                },
+            )
+
         async def stream_response() -> AsyncIterator[str]:
+            if parsed.tools and parsed.tool_choice != "none":
+                async for frame in stream_function_response():
+                    yield frame
+                return
             initial: dict[str, Any] = {
                 "id": response_id,
                 "object": "response",
@@ -11279,6 +11710,29 @@ def create_app(
             return JSONResponse(openai_error("Response not found.", "response_not_found"), 404)
         events = run_store.list_events(run_id)
         content, _inference_id = final_assistant_text(events)
+        function_calls: list[dict[str, Any]] = []
+        for event in events:
+            if event.get("event_type") != "api.function_call.proposed":
+                continue
+            proposal = event.get("payload")
+            if not isinstance(proposal, dict):
+                continue
+            proposal = cast(dict[str, Any], proposal)
+            call_id = proposal.get("call_id")
+            function_name = proposal.get("function")
+            arguments = proposal.get("arguments")
+            if not all(isinstance(value, str) for value in (call_id, function_name, arguments)):
+                continue
+            function_calls.append(
+                {
+                    "id": cast(str, call_id),
+                    "type": "function",
+                    "function": {
+                        "name": cast(str, function_name),
+                        "arguments": cast(str, arguments),
+                    },
+                }
+            )
         stored_format = run["limits"].get("response_format")
         if content is not None and isinstance(stored_format, dict):
             try:
@@ -11286,7 +11740,9 @@ def create_app(
             except ValueError:
                 content = None
         run_status = str(run["state"])
-        if run_status in {RunState.COMPLETED.value, RunState.VERIFYING.value}:
+        if function_calls and run_status == RunState.BLOCKED.value:
+            status_value = "completed"
+        elif run_status in {RunState.COMPLETED.value, RunState.VERIFYING.value}:
             status_value = "completed" if content is not None else "failed"
         elif run_status == RunState.CANCELLED.value:
             status_value = "cancelled"
@@ -11294,7 +11750,7 @@ def create_app(
             status_value = "failed"
         else:
             status_value = "in_progress"
-        if status_value != "completed":
+        if status_value != "completed" or function_calls:
             content = None
         try:
             created_at = int(datetime.fromisoformat(str(run["created_at"])).timestamp())
@@ -11308,6 +11764,7 @@ def create_app(
             run_status=run_status,
             status_value=status_value,
             content=content,
+            function_calls=function_calls,
         )
         if status_value == "failed":
             payload["error"] = {

@@ -900,20 +900,148 @@ class ChatCompletionRequest(BaseModel):
         )
 
 
+class ResponsesFunctionTool(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    type: Literal["function"]
+    name: str = Field(min_length=1, max_length=64)
+    description: str = Field(default="", max_length=1000)
+    parameters: dict[str, Any] = Field(default_factory=lambda: {"type": "object", "properties": {}})
+    strict: bool = False
+
+    @field_validator("name")
+    @classmethod
+    def valid_name(cls, value: str) -> str:
+        if re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value) is None:
+            raise ValueError("function tool names must be 1–64 safe characters.")
+        return value
+
+    def to_chat_tool(self) -> ChatFunctionTool:
+        return ChatFunctionTool(
+            type="function",
+            function={
+                "name": self.name,
+                "description": self.description,
+                "parameters": self.parameters,
+                "strict": self.strict,
+            },
+        )
+
+
+class ResponsesFunctionChoice(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    type: Literal["function"]
+    name: str = Field(min_length=1, max_length=64)
+
+
+class ResponsesFunctionCallItem(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    type: Literal["function_call"]
+    call_id: str = Field(min_length=1, max_length=128)
+    name: str = Field(min_length=1, max_length=64)
+    arguments: str = Field(max_length=32_768)
+
+    @model_validator(mode="after")
+    def valid_call(self) -> ResponsesFunctionCallItem:
+        if re.fullmatch(r"[A-Za-z0-9_-]{1,128}", self.call_id) is None:
+            raise ValueError("function call IDs must be 1–128 safe characters.")
+        if re.fullmatch(r"[A-Za-z0-9_-]{1,64}", self.name) is None:
+            raise ValueError("function tool names must be 1–64 safe characters.")
+        try:
+            arguments = json.loads(self.arguments)
+        except json.JSONDecodeError as exc:
+            raise ValueError("function call arguments must contain valid JSON.") from exc
+        if not isinstance(arguments, dict):
+            raise ValueError("function call arguments must be a JSON object.")  # noqa: TRY004
+        return self
+
+    def to_chat_message(self) -> ChatMessage:
+        return ChatMessage(
+            role="assistant",
+            content=None,
+            tool_calls=[
+                {
+                    "id": self.call_id,
+                    "type": "function",
+                    "function": {"name": self.name, "arguments": self.arguments},
+                }
+            ],
+        )
+
+
+class ResponsesFunctionCallOutputItem(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    type: Literal["function_call_output"]
+    call_id: str = Field(min_length=1, max_length=128)
+    output: str = Field(max_length=32_768)
+
+    @field_validator("call_id")
+    @classmethod
+    def valid_call_id(cls, value: str) -> str:
+        if re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value) is None:
+            raise ValueError("function call IDs must be 1–128 safe characters.")
+        return value
+
+    def to_chat_message(self) -> ChatMessage:
+        return ChatMessage(role="tool", content=self.output, tool_call_id=self.call_id)
+
+
+ResponsesInputItem = ResponsesMessage | ResponsesFunctionCallItem | ResponsesFunctionCallOutputItem
+
+
 class ResponsesRequest(BaseModel):
-    """Bounded text, inline-image and inline-document Responses request subset."""
+    """Bounded Responses API text, attachment and caller-function request subset."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
     model: str = Field(min_length=1, max_length=256)
-    input: str | list[ResponsesMessage] = Field(min_length=1, max_length=96_000)
+    input: str | list[ResponsesInputItem] = Field(min_length=1, max_length=96_000)
     instructions: str | None = Field(default=None, max_length=32_000)
     text: ResponsesTextConfig | None = None
+    tools: list[ResponsesFunctionTool] | None = Field(default=None, max_length=32)
+    tool_choice: Literal["none", "auto", "required"] | ResponsesFunctionChoice = "auto"
+    parallel_tool_calls: bool = True
     stream: bool = False
     max_output_tokens: int | None = Field(default=None, gt=0, le=1_000_000)
     temperature: float | None = Field(default=None, ge=0, le=2, strict=True)
     top_p: float | None = Field(default=None, ge=0, le=1, strict=True)
     previous_response_id: str | None = Field(default=None, min_length=1, max_length=128)
+
+    @property
+    def input_items(self) -> list[ResponsesInputItem]:
+        if isinstance(self.input, str):
+            return [ResponsesMessage(role="user", content=self.input)]
+        return self.input
+
+    @property
+    def input_messages(self) -> list[ResponsesMessage]:
+        return [item for item in self.input_items if isinstance(item, ResponsesMessage)]
+
+    @property
+    def chat_tools(self) -> list[ChatFunctionTool]:
+        return [tool.to_chat_tool() for tool in self.tools or []]
+
+    @property
+    def requires_caller_function_call(self) -> bool:
+        return self.tool_choice == "required" or isinstance(
+            self.tool_choice, ResponsesFunctionChoice
+        )
+
+    @property
+    def named_caller_function(self) -> str | None:
+        if isinstance(self.tool_choice, ResponsesFunctionChoice):
+            return self.tool_choice.name
+        return None
+
+    @property
+    def has_function_transcript(self) -> bool:
+        return any(
+            isinstance(item, (ResponsesFunctionCallItem, ResponsesFunctionCallOutputItem))
+            for item in self.input_items
+        )
 
     @property
     def structured_output_format(self) -> ChatResponseFormat | None:
@@ -926,7 +1054,8 @@ class ResponsesRequest(BaseModel):
         if isinstance(self.input, str):
             return None
         return next(
-            (message.image_data_url for message in self.input if message.image_data_url), None
+            (message.image_data_url for message in self.input_messages if message.image_data_url),
+            None,
         )
 
     @property
@@ -934,14 +1063,15 @@ class ResponsesRequest(BaseModel):
         if isinstance(self.input, str):
             return None
         return next(
-            (message.file_data_url for message in self.input if message.file_data_url), None
+            (message.file_data_url for message in self.input_messages if message.file_data_url),
+            None,
         )
 
     @property
     def document_file_id(self) -> str | None:
         if isinstance(self.input, str):
             return None
-        return next((message.file_id for message in self.input if message.file_id), None)
+        return next((message.file_id for message in self.input_messages if message.file_id), None)
 
     @property
     def has_document_attachment(self) -> bool:
@@ -951,7 +1081,9 @@ class ResponsesRequest(BaseModel):
     def document_filename(self) -> str | None:
         if isinstance(self.input, str):
             return None
-        return next((message.file_name for message in self.input if message.file_name), None)
+        return next(
+            (message.file_name for message in self.input_messages if message.file_name), None
+        )
 
     @field_validator("model")
     @classmethod
@@ -963,46 +1095,99 @@ class ResponsesRequest(BaseModel):
 
     @model_validator(mode="after")
     def valid_input(self) -> ResponsesRequest:
-        if isinstance(self.input, str):
-            if not self.input.strip():
-                raise ValueError("input must not be blank")
-            messages = [ResponsesMessage(role="user", content=self.input)]
-        else:
-            if not self.input or len(self.input) > 100:
-                raise ValueError("input must contain 1–100 messages")
-            messages = self.input
+        if isinstance(self.input, str) and not self.input.strip():
+            raise ValueError("input must not be blank")
+        items = self.input_items
+        if not items or len(items) > 100:
+            raise ValueError("input must contain 1–100 items")
+        messages = self.input_messages
+        if not messages or not isinstance(items[-1], ResponsesMessage) or items[-1].role != "user":
+            raise ValueError("the final input item must be a user message")
         attachment_locations = [
             index
-            for index, message in enumerate(messages)
-            if isinstance(message.content, list)
-            for part in message.content
+            for index, item in enumerate(items)
+            if isinstance(item, ResponsesMessage) and isinstance(item.content, list)
+            for part in item.content
             if isinstance(part, (ResponsesImagePart, ResponsesFilePart))
         ]
         if attachment_locations and (
-            len(attachment_locations) != 1
-            or attachment_locations[0] != len(messages) - 1
-            or messages[-1].role != "user"
+            len(attachment_locations) != 1 or attachment_locations[0] != len(items) - 1
         ):
             raise ValueError("Attach one image or file only to the final user message.")
-        if self.previous_response_id is not None and attachment_locations:
-            raise ValueError("previous_response_id currently supports text-only turns.")
+        if self.previous_response_id is not None and (
+            attachment_locations or self.tools or self.has_function_transcript
+        ):
+            raise ValueError(
+                "previous_response_id currently supports text-only requests without tools."
+            )
         if self.instructions is not None and not self.instructions.strip():
             raise ValueError("instructions must not be blank")
-        if messages[-1].role != "user":
-            raise ValueError("the final input message must have role 'user'")
-        total_bytes = sum(len(message.text_content.encode("utf-8")) for message in messages)
+        total_bytes = sum(
+            len(item.text_content.encode("utf-8"))
+            for item in items
+            if isinstance(item, ResponsesMessage)
+        )
+        total_bytes += sum(
+            len(item.arguments.encode("utf-8"))
+            if isinstance(item, ResponsesFunctionCallItem)
+            else len(item.output.encode("utf-8"))
+            for item in items
+            if isinstance(item, (ResponsesFunctionCallItem, ResponsesFunctionCallOutputItem))
+        )
         if self.instructions is not None:
             total_bytes += len(self.instructions.encode("utf-8"))
         if total_bytes > 96_000:
             raise ValueError("combined input exceeds 96,000 UTF-8 bytes")
+        tool_names = [tool.name for tool in self.tools or []]
+        if len(tool_names) != len(set(tool_names)):
+            raise ValueError("function tool names must be unique.")
+        if (
+            len(json.dumps([tool.model_dump(mode="json") for tool in self.tools or []]).encode())
+            > 64_000
+        ):
+            raise ValueError("combined function tool definitions exceed 64,000 bytes.")
+        if self.tool_choice == "required" and not self.tools:
+            raise ValueError("tool_choice 'required' needs at least one function tool.")
+        if isinstance(self.tool_choice, ResponsesFunctionChoice) and (
+            self.tool_choice.name not in tool_names
+        ):
+            raise ValueError("named tool_choice must match a supplied function tool.")
+        call_ids: list[str] = []
+        result_ids: list[str] = []
+        seen_calls: set[str] = set()
+        for item in items:
+            if isinstance(item, ResponsesFunctionCallItem):
+                call_ids.append(item.call_id)
+                seen_calls.add(item.call_id)
+            elif isinstance(item, ResponsesFunctionCallOutputItem):
+                if item.call_id not in seen_calls:
+                    raise ValueError("function results must follow their matching function call.")
+                result_ids.append(item.call_id)
+        if len(call_ids) != len(set(call_ids)) or len(result_ids) != len(set(result_ids)):
+            raise ValueError("function call IDs and function results must be unique.")
+        if set(call_ids) != set(result_ids) and (call_ids or result_ids):
+            raise ValueError("each function call must have exactly one matching function result.")
+        if len(call_ids) > 32:
+            raise ValueError("a request may contain at most 32 function calls in history.")
+        schemas = {tool.name: tool.parameters for tool in self.tools or []}
+        for item in items:
+            if not isinstance(item, ResponsesFunctionCallItem):
+                continue
+            schema = schemas.get(item.name)
+            if not isinstance(schema, dict):
+                raise ValueError("function transcript uses a function absent from tools.")  # noqa: TRY004
+            try:
+                cast(Any, Draft202012Validator(schema)).validate(json.loads(item.arguments))
+            except (json.JSONDecodeError, JSONSchemaValidationError) as exc:
+                raise ValueError(
+                    f"function transcript arguments do not match function {item.name}."
+                ) from exc
+        if self.tools and self.tool_choice != "none" and self.structured_output_format is not None:
+            raise ValueError("function tools and structured response output cannot be combined.")
         return self
 
     def to_chat_request(self) -> ChatCompletionRequest:
-        messages = (
-            [message.to_chat_message() for message in self.input]
-            if isinstance(self.input, list)
-            else [ChatMessage(role="user", content=self.input)]
-        )
+        messages = [item.to_chat_message() for item in self.input_items]
         if self.instructions is not None:
             messages.insert(0, ChatMessage(role="system", content=self.instructions))
         return ChatCompletionRequest(
@@ -1013,7 +1198,20 @@ class ResponsesRequest(BaseModel):
             temperature=self.temperature,
             top_p=self.top_p,
             response_format=self.structured_output_format,
+            tools=self.chat_tools or None,
+            tool_choice=(
+                ChatFunctionChoice(
+                    type="function",
+                    function=ChatFunctionChoiceTarget(name=self.tool_choice.name),
+                )
+                if isinstance(self.tool_choice, ResponsesFunctionChoice)
+                else self.tool_choice
+            ),
+            parallel_tool_calls=self.parallel_tool_calls,
         )
+
+    def caller_function_transcript_events(self) -> list[dict[str, Any]]:
+        return self.to_chat_request().caller_function_transcript_events()
 
 
 def parse_chat_completion(value: object) -> ChatCompletionRequest:
@@ -1107,6 +1305,26 @@ def final_assistant_tool_calls(events: list[dict[str, Any]]) -> list[dict[str, A
             continue
         return cast(list[dict[str, Any]], calls_value)
     return None
+
+
+def final_assistant_tool_call_text(events: list[dict[str, Any]]) -> tuple[str, str | None]:
+    """Return any text attached to the final assistant function-call message."""
+    for event in reversed(events):
+        if event.get("event_type") != "model.message":
+            continue
+        payload = event.get("payload")
+        values = cast(dict[str, Any], payload) if isinstance(payload, dict) else {}
+        message_value = values.get("message")
+        message = cast(dict[str, Any], message_value) if isinstance(message_value, dict) else None
+        if message is None or not message.get("tool_calls"):
+            continue
+        content = message.get("content")
+        inference_id = values.get("inference_id")
+        return (
+            content if isinstance(content, str) else "",
+            inference_id if isinstance(inference_id, str) else None,
+        )
+    return "", None
 
 
 def validate_caller_function_calls(

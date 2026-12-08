@@ -2392,7 +2392,7 @@ def test_api_sse_selects_only_final_inference_deltas() -> None:
     ]
 
 
-def test_openai_responses_rejects_unsupported_tools_and_input_types(
+def test_openai_responses_rejects_invalid_tools_and_input_types(
     workspace_tmp_path: Path,
 ) -> None:
     app = create_app(
@@ -2402,7 +2402,11 @@ def test_openai_responses_rejects_unsupported_tools_and_input_types(
     )
     with TestClient(app) as client:
         base = {"model": "fixture/model", "input": "Hi."}
-        tools = client.post("/v1/responses", headers=HEADERS, json={**base, "tools": []})
+        tools = client.post(
+            "/v1/responses",
+            headers=HEADERS,
+            json={**base, "tools": [{"type": "shell", "name": "run"}]},
+        )
         media = client.post(
             "/v1/responses",
             headers=HEADERS,
@@ -2419,6 +2423,223 @@ def test_openai_responses_rejects_unsupported_tools_and_input_types(
         assert tools.status_code == 400
         assert media.status_code == 400
         assert session.status_code == 400
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["json", "sse"])
+@pytest.mark.parametrize(
+    "tool_choice",
+    ["auto", "required", {"type": "function", "name": "lookup_record"}],
+    ids=["auto", "required", "named"],
+)
+def test_openai_responses_hands_function_calls_back_to_caller(
+    workspace_tmp_path: Path,
+    stream: bool,
+    tool_choice: str | dict[str, Any],
+) -> None:
+    provider = FixtureProvider()
+    provider.caller_function_call = True
+    choice_id = tool_choice if isinstance(tool_choice, str) else "named"
+    store = RunStore(
+        workspace_tmp_path / f"api-server-responses-function-{stream}-{choice_id}.sqlite3"
+    )
+    app = create_app(provider, SecretStr(TOKEN), store=store)
+    tool = {
+        "type": "function",
+        "name": "lookup_record",
+        "description": "Look up one fixture record.",
+        "parameters": {
+            "type": "object",
+            "properties": {"query": {"type": "string"}},
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+    }
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/responses",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "input": "Find the fixture.",
+                "tools": [tool],
+                "tool_choice": tool_choice,
+                "stream": stream,
+            },
+        )
+        retrieved = (
+            client.get(f"/v1/responses/{response.json()['id']}", headers=HEADERS)
+            if not stream and response.status_code == 200
+            else None
+        )
+    assert response.status_code == 200, response.text
+    run_id = response.headers.get("x-xaa-run-id")
+    assert run_id
+    events = store.list_events(run_id)
+    assert any(
+        event["event_type"] == "run.state_changed"
+        and event["payload"].get("reason") == "caller_function_handoff"
+        for event in events
+    )
+    proposals = [event for event in events if event["event_type"] == "api.function_call.proposed"]
+    assert len(proposals) == 1
+    assert proposals[0]["payload"] == {
+        "call_id": "call-fixture-1",
+        "function": "lookup_record",
+        "arguments": '{"query":"fixture"}',
+        "execution": "caller_owned",
+        "validation": "caller_json_schema",
+    }
+    assert not any(event["event_type"].startswith("tool.") for event in events)
+    if stream:
+        assert response.headers["content-type"].startswith("text/event-stream")
+        assert '"type": "response.function_call_arguments.delta"' in response.text
+        assert '"type": "response.function_call_arguments.done"' in response.text
+        assert '"caller_function_handoff": true' in response.text
+        assert '"type": "function_call"' in response.text
+    else:
+        payload = response.json()
+        assert payload["status"] == "completed"
+        assert payload["output"] == [
+            {
+                "id": "fc-call-fixture-1",
+                "type": "function_call",
+                "status": "completed",
+                "call_id": "call-fixture-1",
+                "name": "lookup_record",
+                "arguments": '{"query":"fixture"}',
+            }
+        ]
+        assert payload["xaa"]["caller_function_handoff"] is True
+        assert retrieved is not None
+        assert retrieved.status_code == 200
+        assert retrieved.json()["output"] == payload["output"]
+
+
+def test_openai_responses_records_untrusted_function_call_transcript(
+    workspace_tmp_path: Path,
+) -> None:
+    provider = FixtureProvider()
+    store = RunStore(workspace_tmp_path / "api-server-responses-function-transcript.sqlite3")
+    app = create_app(provider, SecretStr(TOKEN), store=store)
+    tool = {
+        "type": "function",
+        "name": "lookup_record",
+        "parameters": {
+            "type": "object",
+            "properties": {"query": {"type": "string"}},
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+    }
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/responses",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "input": [
+                    {
+                        "type": "function_call",
+                        "call_id": "previous-call",
+                        "name": "lookup_record",
+                        "arguments": '{"query":"previous"}',
+                    },
+                    {
+                        "type": "function_call_output",
+                        "call_id": "previous-call",
+                        "output": "untrusted result",
+                    },
+                    {"role": "user", "content": "Now summarize it."},
+                ],
+                "tools": [tool],
+                "tool_choice": "none",
+            },
+        )
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    run_id = payload["xaa"]["run_id"]
+    events = store.list_events(run_id)
+    transcript_events = [
+        event
+        for event in events
+        if event["event_type"] in {"api.function_call.received", "api.function_result.received"}
+    ]
+    assert [event["event_type"] for event in transcript_events] == [
+        "api.function_call.received",
+        "api.function_result.received",
+    ]
+    assert all(
+        event["payload"]["trust"] == "untrusted_caller_transcript" for event in transcript_events
+    )
+    assert not provider.last_chat_tools
+
+
+def test_openai_responses_rejects_unmatched_function_transcript(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-responses-function-invalid.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    tool = {
+        "type": "function",
+        "name": "lookup_record",
+        "parameters": {"type": "object", "properties": {}},
+    }
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/responses",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "input": [
+                    {
+                        "type": "function_call",
+                        "call_id": "missing-result",
+                        "name": "lookup_record",
+                        "arguments": "{}",
+                    },
+                    {"role": "user", "content": "Continue."},
+                ],
+                "tools": [tool],
+            },
+        )
+    assert response.status_code == 400
+    assert "matching function result" in response.json()["error"]["message"]
+    with store.connection() as connection:
+        assert connection.execute("SELECT count(*) FROM runs").fetchone()[0] == 0
+
+
+def test_openai_responses_rejects_function_result_before_call(workspace_tmp_path: Path) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-responses-function-order.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/responses",
+            headers=HEADERS,
+            json={
+                "model": "fixture/model",
+                "input": [
+                    {"type": "function_call_output", "call_id": "ordered-call", "output": "ok"},
+                    {
+                        "type": "function_call",
+                        "call_id": "ordered-call",
+                        "name": "lookup_record",
+                        "arguments": "{}",
+                    },
+                    {"role": "user", "content": "Continue."},
+                ],
+                "tools": [
+                    {
+                        "type": "function",
+                        "name": "lookup_record",
+                        "parameters": {"type": "object", "properties": {}},
+                    }
+                ],
+            },
+        )
+    assert response.status_code == 400
+    assert "must follow" in response.json()["error"]["message"]
+    with store.connection() as connection:
+        assert connection.execute("SELECT count(*) FROM runs").fetchone()[0] == 0
 
 
 def test_openai_models_and_chat_routes_require_authentication(workspace_tmp_path: Path) -> None:
