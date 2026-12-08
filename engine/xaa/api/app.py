@@ -1545,6 +1545,7 @@ class HermesJobPatchRequest(BaseModel):
     skills: list[str] | None = Field(default=None, max_length=50)
     skill: str | None = Field(default=None, max_length=200)
     enabled: bool | None = None
+    paused_reason: StrictStr | None = Field(default=None, max_length=500)
 
 
 class HermesCronJobUpdateRequest(BaseModel):

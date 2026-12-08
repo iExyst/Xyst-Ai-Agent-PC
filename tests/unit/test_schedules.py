@@ -1813,7 +1813,24 @@ def test_pinned_cron_job_route_subset_uses_durable_local_jobs(
             client.get(f"/api/cron/jobs/{job_id}", headers=HEADERS).json()["job"]["enabled"]
             is False
         )
+        pause_reason = client.put(
+            f"/api/cron/jobs/{job_id}",
+            headers=HEADERS,
+            json={"updates": {"paused_reason": "Paused by owner for maintenance."}},
+        )
+        assert pause_reason.status_code == 200, pause_reason.text
+        assert pause_reason.json()["job"]["paused_reason"] == "Paused by owner for maintenance."
         assert client.post(f"/api/cron/jobs/{job_id}/resume", headers=HEADERS).status_code == 200
+        assert (
+            client.get(f"/api/cron/jobs/{job_id}", headers=HEADERS).json()["job"]["paused_reason"]
+            is None
+        )
+        active_pause_reason = client.put(
+            f"/api/cron/jobs/{job_id}",
+            headers=HEADERS,
+            json={"updates": {"paused_reason": "This must not attach to an active job."}},
+        )
+        assert active_pause_reason.status_code == 422
 
         triggered = client.post(
             f"/api/cron/jobs/{job_id}/trigger",

@@ -667,6 +667,7 @@ class ScheduleStore:
             "schedule_display",
             "timezone",
             "enabled",
+            "paused_reason",
             "repeat",
             "model",
             "procedure_trial",
@@ -851,8 +852,33 @@ class ScheduleStore:
                     and int(repeat.get("completed", 0)) >= int(repeat["times"])
                 ):
                     raise ValueError("Job has reached its configured repeat limit.")
+                if updates["enabled"]:
+                    recurrence.pop("paused_reason", None)
+                    recurrence.pop("paused_at", None)
+                else:
+                    recurrence.pop("paused_reason", None)
+                    recurrence["paused_at"] = utc_now()
                 assignments.append("enabled=?")
                 values.append(int(updates["enabled"]))
+                assignments.append("recurrence=?")
+                values.append(json.dumps(recurrence))
+            if "paused_reason" in updates:
+                paused_reason = updates["paused_reason"]
+                enabled = updates.get("enabled", bool(current["enabled"]))
+                if paused_reason is not None and (
+                    not isinstance(paused_reason, str)
+                    or not paused_reason.strip()
+                    or len(paused_reason) > 500
+                ):
+                    raise ValueError("Paused reason must contain 1–500 characters or be null.")
+                if paused_reason is not None and enabled:
+                    raise ValueError("A paused reason requires the job to be disabled.")
+                if paused_reason is None:
+                    recurrence.pop("paused_reason", None)
+                else:
+                    recurrence["paused_reason"] = paused_reason.strip()
+                assignments.append("recurrence=?")
+                values.append(json.dumps(recurrence))
             if "repeat" in updates:
                 repeat_limit = updates["repeat"]
                 if repeat_limit is not None and (
