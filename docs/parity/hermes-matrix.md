@@ -2,6 +2,10 @@
 
 Chat Completions and Responses deliver model text deltas before the coordinator reaches a terminal state. `tests/unit/test_api_server.py::test_openai_text_stream_delivers_before_run_finishes` gates the fake provider after the first delta, reads that delta from the actual route generator, and confirms the run remains active before draining the rest of the stream. The route then checks the assembled output against the persisted final candidate. Consumers must treat emitted text as provisional until a successful terminal frame because a later failure or integrity mismatch can follow earlier deltas. Caller-function proposals remain a final handoff; equivalent tool-result/activity streaming is still partial. This exact-head test passed in [Windows workflow 47951881934](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/47951881934).
 
+## Repeat local physical microphone acceptance once (2026-12-08)
+
+The approved 2-second retest enumerated and selected a physical device, confirmed its live track and input meter, then measured zero RMS. The application correctly rejected silence, created no attachment, stopped the capture tracks, and sent nothing to transcription or a model. Harness behavior and silence rejection are verified; recording physical speech remains inconclusive. Evidence: [report](../../.acceptance/physical-microphone-8cf66e09-3d23-410e-a7e8-b439096984ad/report.json). Microphone acceptance remains open for the final acceptance phase.
+
 ## Physical microphone retest is inconclusive (2026-12-07)
 
 One authorized 2-second local capture attempt measured no signal and submitted no audio. The acceptance script checked before asynchronous PCM conversion had finished, so no conclusion can be drawn about the app's no-signal message. It now waits for either the local WAV attachment or no-signal alert and retains only aggregate RMS metrics on failure. There was no second attempt. Evidence: [report](../../.acceptance/physical-microphone-424bfae2-8cc9-45d4-b5d5-02f86b1031b0/report.json). Physical microphone acceptance remains open.
