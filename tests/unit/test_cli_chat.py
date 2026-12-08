@@ -824,6 +824,49 @@ def test_chat_sessions_can_be_opened_for_desktop_and_listed_across_clients(works
         raise AssertionError("Shared session accepted incompatible runtime settings")
 
 
+def test_chat_session_persists_a_bounded_git_branch_snapshot(workspace_tmp_path, monkeypatch):
+    store = RunStore(workspace_tmp_path / "chat-git-branch.sqlite3")
+    chat = CLIChatStore(store)
+    monkeypatch.setattr(
+        "xaa.runtime.git_tools.current_git_branch", lambda _workspace: "feature/test"
+    )
+
+    chat.ensure_session(
+        "git-branch-thread",
+        model="local/model",
+        workspace=str(workspace_tmp_path),
+        mode="observe",
+    )
+
+    with store.connection() as connection:
+        branch = connection.execute(
+            "SELECT git_branch FROM cli_chat_config WHERE session_id='git-branch-thread'"
+        ).fetchone()[0]
+    assert branch == "feature/test"
+
+    run = store.create_run(
+        objective="Persist a branch through direct turn creation",
+        acceptance_criteria=[],
+        workspace=str(workspace_tmp_path),
+        mode="observe",
+        model="local/model",
+    )
+    chat.append_turn(
+        "git-branch-direct-thread",
+        run_id=run["id"],
+        model="local/model",
+        workspace=str(workspace_tmp_path),
+        mode="observe",
+        user_message="hello",
+        assistant_message="hi",
+    )
+    with store.connection() as connection:
+        direct_branch = connection.execute(
+            "SELECT git_branch FROM cli_chat_config WHERE session_id='git-branch-direct-thread'"
+        ).fetchone()[0]
+    assert direct_branch == "feature/test"
+
+
 def test_chat_session_title_can_be_renamed_without_changing_its_id_or_history(workspace_tmp_path):
     store = RunStore(workspace_tmp_path / "shared-chat-rename.sqlite3")
     chat = CLIChatStore(store)

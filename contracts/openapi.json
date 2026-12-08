@@ -3592,6 +3592,19 @@
         "additionalProperties": false,
         "description": "Safe local-session subset of Hermes' filterable prune request.",
         "properties": {
+          "branch_like": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Branch Like"
+          },
           "chat_id": {
             "anyOf": [
               {

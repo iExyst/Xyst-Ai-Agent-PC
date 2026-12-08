@@ -431,6 +431,7 @@ class HermesSessionPruneRequest(BaseModel):
     cwd_prefix: StrictStr | None = Field(default=None, min_length=1, max_length=4096)
     source: Literal["xaa"] | None = None
     provider: StrictStr | None = Field(default=None, min_length=1, max_length=160)
+    branch_like: StrictStr | None = Field(default=None, min_length=1, max_length=255)
     user_id: StrictStr | None = Field(default=None, min_length=1, max_length=160)
     chat_id: StrictStr | None = Field(default=None, min_length=1, max_length=160)
     chat_type: StrictStr | None = Field(default=None, min_length=1, max_length=80)
@@ -477,6 +478,8 @@ class HermesSessionPruneRequest(BaseModel):
             and self.min_tokens > self.max_tokens
         ):
             raise ValueError("min_tokens must not exceed max_tokens.")
+        if self.branch_like is not None and not self.branch_like.strip():
+            raise ValueError("branch_like must not be blank.")
         return self
 
 
@@ -12316,6 +12319,7 @@ def create_app(
             "chat_id",
             "chat_type",
             "cwd_prefix",
+            "branch_like",
             "title_like",
             "model_like",
             "end_reason",
@@ -12343,6 +12347,7 @@ def create_app(
                 started_before=payload.started_before,
                 started_after=payload.started_after,
                 cwd_prefix=payload.cwd_prefix,
+                branch_like=payload.branch_like,
                 provider=payload.provider,
                 user_id=payload.user_id,
                 chat_id=payload.chat_id,

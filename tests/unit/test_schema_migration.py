@@ -2110,7 +2110,7 @@ def test_schema_sixty_three_migration_creates_compacted_session_archive(workspac
 
     migrated = RunStore(database)
     with migrated.connection() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 64
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == DATABASE_SCHEMA_VERSION
         assert (
             connection.execute(
                 "SELECT content FROM messages WHERE id='migrated-message'"
@@ -2124,5 +2124,35 @@ def test_schema_sixty_three_migration_creates_compacted_session_archive(workspac
             ).fetchone()[0]
             == "session_message_archive"
         )
+        assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_schema_sixty_four_migration_adds_git_branch_without_losing_sessions(workspace_tmp_path):
+    database = workspace_tmp_path / "schema-64-session-branch.sqlite3"
+    store = RunStore(database)
+    with store.connection() as connection:
+        connection.execute(
+            "INSERT INTO sessions(id,channel,account_id,created_at,updated_at) "
+            "VALUES('legacy-branch-session','cli','local-user',?,?)",
+            (utc_now(), utc_now()),
+        )
+        connection.execute(
+            "INSERT INTO cli_chat_config(session_id,model,workspace,mode) "
+            "VALUES('legacy-branch-session','local/model',NULL,'observe')"
+        )
+        connection.execute("ALTER TABLE cli_chat_config DROP COLUMN git_branch")
+        connection.execute("PRAGMA user_version=64")
+
+    migrated = RunStore(database)
+    with migrated.connection() as connection:
+        columns = {row["name"] for row in connection.execute("PRAGMA table_info(cli_chat_config)")}
+        assert "git_branch" in columns
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == DATABASE_SCHEMA_VERSION
+        migrated_chat = connection.execute(
+            "SELECT session_id,model,git_branch FROM cli_chat_config "
+            "WHERE session_id='legacy-branch-session'"
+        ).fetchone()
+        assert tuple(migrated_chat) == ("legacy-branch-session", "local/model", None)
         assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []

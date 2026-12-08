@@ -4916,6 +4916,47 @@ def test_hermes_session_prune_filters_by_provider(workspace_tmp_path: Path) -> N
         assert other_chat_type.json()["matched"] == 0
 
 
+def test_hermes_session_prune_filters_by_saved_git_branch(workspace_tmp_path: Path) -> None:
+    store = RunStore(workspace_tmp_path / "session-prune-branch.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    old = (datetime.now(UTC) - timedelta(days=120)).isoformat()
+    records = (
+        ("branch-feature", "feature/Session-Prune"),
+        ("branch-release", "release/0.1"),
+        ("branch-unknown", None),
+    )
+    with store.connection() as connection:
+        for session_id, branch in records:
+            connection.execute(
+                "INSERT INTO sessions(id,channel,account_id,title,created_at,updated_at,ended_at) "
+                "VALUES(?,'cli','local-user',?,?,?,?)",
+                (session_id, session_id, old, old, old),
+            )
+            connection.execute(
+                "INSERT INTO cli_chat_config(session_id,model,workspace,git_branch,mode) "
+                "VALUES(?, 'qwen/qwen3.5-9b', NULL, ?, 'observe')",
+                (session_id, branch),
+            )
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/sessions/prune",
+            headers=HEADERS,
+            json={"branch_like": "session-prune", "dry_run": True},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["matched"] == 1
+        assert [row["id"] for row in response.json()["sessions"]] == ["branch-feature"]
+        assert (
+            client.post(
+                "/api/sessions/prune",
+                headers=HEADERS,
+                json={"branch_like": "   ", "dry_run": True},
+            ).status_code
+            == 422
+        )
+
+
 def test_hermes_session_prune_filters_by_measured_tokens(workspace_tmp_path: Path) -> None:
     store = RunStore(workspace_tmp_path / "session-prune-tokens.sqlite3")
     app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)

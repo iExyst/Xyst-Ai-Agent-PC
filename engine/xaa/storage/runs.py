@@ -24,7 +24,7 @@ from xaa.runtime.states import ALLOWED_TRANSITIONS, RunState
 from xaa.storage.artifact_names import safe_upload_filename
 from xaa.storage.conversation_index import install_cli_session_index, install_index
 
-DATABASE_SCHEMA_VERSION = 64
+DATABASE_SCHEMA_VERSION = 65
 
 
 def _is_normalized_relative_workspace_path(path: str) -> bool:
@@ -469,6 +469,7 @@ class RunStore:
                     session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
                     model TEXT NOT NULL,
                     workspace TEXT,
+                    git_branch TEXT,
                     mode TEXT NOT NULL CHECK(mode IN ('observe','workspace'))
                 );
                 CREATE TABLE IF NOT EXISTS tasks (
@@ -1347,6 +1348,11 @@ class RunStore:
                 connection.execute(
                     "ALTER TABLE sessions ADD COLUMN runtime_generation TEXT NOT NULL DEFAULT ''"
                 )
+            cli_chat_columns = {
+                row["name"] for row in connection.execute("PRAGMA table_info(cli_chat_config)")
+            }
+            if "git_branch" not in cli_chat_columns:
+                connection.execute("ALTER TABLE cli_chat_config ADD COLUMN git_branch TEXT")
             connection.execute(
                 "UPDATE sessions SET runtime_generation=lower(hex(randomblob(16))) "
                 "WHERE runtime_generation=''"

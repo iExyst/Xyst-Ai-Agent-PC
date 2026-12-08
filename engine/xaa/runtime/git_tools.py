@@ -83,6 +83,55 @@ def git_executable(workspace: Path) -> str:
     )
 
 
+def current_git_branch(workspace: str | Path | None, *, timeout_seconds: float = 2.0) -> str | None:
+    """Return a bounded, read-only snapshot of the selected workspace branch."""
+    if workspace is None:
+        return None
+    try:
+        root = Path(workspace).resolve(strict=True)
+        if not root.is_dir():
+            return None
+        executable = git_executable(root)
+        result = subprocess.run(
+            [
+                executable,
+                "--no-pager",
+                "-c",
+                "core.fsmonitor=false",
+                "-c",
+                "core.hooksPath=",
+                "-C",
+                str(root),
+                "branch",
+                "--show-current",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env={
+                **{
+                    key: value
+                    for key, value in os.environ.items()
+                    if not key.upper().startswith("GIT_")
+                },
+                "GIT_TERMINAL_PROMPT": "0",
+                "GIT_OPTIONAL_LOCKS": "0",
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_CONFIG_GLOBAL": os.devnull,
+            },
+            timeout=timeout_seconds,
+            check=False,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
+    except (OSError, RuntimeError, subprocess.TimeoutExpired, ValueError):
+        return None
+    if result.returncode != 0:
+        return None
+    branch = result.stdout.decode("utf-8", errors="replace").strip()
+    if not branch or len(branch) > 255 or any(ord(character) < 32 for character in branch):
+        return None
+    return branch
+
+
 async def inspect_git(
     store: RunStore,
     run_id: str,

@@ -25,6 +25,13 @@ _MAX_SESSION_PRUNE_MATCHES = 5_000
 _MAX_SESSION_PRUNE_RUNS = 20_000
 
 
+def _git_branch_snapshot(workspace: str | None) -> str | None:
+    """Capture the selected workspace branch with the bounded read-only Git helper."""
+    from xaa.runtime.git_tools import current_git_branch
+
+    return current_git_branch(workspace)
+
+
 class ChatSessionActiveError(ValueError):
     """Raised when an API session still has an unfinished native run."""
 
@@ -999,6 +1006,11 @@ class CLIChatStore:
         """Create an empty named session or validate its immutable runtime settings."""
         self.validate_id(session_id)
         self._validate_settings(model, workspace, mode)
+        with self.runs.connection() as connection:
+            exists = connection.execute(
+                "SELECT 1 FROM cli_chat_config WHERE session_id=?", (session_id,)
+            ).fetchone()
+        branch_snapshot = _git_branch_snapshot(workspace) if exists is None else None
         now = utc_now()
         with self.runs.connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
@@ -1026,8 +1038,9 @@ class CLIChatStore:
                     (session_id, session_id, now, now),
                 )
                 connection.execute(
-                    "INSERT INTO cli_chat_config(session_id,model,workspace,mode) VALUES(?,?,?,?)",
-                    (session_id, model, workspace, mode),
+                    "INSERT INTO cli_chat_config(session_id,model,workspace,git_branch,mode) "
+                    "VALUES(?,?,?,?,?)",
+                    (session_id, model, workspace, branch_snapshot, mode),
                 )
         result = self.get(session_id)
         if result is None:
@@ -1181,7 +1194,7 @@ class CLIChatStore:
             if active is not None:
                 raise ChatSessionActiveError("Cannot fork a session while its run is active.")
             source = connection.execute(
-                "SELECT s.title,s.end_reason,c.model,c.workspace,c.mode FROM sessions AS s "
+                "SELECT s.title,s.end_reason,c.model,c.workspace,c.git_branch,c.mode FROM sessions AS s "
                 "JOIN cli_chat_config AS c ON c.session_id=s.id "
                 "WHERE s.id=? AND s.channel='cli' AND s.account_id='local-user'",
                 (session_id,),
@@ -1214,8 +1227,15 @@ class CLIChatStore:
                 (fork_id, session_id, normalized_title, now, now),
             )
             connection.execute(
-                "INSERT INTO cli_chat_config(session_id,model,workspace,mode) VALUES(?,?,?,?)",
-                (fork_id, source["model"], source["workspace"], source["mode"]),
+                "INSERT INTO cli_chat_config(session_id,model,workspace,git_branch,mode) "
+                "VALUES(?,?,?,?,?)",
+                (
+                    fork_id,
+                    source["model"],
+                    source["workspace"],
+                    source["git_branch"],
+                    source["mode"],
+                ),
             )
             connection.execute(
                 "INSERT INTO messages(id,session_id,run_id,sequence,role,content,created_at,protocol_data) "
@@ -1513,6 +1533,11 @@ class CLIChatStore:
                     ensure_ascii=False,
                     separators=(",", ":"),
                 )
+        with self.runs.connection() as connection:
+            existing_config = connection.execute(
+                "SELECT 1 FROM cli_chat_config WHERE session_id=?", (session_id,)
+            ).fetchone()
+        branch_snapshot = _git_branch_snapshot(workspace) if existing_config is None else None
         now = utc_now()
         with self.runs.connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
@@ -1542,8 +1567,9 @@ class CLIChatStore:
                     (session_id, f"CLI chat {session_id}", now, now),
                 )
                 connection.execute(
-                    "INSERT INTO cli_chat_config(session_id,model,workspace,mode) VALUES(?,?,?,?)",
-                    (session_id, model, workspace, mode),
+                    "INSERT INTO cli_chat_config(session_id,model,workspace,git_branch,mode) "
+                    "VALUES(?,?,?,?,?)",
+                    (session_id, model, workspace, branch_snapshot, mode),
                 )
             run = connection.execute(
                 "SELECT model,workspace,mode FROM runs WHERE id=?", (run_id,)
@@ -1756,6 +1782,7 @@ class CLIChatStore:
         started_before: str | None,
         started_after: str | None,
         cwd_prefix: str | None,
+        branch_like: str | None,
         provider: str | None,
         user_id: str | None,
         chat_id: str | None,
@@ -1798,6 +1825,9 @@ class CLIChatStore:
             )
             if normalized_cwd_prefix not in {"/", "\\"} and not is_drive_root:
                 normalized_cwd_prefix = normalized_cwd_prefix.rstrip("/\\") or cwd_prefix
+        normalized_branch_like = branch_like.strip() if branch_like is not None else None
+        if branch_like is not None and not normalized_branch_like:
+            raise ValueError("Git branch filter cannot be empty.")
         with self.runs.connection() as connection:
             if not dry_run:
                 connection.execute("BEGIN IMMEDIATE")
@@ -1944,7 +1974,7 @@ class CLIChatStore:
             rows = connection.execute(
                 "SELECT s.id,s.channel,s.account_id,s.title,s.created_at,s.updated_at,s.ended_at,s.end_reason,"
                 "s.archived,s.pinned,c.model,"
-                "c.workspace,"
+                "c.workspace,c.git_branch,"
                 "((SELECT COUNT(*) FROM messages AS m WHERE m.session_id=s.id) + "
                 "(SELECT COUNT(*) FROM session_message_archive AS a WHERE a.session_id=s.id)) "
                 "AS message_count,"
@@ -2001,6 +2031,13 @@ class CLIChatStore:
                             compare_prefix + "/"
                         ):
                             continue
+                if normalized_branch_like is not None:
+                    git_branch = row["git_branch"]
+                    if (
+                        not isinstance(git_branch, str)
+                        or normalized_branch_like.casefold() not in git_branch.casefold()
+                    ):
+                        continue
                 if end_reason is not None and reason != end_reason:
                     continue
                 if min_messages is not None and message_count < min_messages:

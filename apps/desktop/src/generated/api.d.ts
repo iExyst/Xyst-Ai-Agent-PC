@@ -5098,6 +5098,8 @@ export interface components {
          * @description Safe local-session subset of Hermes' filterable prune request.
          */
         HermesSessionPruneRequest: {
+            /** Branch Like */
+            branch_like?: string | null;
             /** Chat Id */
             chat_id?: string | null;
             /** Chat Type */
