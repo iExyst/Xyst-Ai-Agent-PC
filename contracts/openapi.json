@@ -3629,6 +3629,19 @@
             ],
             "title": "Min Messages"
           },
+          "model_like": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Like"
+          },
           "older_than_days": {
             "anyOf": [
               {
@@ -3654,6 +3667,32 @@
               }
             ],
             "title": "Source"
+          },
+          "started_after": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started After"
+          },
+          "started_before": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started Before"
           },
           "title_like": {
             "anyOf": [

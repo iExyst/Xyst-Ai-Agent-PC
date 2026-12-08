@@ -5112,6 +5112,8 @@ export interface components {
             max_messages?: number | null;
             /** Min Messages */
             min_messages?: number | null;
+            /** Model Like */
+            model_like?: string | null;
             /**
              * Older Than Days
              * @default 90
@@ -5119,6 +5121,10 @@ export interface components {
             older_than_days: number | null;
             /** Source */
             source?: "xaa" | null;
+            /** Started After */
+            started_after?: string | null;
+            /** Started Before */
+            started_before?: string | null;
             /** Title Like */
             title_like?: string | null;
         };

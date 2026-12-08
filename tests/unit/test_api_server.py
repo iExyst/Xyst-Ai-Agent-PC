@@ -4665,6 +4665,78 @@ def test_hermes_session_prune_previews_then_deletes_a_bounded_safe_subset(
     assert child_parent is None
 
 
+def test_hermes_session_prune_filters_by_model_and_start_window(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "session-prune-model-window.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    now = datetime.now(UTC)
+    old = (now - timedelta(days=120)).isoformat()
+    recent = (now - timedelta(days=10)).isoformat()
+    with store.connection() as connection:
+        for session_id, created_at, model in (
+            ("prune-qwen-old", old, "qwen/qwen3.5-9b"),
+            ("prune-qwen-recent", recent, "qwen/qwen3.5-9b"),
+            ("prune-mistral-old", old, "mistral/small"),
+        ):
+            connection.execute(
+                "INSERT INTO sessions(id,channel,account_id,title,created_at,updated_at,ended_at) "
+                "VALUES(?,'cli','local-user',?,?,?,?)",
+                (session_id, session_id, created_at, created_at, created_at),
+            )
+            connection.execute(
+                "INSERT INTO cli_chat_config(session_id,model,workspace,mode) "
+                "VALUES(?,?,NULL,'observe')",
+                (session_id, model),
+            )
+
+    with TestClient(app) as client:
+        path = "/api/sessions/prune"
+        model_matches = client.post(
+            path,
+            headers=HEADERS,
+            json={"model_like": "QWEN", "dry_run": True},
+        )
+        assert model_matches.status_code == 200, model_matches.text
+        assert {row["id"] for row in model_matches.json()["sessions"]} == {
+            "prune-qwen-old",
+            "prune-qwen-recent",
+        }
+
+        bounded_model_matches = client.post(
+            path,
+            headers=HEADERS,
+            json={"model_like": "qwen", "older_than_days": 90, "dry_run": True},
+        )
+        assert bounded_model_matches.status_code == 200, bounded_model_matches.text
+        assert [row["id"] for row in bounded_model_matches.json()["sessions"]] == ["prune-qwen-old"]
+
+        before = client.post(
+            path,
+            headers=HEADERS,
+            json={"started_before": (now - timedelta(days=30)).isoformat(), "dry_run": True},
+        )
+        assert before.status_code == 200, before.text
+        assert {row["id"] for row in before.json()["sessions"]} == {
+            "prune-qwen-old",
+            "prune-mistral-old",
+        }
+
+        after = client.post(
+            path,
+            headers=HEADERS,
+            json={"started_after": (now - timedelta(days=30)).isoformat(), "dry_run": True},
+        )
+        assert after.status_code == 200, after.text
+        assert [row["id"] for row in after.json()["sessions"]] == ["prune-qwen-recent"]
+        assert (
+            client.post(
+                path, headers=HEADERS, json={"started_after": "not-a-date", "dry_run": True}
+            ).status_code
+            == 422
+        )
+
+
 def test_hermes_session_prune_caps_each_delete_batch_at_two_hundred(
     workspace_tmp_path: Path,
 ) -> None:

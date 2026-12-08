@@ -425,13 +425,27 @@ class HermesSessionPruneRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     older_than_days: float | None = Field(default=90.0, ge=1.0, le=36500.0)
+    started_before: StrictStr | None = Field(default=None, min_length=1, max_length=64)
+    started_after: StrictStr | None = Field(default=None, min_length=1, max_length=64)
     source: Literal["xaa"] | None = None
     title_like: StrictStr | None = Field(default=None, min_length=1, max_length=80)
+    model_like: StrictStr | None = Field(default=None, min_length=1, max_length=256)
     end_reason: StrictStr | None = Field(default=None, min_length=1, max_length=160)
     min_messages: StrictInt | None = Field(default=None, ge=0, le=500_000)
     max_messages: StrictInt | None = Field(default=None, ge=0, le=500_000)
     include_archived: StrictBool = False
     dry_run: StrictBool = False
+
+    @field_validator("started_before", "started_after")
+    @classmethod
+    def validate_started_bound(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        try:
+            datetime.fromisoformat(value)
+        except ValueError as exc:
+            raise ValueError("Session start bounds must be ISO-8601 timestamps.") from exc
+        return value
 
     @model_validator(mode="after")
     def validate_message_range(self) -> HermesSessionPruneRequest:
@@ -12233,10 +12247,19 @@ def create_app(
     async def prune_hermes_sessions(
         payload: HermesSessionPruneRequest, _: None = Depends(authenticate)
     ) -> dict[str, Any]:
-        attributes = ("source", "title_like", "end_reason", "min_messages", "max_messages")
+        attributes = (
+            "source",
+            "title_like",
+            "model_like",
+            "end_reason",
+            "min_messages",
+            "max_messages",
+        )
         older_than_days = payload.older_than_days
         if (
-            any(
+            payload.started_before is not None
+            or payload.started_after is not None
+            or any(
                 name in payload.model_fields_set and getattr(payload, name) is not None
                 for name in attributes
             )
@@ -12246,6 +12269,9 @@ def create_app(
         try:
             return cli_chat_store.prune_sessions(
                 older_than_days=older_than_days,
+                started_before=payload.started_before,
+                started_after=payload.started_after,
+                model_like=payload.model_like,
                 title_like=payload.title_like,
                 end_reason=payload.end_reason,
                 min_messages=payload.min_messages,

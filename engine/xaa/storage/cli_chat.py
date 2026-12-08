@@ -1752,6 +1752,9 @@ class CLIChatStore:
         self,
         *,
         older_than_days: float | None,
+        started_before: str | None,
+        started_after: str | None,
+        model_like: str | None,
         title_like: str | None,
         end_reason: str | None,
         min_messages: int | None,
@@ -1762,6 +1765,17 @@ class CLIChatStore:
         """Preview or remove at most 200 stale, ended, unpinned local sessions."""
         now = datetime.now(UTC).timestamp()
         cutoff = now - older_than_days * 86400 if older_than_days is not None else None
+
+        def parse_started_bound(value: str | None) -> float | None:
+            if value is None:
+                return None
+            parsed = datetime.fromisoformat(value)
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=UTC)
+            return parsed.timestamp()
+
+        started_before_timestamp = parse_started_bound(started_before)
+        started_after_timestamp = parse_started_bound(started_after)
         with self.runs.connection() as connection:
             if not dry_run:
                 connection.execute("BEGIN IMMEDIATE")
@@ -1783,9 +1797,12 @@ class CLIChatStore:
                 if row["pinned"] or (row["archived"] and not include_archived):
                     continue
                 title = str(row["title"] or row["id"])
+                model = str(row["model"])
                 reason = row["end_reason"]
                 message_count = int(row["message_count"])
                 if title_like is not None and title_like.casefold() not in title.casefold():
+                    continue
+                if model_like is not None and model_like.casefold() not in model.casefold():
                     continue
                 if end_reason is not None and reason != end_reason:
                     continue
@@ -1813,6 +1830,10 @@ class CLIChatStore:
                 if invalid_timestamp or not timestamps or started_at is None:
                     continue
                 last_active = max(timestamps)
+                if started_before_timestamp is not None and started_at >= started_before_timestamp:
+                    continue
+                if started_after_timestamp is not None and started_at <= started_after_timestamp:
+                    continue
                 if cutoff is not None and last_active > cutoff:
                     continue
                 matches.append(
@@ -1820,7 +1841,7 @@ class CLIChatStore:
                         "id": str(row["id"]),
                         "source": "xaa",
                         "title": title,
-                        "model": str(row["model"]),
+                        "model": model,
                         "started_at": started_at,
                         "last_active": last_active,
                         "message_count": message_count,
