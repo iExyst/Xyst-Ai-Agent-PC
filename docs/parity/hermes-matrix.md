@@ -2221,3 +2221,7 @@ Full release workflow [47835252818](https://github.com/iExyst/Xyst-Ai-Agent-PC/a
 ## Preserve bounded empty-response retries (2026-12-07)
 
 A metadata-only saved assistant response with no later answer/response request blocks recovery without another inference. A persisted repair request after that event continues through the existing bounded retry path. This preserves safe recovery and authorized retries. The focused retry, recovery, and session suites pass locally (**13 tests**); exact-head full acceptance is pending.
+
+## Discover configured Hermes cron delivery targets (2026-12-08)
+
+Added authenticated `GET /api/cron/delivery-targets`. It always reports the local save-only destination and adds ntfy only when configured, email recipients only when authorized, and Telegram users only when linked to the configured bot account. Response fields follow the pinned Hermes target shape, and credentials are excluded. The focused ntfy API suite passes (**20 tests**), including authentication, default local target, configured ntfy discovery, and token-redaction checks. OpenAPI export/audit (**275 operations, 226 schemas, 109 typed request bodies**), generated TypeScript, desktop typecheck and **22 client tests**, Ruff/format, and strict Pyright pass locally. Exact-head Windows and release acceptance are pending; email/Telegram discovery coverage and broader cron delivery semantics remain partial.

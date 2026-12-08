@@ -11169,6 +11169,37 @@
         "summary": "A2A Jsonrpc"
       }
     },
+    "/api/cron/delivery-targets": {
+      "get": {
+        "operationId": "list_hermes_job_delivery_targets_api_cron_delivery_targets_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "items": {
+                      "additionalProperties": true,
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "title": "Response List Hermes Job Delivery Targets Api Cron Delivery Targets Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Hermes Job Delivery Targets"
+      }
+    },
     "/api/cron/jobs": {
       "get": {
         "operationId": "list_hermes_jobs_api_cron_jobs_get",

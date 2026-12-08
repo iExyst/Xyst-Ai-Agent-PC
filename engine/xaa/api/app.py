@@ -7126,6 +7126,60 @@ def create_app(
         destination = f"telegram:{account_id}:{external_identity}"
         return destination, destination, f"telegram:{external_identity}"
 
+    @app.get("/api/cron/delivery-targets")
+    def list_hermes_job_delivery_targets(
+        _: None = Depends(authenticate),
+    ) -> dict[str, list[dict[str, Any]]]:
+        targets: list[dict[str, Any]] = [
+            {
+                "id": "local",
+                "name": "Local (save only)",
+                "home_target_set": True,
+                "home_env_var": None,
+            }
+        ]
+        if credential_store is None:
+            return {"targets": targets}
+
+        ntfy_status = current_ntfy_status()
+        if ntfy_status["configured"]:
+            targets.append(
+                {
+                    "id": "ntfy",
+                    "name": f"ntfy:{ntfy_status['publish_topic']}",
+                    "home_target_set": True,
+                    "home_env_var": None,
+                }
+            )
+
+        email = email_status(None)
+        if email["configured"]:
+            targets.extend(
+                {
+                    "id": f"email:{recipient}",
+                    "name": f"Email: {recipient}",
+                    "home_target_set": True,
+                    "home_env_var": None,
+                }
+                for recipient in email["authorized_senders"]
+            )
+
+        if credential_store.get("telegram-bot") is not None:
+            account_id = (
+                credential_store.get("telegram-bot-account") or telegram_store.latest_account_id()
+            )
+            if account_id is not None:
+                targets.extend(
+                    {
+                        "id": f"telegram:{user_id}",
+                        "name": f"Telegram: {user_id}",
+                        "home_target_set": True,
+                        "home_env_var": None,
+                    }
+                    for user_id in telegram_store.linked_users(account_id)
+                )
+        return {"targets": targets}
+
     @app.get("/api/cron/jobs")
     @app.get("/api/jobs")
     def list_hermes_jobs(

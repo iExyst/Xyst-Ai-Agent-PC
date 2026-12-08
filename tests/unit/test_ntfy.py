@@ -553,6 +553,17 @@ def test_ntfy_api_keeps_tokens_in_vault_and_reconciles_ambiguous_reply(
     headers = {"Authorization": f"Bearer {'a' * 40}"}
     with TestClient(app) as client:
         assert client.get("/channels/ntfy").status_code == 401
+        assert client.get("/api/cron/delivery-targets").status_code == 401
+        local_targets = client.get("/api/cron/delivery-targets", headers=headers)
+        assert local_targets.status_code == 200
+        assert local_targets.json()["targets"] == [
+            {
+                "id": "local",
+                "name": "Local (save only)",
+                "home_target_set": True,
+                "home_env_var": None,
+            }
+        ]
         unconfigured_job = client.post(
             "/api/jobs",
             headers=headers,
@@ -580,6 +591,14 @@ def test_ntfy_api_keeps_tokens_in_vault_and_reconciles_ambiguous_reply(
         assert "private-publish-token" not in saved.text
         assert credentials.get("ntfy-read-token") == "private-read-token"
         assert credentials.get("ntfy-publish-token") == "private-publish-token"
+        delivery_targets = client.get("/api/cron/delivery-targets", headers=headers)
+        assert delivery_targets.status_code == 200
+        assert [target["id"] for target in delivery_targets.json()["targets"]] == [
+            "local",
+            "ntfy",
+        ]
+        assert "private-read-token" not in delivery_targets.text
+        assert "private-publish-token" not in delivery_targets.text
         with runs.connection() as connection:
             connection.execute(
                 "UPDATE provider_profiles SET selected_model='fixture/model' WHERE id='lm-studio'"
