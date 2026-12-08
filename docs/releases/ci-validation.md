@@ -1,3 +1,7 @@
+# Exact-head full release acceptance (2026-12-08)
+
+Full `acceptance=all` workflow [48175525285](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/48175525285) passed all five jobs on `912288c0ffb05d6f44fc334c6f7757a2ba14ecc7`. Windows source passed **2,211 tests, 51 skipped in 850.77 seconds**; unsigned installer lifecycle, schema-1/schema-35 installed-profile migrations through schema 65, Ubuntu 24.04 WSL procedure checks, and Docker acceptance all passed. The migrations report SQLite integrity `ok`, zero foreign-key violations, and preserved records and attachments. The unsigned 0.1.1 x64 installer is **80,612,182 bytes**, SHA-256 `2471f0ec4c63c569a095cbab819813621de24da293a54555b13fc7e0251ea902`, matching its manifest. All source, installer, migration, WSL, Docker, desktop, browser, voice-ingress, and recovery evidence is retained in [`.acceptance/hosted-full-48175525285/`](../../.acceptance/hosted-full-48175525285/). No live model inference or physical microphone capture ran in CI; the authorized local microphone retest recorded silence. Installer remains unsigned and is not a final release candidate.
+
 # Hosted Windows source checks
 
 ## Exact-head full acceptance (2026-12-08)
