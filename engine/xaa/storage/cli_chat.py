@@ -8,6 +8,7 @@ import re
 import unicodedata
 from collections.abc import Iterator
 from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
 from typing import Any, Literal, cast
 from uuid import uuid4
 
@@ -2067,6 +2068,8 @@ class CLIChatStore:
         max_tool_calls: int | None,
         include_archived: bool,
         dry_run: bool,
+        min_cost: Decimal | None = None,
+        max_cost: Decimal | None = None,
     ) -> dict[str, Any]:
         """Preview or remove at most 200 stale, ended, unpinned local sessions."""
         now = datetime.now(UTC).timestamp()
@@ -2103,8 +2106,12 @@ class CLIChatStore:
             if not dry_run:
                 connection.execute("BEGIN IMMEDIATE")
             token_counts: dict[str, int] = {}
+            cost_totals: dict[str, Decimal] = {}
             unknown_token_usage_sessions: set[str] = set()
-            if min_tokens is not None or max_tokens is not None:
+            unknown_cost_sessions: set[str] = set()
+            filter_tokens = min_tokens is not None or max_tokens is not None
+            filter_cost = min_cost is not None or max_cost is not None
+            if filter_tokens or filter_cost:
                 local_session_ids = {
                     str(item["id"])
                     for item in connection.execute(
@@ -2126,6 +2133,7 @@ class CLIChatStore:
                     run_id_value = linked_row["run_id"]
                     if not isinstance(run_id_value, str):
                         unknown_token_usage_sessions.add(session_id)
+                        unknown_cost_sessions.add(session_id)
                         continue
                     message_run_sessions.setdefault(run_id_value, set()).add(session_id)
                 token_run_sessions: dict[str, set[str]] = {}
@@ -2138,20 +2146,22 @@ class CLIChatStore:
                         queued_payload: Any = json.loads(str(queued_row["payload"]))
                     except (TypeError, ValueError):
                         unknown_token_usage_sessions.update(message_run_sessions.get(run_id, set()))
+                        unknown_cost_sessions.update(message_run_sessions.get(run_id, set()))
                         continue
                     if not isinstance(queued_payload, dict):
                         unknown_token_usage_sessions.update(message_run_sessions.get(run_id, set()))
+                        unknown_cost_sessions.update(message_run_sessions.get(run_id, set()))
                         continue
                     session_id = cast(dict[str, Any], queued_payload).get("hermes_session_id")
                     if isinstance(session_id, str) and session_id in local_session_ids:
                         token_run_sessions.setdefault(run_id, set()).add(session_id)
                 for run_id, session_ids in message_run_sessions.items():
-                    unknown_token_usage_sessions.update(
-                        session_ids - token_run_sessions.get(run_id, set())
-                    )
+                    unresolved = session_ids - token_run_sessions.get(run_id, set())
+                    unknown_token_usage_sessions.update(unresolved)
+                    unknown_cost_sessions.update(unresolved)
                 token_run_ids = sorted(token_run_sessions)
                 if len(token_run_ids) > _MAX_SESSION_PRUNE_RUNS:
-                    raise ValueError("Token-filter scan exceeds the 20,000-run safety limit.")
+                    raise ValueError("Usage-filter scan exceeds the 20,000-run safety limit.")
                 events_by_run: dict[str, list[dict[str, Any]]] = {}
                 malformed_runs: set[str] = set()
                 for start in range(0, len(token_run_ids), 400):
@@ -2184,19 +2194,67 @@ class CLIChatStore:
                     events = events_by_run.get(run_id)
                     if not events or run_id in malformed_runs:
                         unknown_token_usage_sessions.update(session_ids)
+                        unknown_cost_sessions.update(session_ids)
                         continue
                     try:
                         usage = self.runs.token_usage_from_events(events)
                     except (KeyError, TypeError, ValueError):
                         unknown_token_usage_sessions.update(session_ids)
+                        unknown_cost_sessions.update(session_ids)
                         continue
                     if usage["unmeasured_calls"]:
                         unknown_token_usage_sessions.update(session_ids)
-                        continue
-                    for session_id in session_ids:
-                        token_counts[session_id] = (
-                            token_counts.get(session_id, 0) + usage["total_tokens"]
-                        )
+                        unknown_cost_sessions.update(session_ids)
+                    elif filter_tokens:
+                        for session_id in session_ids:
+                            token_counts[session_id] = (
+                                token_counts.get(session_id, 0) + usage["total_tokens"]
+                            )
+                    if filter_cost:
+                        try:
+                            cost_total = Decimal(0)
+                            inference_events = [
+                                event
+                                for event in events
+                                if event["event_type"]
+                                in {
+                                    "model.message",
+                                    "model.incomplete",
+                                    "task.model.message",
+                                    "task.model.incomplete",
+                                    "diagnostic.inference.completed",
+                                    "mcp.sampling.completed",
+                                    "mcp.sampling.failed",
+                                }
+                            ]
+                            if usage["unmeasured_calls"] or not inference_events:
+                                unknown_cost_sessions.update(session_ids)
+                                continue
+                            for event in inference_events:
+                                usage_payload = event["payload"].get("usage")
+                                if not isinstance(usage_payload, dict):
+                                    raise TypeError("Cost usage is missing.")
+                                usage_data = cast(dict[str, Any], usage_payload)
+                                actual_cost = usage_data.get("actual_cost_usd")
+                                estimated_cost = usage_data.get("estimated_cost_usd")
+                                if actual_cost is None and estimated_cost is None:
+                                    raise ValueError("Cost usage is missing.")
+                                raw_cost = (
+                                    actual_cost if actual_cost is not None else estimated_cost
+                                )
+                                if isinstance(raw_cost, bool):
+                                    raise TypeError("Cost usage is invalid.")
+                                parsed_cost = Decimal(str(raw_cost))
+                                if not parsed_cost.is_finite() or parsed_cost < 0:
+                                    raise ValueError("Cost usage is invalid.")
+                                cost_total += parsed_cost
+                        except (InvalidOperation, ValueError, TypeError):
+                            unknown_cost_sessions.update(session_ids)
+                        else:
+                            for session_id in session_ids:
+                                cost_totals[session_id] = (
+                                    cost_totals.get(session_id, Decimal(0)) + cost_total
+                                )
             tool_call_counts: dict[str, int] = {}
             unknown_tool_call_counts: set[str] = set()
             if min_tool_calls is not None or max_tool_calls is not None:
@@ -2323,6 +2381,14 @@ class CLIChatStore:
                     if min_tokens is not None and token_count < min_tokens:
                         continue
                     if max_tokens is not None and token_count > max_tokens:
+                        continue
+                if min_cost is not None or max_cost is not None:
+                    if session_id in unknown_cost_sessions or session_id not in cost_totals:
+                        continue
+                    cost_total = cost_totals[session_id]
+                    if min_cost is not None and cost_total < min_cost:
+                        continue
+                    if max_cost is not None and cost_total > max_cost:
                         continue
                 if user_id is not None and str(row["account_id"]) != user_id:
                     continue

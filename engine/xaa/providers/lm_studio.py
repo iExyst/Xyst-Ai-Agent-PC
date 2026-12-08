@@ -66,7 +66,7 @@ class ContextLimitError(ProviderError):
         counter_error_code: str | None = None,
         counted_prompt_tokens: int | None = None,
         reported_prompt_tokens: int | None = None,
-        measured_usage: dict[str, int] | None = None,
+        measured_usage: dict[str, Any] | None = None,
     ) -> None:
         super().__init__(message)
         self.reason = reason
@@ -885,7 +885,7 @@ class LMStudioProvider:
                         "LM Studio returned empty or oversized OCR text for a scanned PDF page."
                     )
                 transcripts.append(f"[Scanned PDF OCR — page {page_number}]\n{text}")
-                measured_calls.append((str(uuid4()), usage.model_dump()))
+                measured_calls.append((str(uuid4()), usage.event_payload()))
             result = "\n\n".join(transcripts)
             if len(result) > 44_000:
                 raise ProviderError("LM Studio returned too much OCR text for a scanned PDF.")
@@ -957,9 +957,9 @@ class LMStudioProvider:
             return
         if reported == counted.prompt_tokens + EXACT_CONTEXT_USAGE_MARGIN_TOKENS:
             return
-        measured_usage: dict[str, int] | None = None
+        measured_usage: dict[str, Any] | None = None
         try:
-            measured_usage = TokenUsage.model_validate(usage).model_dump()
+            measured_usage = TokenUsage.model_validate(usage).event_payload()
         except (ValueError, TypeError):  # Invalid optional usage cannot be safely accounted.
             measured_usage = None
         raise ContextLimitError(

@@ -5122,12 +5122,16 @@ export interface components {
             last_active_after?: string | null;
             /** Last Active Before */
             last_active_before?: string | null;
+            /** Max Cost */
+            max_cost?: number | string | null;
             /** Max Messages */
             max_messages?: number | null;
             /** Max Tokens */
             max_tokens?: number | null;
             /** Max Tool Calls */
             max_tool_calls?: number | null;
+            /** Min Cost */
+            min_cost?: number | string | null;
             /** Min Messages */
             min_messages?: number | null;
             /** Min Tokens */

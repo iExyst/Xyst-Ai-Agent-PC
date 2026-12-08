@@ -5479,6 +5479,96 @@ def test_hermes_session_prune_filters_by_measured_tokens(workspace_tmp_path: Pat
         )
 
 
+def test_hermes_session_prune_filters_only_sessions_with_reported_cost(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "session-prune-cost.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    old = (datetime.now(UTC) - timedelta(days=120)).isoformat()
+    sessions = {
+        "prune-cost-actual": {
+            "actual_cost_usd": "0.012500",
+            "estimated_cost_usd": "0.020000",
+        },
+        "prune-cost-estimated": {"estimated_cost_usd": "0.020000"},
+        "prune-cost-unknown": {},
+    }
+    with store.connection() as connection:
+        for session_id in sessions:
+            connection.execute(
+                "INSERT INTO sessions(id,channel,account_id,title,created_at,updated_at,ended_at) "
+                "VALUES(?,'cli','local-user',?,?,?,?)",
+                (session_id, session_id, old, old, old),
+            )
+            connection.execute(
+                "INSERT INTO cli_chat_config(session_id,model,workspace,mode) "
+                "VALUES(?, 'compatible::provider-model', NULL, 'observe')",
+                (session_id,),
+            )
+    for session_id, cost_fields in sessions.items():
+        run = store.create_run(
+            objective="Persist provider-reported cost",
+            acceptance_criteria=[],
+            workspace=None,
+            mode="observe",
+            model="compatible::provider-model",
+        )
+        run_id = str(run["id"])
+        with store.connection() as connection:
+            connection.execute("UPDATE runs SET state='completed' WHERE id=?", (run_id,))
+            queued_row = connection.execute(
+                "SELECT payload FROM run_events WHERE run_id=? AND event_type='run.queued'",
+                (run_id,),
+            ).fetchone()
+            assert queued_row is not None
+            queued_payload = json.loads(str(queued_row["payload"]))
+            queued_payload["hermes_session_id"] = session_id
+            connection.execute(
+                "UPDATE run_events SET payload=? WHERE run_id=? AND event_type='run.queued'",
+                (json.dumps(queued_payload), run_id),
+            )
+            store.record_event(
+                connection, run_id, "model.inference.started", {"inference_id": session_id}
+            )
+            store.record_event(
+                connection,
+                run_id,
+                "model.message",
+                {
+                    "inference_id": session_id,
+                    "usage": {
+                        "prompt_tokens": 3,
+                        "completion_tokens": 2,
+                        "total_tokens": 5,
+                        **cost_fields,
+                    },
+                },
+            )
+            connection.execute(
+                "INSERT INTO messages(id,session_id,run_id,sequence,role,content,created_at) "
+                "VALUES(?,?,?,1,'assistant','answer',?)",
+                (f"{session_id}:1", session_id, run_id, old),
+            )
+
+    with TestClient(app) as client:
+        path = "/api/sessions/prune"
+        minimum = client.post(path, headers=HEADERS, json={"min_cost": 0.0125, "dry_run": True})
+        assert minimum.status_code == 200, minimum.text
+        assert {row["id"] for row in minimum.json()["sessions"]} == {
+            "prune-cost-actual",
+            "prune-cost-estimated",
+        }
+        maximum = client.post(path, headers=HEADERS, json={"max_cost": 0.015, "dry_run": True})
+        assert maximum.status_code == 200, maximum.text
+        assert [row["id"] for row in maximum.json()["sessions"]] == ["prune-cost-actual"]
+        invalid_range = client.post(
+            path,
+            headers=HEADERS,
+            json={"min_cost": 0.02, "max_cost": 0.01, "dry_run": True},
+        )
+        assert invalid_range.status_code == 422
+
+
 def test_hermes_session_prune_preserves_incomplete_compression_lineages(
     workspace_tmp_path: Path,
 ) -> None:

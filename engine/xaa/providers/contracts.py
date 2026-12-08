@@ -1,8 +1,9 @@
 """Validated OpenAI-compatible completion boundary."""
 
+from decimal import Decimal, InvalidOperation
 from typing import Any, Literal, cast
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class FunctionCall(BaseModel):
@@ -44,12 +45,33 @@ class TokenUsage(BaseModel):
     prompt_tokens: int = Field(ge=0)
     completion_tokens: int = Field(ge=0)
     total_tokens: int = Field(ge=0)
+    actual_cost_usd: Decimal | None = Field(default=None, ge=0, max_digits=24, decimal_places=12)
+    estimated_cost_usd: Decimal | None = Field(default=None, ge=0, max_digits=24, decimal_places=12)
+
+    @field_validator("actual_cost_usd", "estimated_cost_usd", mode="before")
+    @classmethod
+    def parse_reported_cost(cls, value: Any) -> Decimal | None:
+        if value is None:
+            return None
+        if isinstance(value, bool) or not isinstance(value, (str, int, float, Decimal)):
+            raise TypeError("Provider cost must be a decimal USD amount.")
+        try:
+            cost = Decimal(str(value))
+        except (InvalidOperation, ValueError) as exc:
+            raise ValueError("Provider cost must be a decimal USD amount.") from exc
+        if not cost.is_finite() or cost < 0:
+            raise ValueError("Provider cost must be finite and non-negative.")
+        return cost
 
     @model_validator(mode="after")
     def consistent_total(self) -> "TokenUsage":
         if self.total_tokens != self.prompt_tokens + self.completion_tokens:
             raise ValueError("Provider token totals are inconsistent.")
         return self
+
+    def event_payload(self) -> dict[str, Any]:
+        """Return JSON-safe measured usage while preserving explicitly reported cost."""
+        return self.model_dump(mode="json", exclude_none=True)
 
 
 def public_assistant_message(message: dict[str, Any]) -> dict[str, Any]:

@@ -3693,6 +3693,21 @@
             ],
             "title": "Last Active Before"
           },
+          "max_cost": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Cost"
+          },
           "max_messages": {
             "anyOf": [
               {
@@ -3731,6 +3746,21 @@
               }
             ],
             "title": "Max Tool Calls"
+          },
+          "min_cost": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Cost"
           },
           "min_messages": {
             "anyOf": [

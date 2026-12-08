@@ -843,7 +843,7 @@ class SpecialistRunner:
                 raise SpecialistInferenceTimeout("chat") from exc
         choice = validate_completion(response)
         usage = (
-            TokenUsage.model_validate(response["usage"]).model_dump()
+            TokenUsage.model_validate(response["usage"]).event_payload()
             if response.get("usage") is not None
             else None
         )

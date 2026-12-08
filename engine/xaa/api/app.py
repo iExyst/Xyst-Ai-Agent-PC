@@ -21,6 +21,7 @@ from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -444,6 +445,8 @@ class HermesSessionPruneRequest(BaseModel):
     max_messages: StrictInt | None = Field(default=None, ge=0, le=500_000)
     min_tokens: StrictInt | None = Field(default=None, ge=0, le=100_000_000)
     max_tokens: StrictInt | None = Field(default=None, ge=0, le=100_000_000)
+    min_cost: Decimal | None = Field(default=None, ge=0, max_digits=24, decimal_places=12)
+    max_cost: Decimal | None = Field(default=None, ge=0, max_digits=24, decimal_places=12)
     min_tool_calls: StrictInt | None = Field(default=None, ge=0, le=500_000)
     max_tool_calls: StrictInt | None = Field(default=None, ge=0, le=500_000)
     include_archived: StrictBool = False
@@ -459,6 +462,21 @@ class HermesSessionPruneRequest(BaseModel):
         except ValueError as exc:
             raise ValueError("Session time bounds must be ISO-8601 timestamps.") from exc
         return value
+
+    @field_validator("min_cost", "max_cost", mode="before")
+    @classmethod
+    def parse_cost_bound(cls, value: Any) -> Decimal | None:
+        if value is None:
+            return None
+        if isinstance(value, bool) or not isinstance(value, (str, int, float, Decimal)):
+            raise TypeError("Cost bounds must be decimal USD amounts.")
+        try:
+            amount = Decimal(str(value))
+        except (ValueError, ArithmeticError) as exc:
+            raise ValueError("Cost bounds must be decimal USD amounts.") from exc
+        if not amount.is_finite() or amount < 0:
+            raise ValueError("Cost bounds must be finite and non-negative.")
+        return amount
 
     @model_validator(mode="after")
     def validate_filter_ranges(self) -> HermesSessionPruneRequest:
@@ -480,6 +498,12 @@ class HermesSessionPruneRequest(BaseModel):
             and self.min_tokens > self.max_tokens
         ):
             raise ValueError("min_tokens must not exceed max_tokens.")
+        if (
+            self.min_cost is not None
+            and self.max_cost is not None
+            and self.min_cost > self.max_cost
+        ):
+            raise ValueError("min_cost must not exceed max_cost.")
         if self.branch_like is not None and not self.branch_like.strip():
             raise ValueError("branch_like must not be blank.")
         return self
@@ -12329,6 +12353,8 @@ def create_app(
             "max_messages",
             "min_tokens",
             "max_tokens",
+            "min_cost",
+            "max_cost",
             "min_tool_calls",
             "max_tool_calls",
         )
@@ -12364,6 +12390,8 @@ def create_app(
                 max_messages=payload.max_messages,
                 min_tokens=payload.min_tokens,
                 max_tokens=payload.max_tokens,
+                min_cost=payload.min_cost,
+                max_cost=payload.max_cost,
                 min_tool_calls=payload.min_tool_calls,
                 max_tool_calls=payload.max_tool_calls,
                 include_archived=payload.include_archived,

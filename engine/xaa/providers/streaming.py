@@ -55,7 +55,7 @@ class CompletionAssembler:
         self.content = ""
         self.calls: dict[int, dict[str, Any]] = {}
         self.finish_reason: str | None = None
-        self.usage: dict[str, int] | None = None
+        self.usage: dict[str, Any] | None = None
         self.received_bytes = 0
 
     def feed(self, raw: str) -> str:
@@ -65,7 +65,7 @@ class CompletionAssembler:
                 raise ValueError("Stream exceeds transport allowance.")
             chunk = StreamChunk.model_validate_json(raw)
             if chunk.usage is not None:
-                self.usage = chunk.usage.model_dump()
+                self.usage = chunk.usage.event_payload()
             if not chunk.choices:
                 return ""
             choice = chunk.choices[0]

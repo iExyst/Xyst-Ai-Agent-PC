@@ -48,7 +48,12 @@ def test_fragmented_stream_assembles_tool_ids_names_arguments_and_ignores_reason
         json.dumps(
             {
                 "choices": [],
-                "usage": {"prompt_tokens": 2, "completion_tokens": 3, "total_tokens": 5},
+                "usage": {
+                    "prompt_tokens": 2,
+                    "completion_tokens": 3,
+                    "total_tokens": 5,
+                    "actual_cost_usd": "0.00012500",
+                },
             }
         )
     )
@@ -58,6 +63,7 @@ def test_fragmented_stream_assembles_tool_ids_names_arguments_and_ignores_reason
     assert json.loads(call["function"]["arguments"]) == {"path": "文件.txt"}
     assert "private reasoning" not in json.dumps(response)
     assert response["usage"]["total_tokens"] == 5
+    assert response["usage"]["actual_cost_usd"] == "0.00012500"
 
 
 @pytest.mark.parametrize(

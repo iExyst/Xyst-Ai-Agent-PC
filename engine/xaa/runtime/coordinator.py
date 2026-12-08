@@ -255,7 +255,7 @@ class Coordinator:
                     **admission,
                 )
             usage = (
-                TokenUsage.model_validate(response["usage"]).model_dump()
+                TokenUsage.model_validate(response["usage"]).event_payload()
                 if response.get("usage") is not None
                 else None
             )
@@ -443,7 +443,7 @@ class Coordinator:
                     )
                 raise
             usage = (
-                TokenUsage.model_validate(response["usage"]).model_dump()
+                TokenUsage.model_validate(response["usage"]).event_payload()
                 if response.get("usage") is not None
                 else None
             )
@@ -3069,7 +3069,7 @@ class Coordinator:
                 )
                 choice = validate_completion(response)
                 usage = (
-                    TokenUsage.model_validate(response["usage"]).model_dump()
+                    TokenUsage.model_validate(response["usage"]).event_payload()
                     if response.get("usage") is not None
                     else None
                 )
