@@ -9174,6 +9174,8 @@ export interface operations {
             query?: {
                 limit?: number;
                 after_row_id?: number;
+                include_ancestors?: boolean;
+                after_session_id?: string | null;
             };
             header?: never;
             path: {
