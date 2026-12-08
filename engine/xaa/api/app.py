@@ -1523,6 +1523,11 @@ class HermesJobPatchRequest(BaseModel):
     enabled: bool | None = None
 
 
+class HermesCronJobUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    updates: dict[str, Any]
+
+
 class ScheduleDeliveryDestinationsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     telegram_user_id: str | None = Field(default=None, pattern=r"^[0-9]{1,20}$")
@@ -7119,6 +7124,7 @@ def create_app(
         destination = f"telegram:{account_id}:{external_identity}"
         return destination, destination, f"telegram:{external_identity}"
 
+    @app.get("/api/cron/jobs")
     @app.get("/api/jobs")
     def list_hermes_jobs(
         include_disabled: str = Query(default=""),
@@ -7133,6 +7139,7 @@ def create_app(
             ]
         }
 
+    @app.post("/api/cron/jobs")
     @app.post("/api/jobs")
     def create_hermes_job(
         payload: HermesJobCreateRequest,
@@ -7277,6 +7284,7 @@ def create_app(
             ),
         }
 
+    @app.get("/api/cron/jobs/{job_id}")
     @app.get("/api/jobs/{job_id}")
     def get_hermes_job(
         job_id: str,
@@ -7364,6 +7372,16 @@ def create_app(
             raise HTTPException(status_code=404, detail="Job not found.")
         return {"job": hermes_job_record(job)}
 
+    @app.put("/api/cron/jobs/{job_id}")
+    def update_pinned_cron_job(
+        payload: HermesCronJobUpdateRequest,
+        job_id: str,
+        _: None = Depends(authenticate),
+    ) -> dict[str, Any]:
+        patch = HermesJobPatchRequest.model_validate(payload.updates)
+        return patch_hermes_job(patch, job_id, _)
+
+    @app.delete("/api/cron/jobs/{job_id}")
     @app.delete("/api/jobs/{job_id}")
     async def delete_hermes_job(
         job_id: str,
@@ -7379,6 +7397,7 @@ def create_app(
             await cancel_run_with_reason(run_id, "job_removed_while_running")
         return {"ok": True}
 
+    @app.post("/api/cron/jobs/{job_id}/pause")
     @app.post("/api/jobs/{job_id}/pause")
     def pause_hermes_job(
         job_id: str,
@@ -7390,6 +7409,7 @@ def create_app(
         assert updated is not None
         return {"job": hermes_job_record(updated)}
 
+    @app.post("/api/cron/jobs/{job_id}/resume")
     @app.post("/api/jobs/{job_id}/resume")
     def resume_hermes_job(
         job_id: str,
@@ -7404,6 +7424,7 @@ def create_app(
         assert updated is not None
         return {"job": hermes_job_record(updated)}
 
+    @app.post("/api/cron/jobs/{job_id}/trigger")
     @app.post("/api/jobs/{job_id}/run")
     async def run_hermes_job(
         job_id: str,

@@ -1724,6 +1724,76 @@ def test_hermes_job_run_history_is_authenticated_bounded_and_newest_first(
         assert client.get("/api/cron/jobs/ffffffffffff/runs", headers=HEADERS).status_code == 404
 
 
+def test_pinned_cron_job_route_subset_uses_durable_local_jobs(
+    workspace_tmp_path: Path, monkeypatch
+) -> None:
+    store = RunStore(workspace_tmp_path / "pinned-cron-job-routes.sqlite3")
+    app = create_app(
+        ScheduleProvider(), SecretStr(TOKEN), store=store, shutdown_callback=lambda: None
+    )
+    with store.connection() as connection:
+        connection.execute(
+            "UPDATE provider_profiles SET selected_model='fixture/model' WHERE id='lm-studio'"
+        )
+    submitted: list[str] = []
+    monkeypatch.setattr(
+        "xaa.api.app.RunSupervisor.submit", lambda _self, run_id: submitted.append(run_id)
+    )
+    with TestClient(app) as client:
+        assert client.get("/api/cron/jobs").status_code == 401
+        created = client.post(
+            "/api/cron/jobs",
+            headers=HEADERS,
+            json={
+                "name": "Canonical cron route",
+                "schedule": "0 9 * * *",
+                "prompt": "Inspect the current local project status.",
+            },
+        )
+        assert created.status_code == 200, created.text
+        job = created.json()["job"]
+        job_id = job["id"]
+        assert client.get("/api/cron/jobs", headers=HEADERS).json() == {"jobs": [job]}
+        assert client.get(f"/api/cron/jobs/{job_id}", headers=HEADERS).json() == {"job": job}
+        updated = client.put(
+            f"/api/cron/jobs/{job_id}",
+            headers=HEADERS,
+            json={"updates": {"name": "Updated canonical cron route"}},
+        )
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["job"]["name"] == "Updated canonical cron route"
+        job = updated.json()["job"]
+        assert (
+            client.put(
+                f"/api/cron/jobs/{job_id}", headers=HEADERS, json={"updates": {}}
+            ).status_code
+            == 400
+        )
+        assert client.post(f"/api/cron/jobs/{job_id}/pause", headers=HEADERS).status_code == 200
+        assert (
+            client.get(f"/api/cron/jobs/{job_id}", headers=HEADERS).json()["job"]["enabled"]
+            is False
+        )
+        assert client.post(f"/api/cron/jobs/{job_id}/resume", headers=HEADERS).status_code == 200
+
+        triggered = client.post(
+            f"/api/cron/jobs/{job_id}/trigger",
+            headers={**HEADERS, "Idempotency-Key": "canonical-cron-trigger"},
+        )
+        assert triggered.status_code == 200, triggered.text
+        run_id = triggered.json()["run_id"]
+        assert submitted == [run_id]
+        assert (
+            client.get(f"/api/cron/jobs/{job_id}/runs", headers=HEADERS).json()["runs"][0]["run_id"]
+            == run_id
+        )
+        with store.connection() as connection:
+            connection.execute("UPDATE runs SET state='completed' WHERE id=?", (run_id,))
+        deleted = client.delete(f"/api/cron/jobs/{job_id}", headers=HEADERS)
+        assert deleted.status_code == 200 and deleted.json() == {"ok": True}
+        assert client.get(f"/api/cron/jobs/{job_id}", headers=HEADERS).status_code == 404
+
+
 def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monkeypatch) -> None:
     store = RunStore(workspace_tmp_path / "hermes-jobs-api.sqlite3")
     app = create_app(
