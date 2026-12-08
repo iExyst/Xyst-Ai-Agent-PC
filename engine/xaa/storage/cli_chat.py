@@ -1756,6 +1756,9 @@ class CLIChatStore:
         started_after: str | None,
         cwd_prefix: str | None,
         provider: str | None,
+        user_id: str | None,
+        chat_id: str | None,
+        chat_type: str | None,
         model_like: str | None,
         title_like: str | None,
         end_reason: str | None,
@@ -1841,7 +1844,7 @@ class CLIChatStore:
                             tool_call_counts.get(session_id, 0) + call_count
                         )
             rows = connection.execute(
-                "SELECT s.id,s.title,s.created_at,s.updated_at,s.ended_at,s.end_reason,"
+                "SELECT s.id,s.channel,s.account_id,s.title,s.created_at,s.updated_at,s.ended_at,s.end_reason,"
                 "s.archived,s.pinned,c.model,"
                 "c.workspace,"
                 "((SELECT COUNT(*) FROM messages AS m WHERE m.session_id=s.id) + "
@@ -1907,6 +1910,12 @@ class CLIChatStore:
                 if max_messages is not None and message_count > max_messages:
                     continue
                 session_id = str(row["id"])
+                if user_id is not None and str(row["account_id"]) != user_id:
+                    continue
+                if chat_id is not None and session_id != chat_id:
+                    continue
+                if chat_type is not None and str(row["channel"]) != chat_type:
+                    continue
                 if (
                     min_tool_calls is not None or max_tool_calls is not None
                 ) and session_id in unknown_tool_call_counts:

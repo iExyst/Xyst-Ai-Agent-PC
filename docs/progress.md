@@ -6753,3 +6753,7 @@ Added the pinned Hermes `provider` prune filter to authenticated `POST /api/sess
 ## One authorized microphone retest (2026-12-08)
 
 The single authorized 2-second physical-device retest enumerated the device and observed a live capture track, but all 34 input sample windows had zero RMS. X.A.A. rejected silence, created no WAV, stopped capture, and sent no audio to transcription or a model. Speech capture remains inconclusive; evidence is retained in [`.acceptance/physical-microphone-afacb32f-00dc-41d3-afc3-beeb8c2ee297/`](../.acceptance/physical-microphone-afacb32f-00dc-41d3-afc3-beeb8c2ee297/).
+
+## Filter local session pruning by identity (2026-12-08)
+
+Added the pinned Hermes `user_id`, `chat_id`, and `chat_type` filters to authenticated `POST /api/sessions/prune`, mapped to X.A.A.’s local account ID, exact session ID, and channel respectively. The local subset remains scoped to X.A.A. CLI sessions; these fields do not claim cross-channel identity parity. The filters suppress the implicit 90-day cutoff, while explicit age limits still combine with them. Regressions cover matching and nonmatching user/channel values, exact session ID matching, and inclusion of a local session older than 90 days. All API-server and CLI session tests pass (**130 tests**); Ruff, format, Pyright, OpenAPI audit (**275 operations, 228 schemas**), generated types, desktop typecheck and **22 client tests** pass locally. Exact-head release acceptance is pending. Overall progress remains approximately **74%**.

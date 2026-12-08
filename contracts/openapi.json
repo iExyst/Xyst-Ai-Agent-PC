@@ -3592,6 +3592,32 @@
         "additionalProperties": false,
         "description": "Safe local-session subset of Hermes' filterable prune request.",
         "properties": {
+          "chat_id": {
+            "anyOf": [
+              {
+                "maxLength": 160,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Id"
+          },
+          "chat_type": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Type"
+          },
           "cwd_prefix": {
             "anyOf": [
               {
@@ -3770,6 +3796,19 @@
               }
             ],
             "title": "Title Like"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "maxLength": 160,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
           }
         },
         "title": "HermesSessionPruneRequest",

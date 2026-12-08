@@ -5098,6 +5098,10 @@ export interface components {
          * @description Safe local-session subset of Hermes' filterable prune request.
          */
         HermesSessionPruneRequest: {
+            /** Chat Id */
+            chat_id?: string | null;
+            /** Chat Type */
+            chat_type?: string | null;
             /** Cwd Prefix */
             cwd_prefix?: string | null;
             /**
@@ -5137,6 +5141,8 @@ export interface components {
             started_before?: string | null;
             /** Title Like */
             title_like?: string | null;
+            /** User Id */
+            user_id?: string | null;
         };
         /** InstalledDistribution */
         InstalledDistribution: {

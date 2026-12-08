@@ -4871,6 +4871,50 @@ def test_hermes_session_prune_filters_by_provider(workspace_tmp_path: Path) -> N
         assert unsupported.status_code == 200, unsupported.text
         assert unsupported.json()["matched"] == 0
 
+        local_user = client.post(
+            path,
+            headers=HEADERS,
+            json={"user_id": "local-user", "dry_run": True},
+        )
+        assert local_user.status_code == 200, local_user.text
+        assert {row["id"] for row in local_user.json()["sessions"]} == {
+            session_id for session_id, _model, _created_at in models
+        }
+
+        other_user = client.post(
+            path,
+            headers=HEADERS,
+            json={"user_id": "another-user", "dry_run": True},
+        )
+        assert other_user.status_code == 200, other_user.text
+        assert other_user.json()["matched"] == 0
+
+        local_chat = client.post(
+            path,
+            headers=HEADERS,
+            json={"chat_id": "prune-profile-one", "dry_run": True},
+        )
+        assert local_chat.status_code == 200, local_chat.text
+        assert [row["id"] for row in local_chat.json()["sessions"]] == ["prune-profile-one"]
+
+        local_chat_type = client.post(
+            path,
+            headers=HEADERS,
+            json={"chat_type": "cli", "dry_run": True},
+        )
+        assert local_chat_type.status_code == 200, local_chat_type.text
+        assert {row["id"] for row in local_chat_type.json()["sessions"]} == {
+            session_id for session_id, _model, _created_at in models
+        }
+
+        other_chat_type = client.post(
+            path,
+            headers=HEADERS,
+            json={"chat_type": "telegram", "dry_run": True},
+        )
+        assert other_chat_type.status_code == 200, other_chat_type.text
+        assert other_chat_type.json()["matched"] == 0
+
 
 def test_hermes_session_prune_filters_by_workspace_path_boundary(
     workspace_tmp_path: Path,

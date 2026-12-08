@@ -431,6 +431,9 @@ class HermesSessionPruneRequest(BaseModel):
     cwd_prefix: StrictStr | None = Field(default=None, min_length=1, max_length=4096)
     source: Literal["xaa"] | None = None
     provider: StrictStr | None = Field(default=None, min_length=1, max_length=160)
+    user_id: StrictStr | None = Field(default=None, min_length=1, max_length=160)
+    chat_id: StrictStr | None = Field(default=None, min_length=1, max_length=160)
+    chat_type: StrictStr | None = Field(default=None, min_length=1, max_length=80)
     title_like: StrictStr | None = Field(default=None, min_length=1, max_length=80)
     model_like: StrictStr | None = Field(default=None, min_length=1, max_length=256)
     end_reason: StrictStr | None = Field(default=None, min_length=1, max_length=160)
@@ -12301,6 +12304,9 @@ def create_app(
         attributes = (
             "source",
             "provider",
+            "user_id",
+            "chat_id",
+            "chat_type",
             "cwd_prefix",
             "title_like",
             "model_like",
@@ -12328,6 +12334,9 @@ def create_app(
                 started_after=payload.started_after,
                 cwd_prefix=payload.cwd_prefix,
                 provider=payload.provider,
+                user_id=payload.user_id,
+                chat_id=payload.chat_id,
+                chat_type=payload.chat_type,
                 model_like=payload.model_like,
                 title_like=payload.title_like,
                 end_reason=payload.end_reason,
