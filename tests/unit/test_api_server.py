@@ -2979,6 +2979,36 @@ def test_v1_run_steering_is_authenticated_bounded_and_active_only(workspace_tmp_
     assert store.conversation_messages(run_id) == [steering_message]
 
 
+def test_v1_terminal_run_status_returns_unconsumed_steering(workspace_tmp_path: Path) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-pending-steering.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    run = store.create_run(
+        objective="Preserve steering if stopped",
+        acceptance_criteria=[],
+        workspace=None,
+        mode="observe",
+        model="fixture/model",
+    )
+    run_id = str(run["id"])
+    with store.connection() as connection:
+        connection.execute("UPDATE runs SET state='running' WHERE id=?", (run_id,))
+    assert store.acquire_lease(run_id, "pending-steering-test", seconds=180) is not None
+
+    with TestClient(app) as client:
+        accepted = client.post(
+            f"/v1/runs/{run_id}/steer",
+            headers=HEADERS,
+            json={"input": "Finish the report with the latest figures."},
+        )
+        assert accepted.status_code == 200, accepted.text
+        store.transition(run_id, RunState.CANCELLED, reason="user_cancelled")
+        status = client.get(f"/v1/runs/{run_id}", headers=HEADERS)
+
+    assert status.status_code == 200, status.text
+    assert status.json()["status"] == "cancelled"
+    assert status.json()["pending_steer"] == "Finish the report with the latest figures."
+
+
 def test_v1_run_status_exposes_hermes_token_usage_names_without_breaking_aliases(
     workspace_tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

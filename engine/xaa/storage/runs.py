@@ -3193,6 +3193,33 @@ class RunStore:
             connection.commit()
             return sequence
 
+    def pending_run_steer_text(self, run_id: str) -> str | None:
+        """Return accepted steering that never reached a coordinator turn boundary."""
+        with self._connection() as connection:
+            rows = connection.execute(
+                "SELECT queued.payload FROM run_events AS queued "
+                "WHERE queued.run_id=? AND queued.event_type='run.steer_accepted' "
+                "AND NOT EXISTS (SELECT 1 FROM run_events AS applied WHERE applied.run_id=queued.run_id "
+                "AND applied.event_type='run.steer_applied' "
+                "AND json_extract(applied.payload,'$.request_sequence')=queued.sequence) "
+                "ORDER BY queued.sequence",
+                (run_id,),
+            ).fetchall()
+        messages: list[str] = []
+        for row in rows:
+            try:
+                payload = cast(dict[str, Any], json.loads(row["payload"]))
+            except (TypeError, json.JSONDecodeError):
+                continue
+            message_value = payload.get("message")
+            if not isinstance(message_value, dict):
+                continue
+            message = cast(dict[str, Any], message_value)
+            content = message.get("content")
+            if message.get("role") == "user" and isinstance(content, str) and content.strip():
+                messages.append(content)
+        return "\n".join(messages) if messages else None
+
     def apply_pending_run_steers(self, run_id: str, owner: str) -> list[dict[str, str]]:
         """Append accepted steering to conversation history at a safe turn boundary."""
         with self._connection() as connection:

@@ -682,6 +682,7 @@ class HermesRunStatusResponse(BaseModel):
     output: str | None = None
     usage: dict[str, int] = Field(default_factory=dict)
     error: str | None = None
+    pending_steer: str | None = None
 
 
 class HermesRunSteerResponse(BaseModel):
@@ -13088,6 +13089,14 @@ def create_app(
         session_id = run_store.hermes_session_id_for_run(run_id)
         if session_id is not None:
             response["session_id"] = session_id
+        if record["state"] in {
+            RunState.COMPLETED.value,
+            RunState.FAILED.value,
+            RunState.CANCELLED.value,
+        }:
+            pending_steer = run_store.pending_run_steer_text(run_id)
+            if pending_steer is not None:
+                response["pending_steer"] = pending_steer
         if record["state"] == RunState.FAILED.value:
             reason: str | None = None
             events: list[dict[str, Any]] = run_store.list_events(run_id)
