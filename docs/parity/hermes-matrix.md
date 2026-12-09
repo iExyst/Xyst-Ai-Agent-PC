@@ -1,3 +1,7 @@
+## Record the authorized two-second microphone retest (2026-12-09)
+
+The one authorized retest enumerated and selected the physical microphone and observed a live track, but all 34 sample windows measured zero RMS. X.A.A. rejected silence, retained no audio, stopped the capture tracks, and sent nothing to transcription or model inference. This confirms device selection and safe silence handling only; successful physical speech remains unverified. Evidence: [report](../../.acceptance/physical-microphone-533c51f0-d164-4042-abdf-da7d6f089ecf/report.json). Voice/microphone parity remains partial.
+
 ## Return session ID in native run status (2026-12-09)
 
 The pinned Hermes adapter puts the client-supplied `session_id` in initial `/v1/runs/{run_id}` status ([source](https://github.com/NousResearch/hermes-agent/blob/1e208b280deb18f01d015b0acdf3ef3552d08039/gateway/platforms/api_server_runs.py)). X.A.A. now reads the ID from the durable queue event and returns it on poll; runs without an ID omit the field. The **84-test API file**, Ruff/format, strict Pyright, OpenAPI export/audit, generated API types, and desktop typecheck pass. No migration was needed. Exact-head acceptance remains pending.

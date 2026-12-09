@@ -1,3 +1,7 @@
+## Complete the authorized two-second microphone retest (2026-12-09)
+
+The one authorized retest enumerated and selected the physical microphone and opened a live track, but all 34 sample windows measured zero RMS. X.A.A. rejected the silent capture, retained no audio, stopped the tracks, and sent nothing to transcription or model inference. Speech capture remains unverified; the result only confirms device selection and safe silence handling. Evidence is preserved in [`.acceptance/physical-microphone-533c51f0-d164-4042-abdf-da7d6f089ecf/report.json`](../.acceptance/physical-microphone-533c51f0-d164-4042-abdf-da7d6f089ecf/report.json). Voice acceptance remains open for the final acceptance stage.
+
 ## Return Hermes session ID in run status (2026-12-09)
 
 `GET /v1/runs/{run_id}` now returns the submitted Hermes `session_id`, reading it from the durable `run.queued` event. Runs without a session ID omit the field, preserving their current response shape. The pinned Hermes adapter includes `session_id` in initial run status ([source](https://github.com/NousResearch/hermes-agent/blob/1e208b280deb18f01d015b0acdf3ef3552d08039/gateway/platforms/api_server_runs.py)). The full API test file passes (**84 tests**); Ruff/format, strict Pyright, OpenAPI export/audit (**275 operations, 228 schemas**), generated API types, desktop typecheck, and diff checks pass. This uses the existing event and needs no schema migration. Exact-head all-platform acceptance is pending; overall progress remains approximately **74%**.
