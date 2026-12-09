@@ -3299,6 +3299,60 @@
         "title": "HermesRunApprovalResponse",
         "type": "object"
       },
+      "HermesRunClarificationEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "choices": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Choices",
+            "type": "array"
+          },
+          "event": {
+            "const": "clarify.request",
+            "title": "Event",
+            "type": "string"
+          },
+          "execution_generation": {
+            "title": "Execution Generation",
+            "type": "integer"
+          },
+          "multi_select": {
+            "const": false,
+            "default": false,
+            "title": "Multi Select",
+            "type": "boolean"
+          },
+          "prompt_id": {
+            "title": "Prompt Id",
+            "type": "string"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "timestamp": {
+            "title": "Timestamp",
+            "type": "number"
+          }
+        },
+        "required": [
+          "event",
+          "run_id",
+          "timestamp",
+          "prompt_id",
+          "execution_generation",
+          "question",
+          "choices"
+        ],
+        "title": "HermesRunClarificationEvent",
+        "type": "object"
+      },
       "HermesRunClarifyRequest": {
         "additionalProperties": false,
         "description": "Owner response for one durable clarification request.",
@@ -3373,6 +3427,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/HermesRunApprovalEvent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "clarification": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HermesRunClarificationEvent"
               },
               {
                 "type": "null"

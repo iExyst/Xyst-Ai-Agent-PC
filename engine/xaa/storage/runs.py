@@ -4356,7 +4356,11 @@ class RunStore:
                 connection,
                 run_id,
                 "run.clarification_responded",
-                {"request_id": request_id, "call_id": call_id},
+                {
+                    "request_id": request_id,
+                    "call_id": call_id,
+                    "execution_generation": int(request["execution_generation"]),
+                },
             )
             now = utc_now()
             changed = connection.execute(

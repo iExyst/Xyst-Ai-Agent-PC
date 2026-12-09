@@ -3049,9 +3049,35 @@ def test_v1_run_clarification_exposes_pending_control_and_queues_owner_answer(
             "execution_generation": request["execution_generation"],
         }
         assert status_response.json()["pending_controls"] == [pending_control]
+        hermes_status = client.get(f"/v1/runs/{run_id}", headers=HEADERS)
+        assert hermes_status.status_code == 200
+        assert hermes_status.json()["pending_controls"] == [pending_control]
+        clarification_status = hermes_status.json()["clarification"]
+        assert clarification_status["event"] == "clarify.request"
+        assert clarification_status["run_id"] == run_id
+        assert clarification_status["prompt_id"] == request["request_id"]
+        assert clarification_status["execution_generation"] == request["execution_generation"]
+        assert clarification_status["question"] == "Choose an output format."
+        assert clarification_status["choices"] == ["Markdown", "Plain text"]
+        assert clarification_status["multi_select"] is False
+        assert isinstance(clarification_status["timestamp"], (int, float))
         native_status = client.get(f"/runs/{run_id}", headers=HEADERS)
         assert native_status.status_code == 200
         assert native_status.json()["pending_controls"] == [pending_control]
+        with client.stream("GET", f"/v1/runs/{run_id}/events", headers=HEADERS) as stream:
+            event_name: str | None = None
+            event_data: dict[str, Any] | None = None
+            for line in stream.iter_lines():
+                if line.startswith("event: "):
+                    event_name = line.removeprefix("event: ")
+                elif line.startswith("data: "):
+                    candidate = json.loads(line.removeprefix("data: "))
+                    if event_name == "clarify.request":
+                        event_data = candidate
+                        break
+            assert event_data is not None
+            assert event_data["prompt_id"] == request["request_id"]
+            assert event_data["execution_generation"] == request["execution_generation"]
         assert client.get(f"/runs/{run_id}").status_code == 401
         stale = client.post(
             f"/v1/runs/{run_id}/clarify",
@@ -3092,6 +3118,26 @@ def test_v1_run_clarification_exposes_pending_control_and_queues_owner_answer(
         }
         assert store.get_run(run_id)["state"] == RunState.QUEUED.value
         assert store.pending_run_clarification(run_id) is None
+        with client.stream("GET", f"/v1/runs/{run_id}/events", headers=HEADERS) as stream:
+            event_name = None
+            settled_event: dict[str, Any] | None = None
+            for line in stream.iter_lines():
+                if line.startswith("event: "):
+                    event_name = line.removeprefix("event: ")
+                elif line.startswith("data: "):
+                    candidate = json.loads(line.removeprefix("data: "))
+                    if event_name == "clarify.settled":
+                        settled_event = candidate
+                        break
+            assert settled_event is not None
+            assert settled_event["prompt_id"] == request["request_id"]
+            assert settled_event["execution_generation"] == request["execution_generation"]
+        assert (
+            client.get("/v1/capabilities", headers=HEADERS).json()["features"][
+                "clarification_events"
+            ]
+            is True
+        )
 
 
 def test_v1_run_approval_is_scoped_to_the_interactive_run_and_decision(

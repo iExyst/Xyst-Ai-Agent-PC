@@ -727,6 +727,19 @@ class HermesRunApprovalEvent(BaseModel):
     execution_generation: int
 
 
+class HermesRunClarificationEvent(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    event: Literal["clarify.request"]
+    run_id: str
+    timestamp: float
+    prompt_id: str
+    execution_generation: int
+    question: str
+    choices: list[str]
+    multi_select: Literal[False] = False
+
+
 class HermesRunStatusResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -742,6 +755,7 @@ class HermesRunStatusResponse(BaseModel):
     error: str | None = None
     pending_steer: str | None = None
     approval: HermesRunApprovalEvent | None = None
+    clarification: HermesRunClarificationEvent | None = None
     pending_controls: list[dict[str, Any]] = Field(
         default_factory=lambda: cast(list[dict[str, Any]], [])
     )
@@ -810,6 +824,31 @@ def hermes_approval_request_event(
         choices=choices,
         request_id=str(approval.get("request_id", "")),
         execution_generation=int(approval.get("execution_generation", 1)),
+    )
+
+
+def hermes_clarification_request_event(
+    run_id: str,
+    clarification: dict[str, Any],
+    *,
+    timestamp: str | None = None,
+) -> HermesRunClarificationEvent:
+    """Project a durable owner question into Hermes' clarify-request event shape."""
+    try:
+        event_timestamp = datetime.fromisoformat(timestamp or "").timestamp()
+    except (TypeError, ValueError, OverflowError):
+        event_timestamp = time.time()
+    choices = clarification.get("choices", [])
+    choice_values = cast(list[Any], choices) if isinstance(choices, list) else []
+    return HermesRunClarificationEvent(
+        event="clarify.request",
+        run_id=run_id,
+        timestamp=event_timestamp,
+        prompt_id=str(clarification.get("request_id", "")),
+        execution_generation=int(clarification.get("execution_generation", 1)),
+        question=str(clarification.get("question", "")),
+        choices=[str(choice) for choice in choice_values],
+        multi_select=False,
     )
 
 
@@ -10205,6 +10244,49 @@ def create_app(
                                 f"data: {json.dumps(approval_response)}\n\n"
                             )
                             continue
+                    if (
+                        hermes_run_stream
+                        and event.get("event_type") == "run.clarification_requested"
+                    ):
+                        clarification_value = event.get("payload")
+                        if isinstance(clarification_value, dict):
+                            clarification_event = hermes_clarification_request_event(
+                                run_id,
+                                cast(dict[str, Any], clarification_value),
+                                timestamp=event.get("created_at"),
+                            )
+                            yield (
+                                f"id: {sequence}\nevent: clarify.request\n"
+                                f"data: {json.dumps(clarification_event.model_dump(mode='json'))}\n\n"
+                            )
+                            continue
+                    if (
+                        hermes_run_stream
+                        and event.get("event_type") == "run.clarification_responded"
+                    ):
+                        clarification_value = event.get("payload")
+                        if isinstance(clarification_value, dict):
+                            clarification_data = cast(dict[str, Any], clarification_value)
+                            try:
+                                event_timestamp = datetime.fromisoformat(
+                                    str(event.get("created_at", ""))
+                                ).timestamp()
+                            except (TypeError, ValueError, OverflowError):
+                                event_timestamp = time.time()
+                            settled_event = {
+                                "event": "clarify.settled",
+                                "run_id": run_id,
+                                "timestamp": event_timestamp,
+                                "prompt_id": clarification_data.get("request_id"),
+                                "execution_generation": clarification_data.get(
+                                    "execution_generation"
+                                ),
+                            }
+                            yield (
+                                f"id: {sequence}\nevent: clarify.settled\n"
+                                f"data: {json.dumps(settled_event)}\n\n"
+                            )
+                            continue
                     yield f"id: {sequence}\nevent: run_event\ndata: {json.dumps(event)}\n\n"
                 if run is None or run["state"] in terminal_states:
                     terminal_payload: dict[str, Any] = {"sequence": sequence}
@@ -12519,6 +12601,7 @@ def create_app(
                 "native_run_approval": True,
                 "native_run_approval_web_search": True,
                 "approval_events": True,
+                "clarification_events": True,
                 "run_approval_response": True,
                 "native_run_clarification": True,
                 "native_run_steering": True,
@@ -13311,6 +13394,12 @@ def create_app(
                 pending_approval,
                 timestamp=record.get("updated_at"),
                 allow_session=bool(record.get("owner_session_id")),
+            )
+        if pending_clarification is not None:
+            response["clarification"] = hermes_clarification_request_event(
+                run_id,
+                pending_clarification,
+                timestamp=record.get("updated_at"),
             )
         if record["state"] == RunState.FAILED.value:
             reason: str | None = None

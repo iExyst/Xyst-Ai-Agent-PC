@@ -5082,6 +5082,32 @@ export interface components {
              */
             status: "queued";
         };
+        /** HermesRunClarificationEvent */
+        HermesRunClarificationEvent: {
+            /** Choices */
+            choices: string[];
+            /**
+             * Event
+             * @constant
+             */
+            event: "clarify.request";
+            /** Execution Generation */
+            execution_generation: number;
+            /**
+             * Multi Select
+             * @default false
+             * @constant
+             */
+            multi_select: false;
+            /** Prompt Id */
+            prompt_id: string;
+            /** Question */
+            question: string;
+            /** Run Id */
+            run_id: string;
+            /** Timestamp */
+            timestamp: number;
+        };
         /**
          * HermesRunClarifyRequest
          * @description Owner response for one durable clarification request.
@@ -5122,6 +5148,7 @@ export interface components {
         /** HermesRunStatusResponse */
         HermesRunStatusResponse: {
             approval?: components["schemas"]["HermesRunApprovalEvent"] | null;
+            clarification?: components["schemas"]["HermesRunClarificationEvent"] | null;
             /** Created At */
             created_at: string;
             /** Error */
