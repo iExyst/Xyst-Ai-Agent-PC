@@ -2795,6 +2795,12 @@ def test_hermes_job_telegram_delivery_uses_only_a_linked_configured_recipient(
             "/api/jobs", headers=HEADERS, json={**base, "deliver": "discord:#team"}
         )
         assert unsupported.status_code == 501
+        unlinked_failure_recipient = client.post(
+            "/api/jobs",
+            headers=HEADERS,
+            json={**base, "name": "Unlinked failure target", "failure_deliver": "telegram:456"},
+        )
+        assert unlinked_failure_recipient.status_code == 409
 
         created = client.post(
             "/api/jobs", headers=HEADERS, json={**base, "deliver": "telegram:123"}
@@ -2806,6 +2812,29 @@ def test_hermes_job_telegram_delivery_uses_only_a_linked_configured_recipient(
         assert saved is not None
         assert saved["delivery_destination"] == "telegram:42:123"
         assert saved["failure_notification_destination"] == "telegram:42:123"
+        failure_only = client.post(
+            "/api/jobs",
+            headers=HEADERS,
+            json={**base, "name": "Failure only", "failure_deliver": "telegram:123"},
+        )
+        assert failure_only.status_code == 200, failure_only.text
+        failure_job = failure_only.json()["job"]
+        assert failure_job["deliver"] == "local"
+        assert failure_job["failure_deliver"] == "telegram:123"
+        failure_saved = ScheduleStore(store).get_by_job_id(failure_job["id"])
+        assert failure_saved is not None
+        assert failure_saved["delivery_destination"] is None
+        assert failure_saved["failure_notification_destination"] == "telegram:42:123"
+        cleared_failure_target = client.put(
+            f"/api/cron/jobs/{failure_job['id']}",
+            headers=HEADERS,
+            json={"updates": {"failure_deliver": None}},
+        )
+        assert cleared_failure_target.status_code == 200, cleared_failure_target.text
+        assert cleared_failure_target.json()["job"]["failure_deliver"] == "local"
+        failure_saved = ScheduleStore(store).get_by_job_id(failure_job["id"])
+        assert failure_saved is not None
+        assert failure_saved["failure_notification_destination"] is None
         scheduled = ScheduleStore(store).get_by_job_id(job["id"])
         assert scheduled is not None
         scheduled["recurrence"]["next_at"] = "2030-01-02T09:00"

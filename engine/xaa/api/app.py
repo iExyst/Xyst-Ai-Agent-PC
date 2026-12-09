@@ -1458,6 +1458,7 @@ class HermesJobCreateRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=5_000)
     model: str | None = Field(default=None, min_length=1, max_length=256)
     deliver: str = Field(default="local", min_length=1, max_length=200)
+    failure_deliver: str | None = Field(default=None, min_length=1, max_length=200)
     timezone: str = Field(default="UTC", min_length=1, max_length=128)
     repeat: StrictInt | None = None
     catch_up: StrictBool | None = None
@@ -1628,6 +1629,7 @@ class HermesJobPatchRequest(BaseModel):
     model: str | None = Field(default=None, min_length=1, max_length=256)
     timezone: str | None = Field(default=None, min_length=1, max_length=128)
     deliver: str | None = Field(default=None, min_length=1, max_length=200)
+    failure_deliver: str | None = Field(default=None, min_length=1, max_length=200)
     repeat: StrictInt | StrictStr | None = None
     catch_up: StrictBool | None = None
     grace_minutes: StrictInt | StrictStr | None = None
@@ -7039,6 +7041,10 @@ def create_app(
         ]
         saved_destination = schedule.get("delivery_destination")
         destination_parts = str(saved_destination).split(":") if saved_destination else []
+        saved_failure_destination = schedule.get("failure_notification_destination")
+        failure_parts = (
+            str(saved_failure_destination).split(":") if saved_failure_destination else []
+        )
         next_run_at = str(recurrence["next_at"])
         if recurrence.get("frequency") in {"interval", "once_utc"}:
             next_run_at = (
@@ -7070,6 +7076,15 @@ def create_app(
             "model": recurrence["model"],
             "timezone": schedule["timezone"],
             "deliver": deliver,
+            "failure_deliver": (
+                f"telegram:{failure_parts[2]}"
+                if len(failure_parts) == 3 and failure_parts[0] == "telegram"
+                else "ntfy"
+                if len(failure_parts) == 3 and failure_parts[0] == "ntfy"
+                else f"email:{failure_parts[2]}"
+                if len(failure_parts) == 3 and failure_parts[0] == "email"
+                else "local"
+            ),
             "enabled": schedule["enabled"],
             "state": hermes_job_state(schedule),
             "paused_at": recurrence.get("paused_at"),
@@ -7322,7 +7337,14 @@ def create_app(
             raise HTTPException(status_code=400, detail="Repeat must be a positive integer.")
         if payload.paused_reason is not None and not payload.paused:
             raise HTTPException(status_code=400, detail="A paused reason requires paused=true.")
-        delivery_destination, failure_destination, _deliver = resolve_job_delivery(payload.deliver)
+        delivery_destination, default_failure_destination, _deliver = resolve_job_delivery(
+            payload.deliver
+        )
+        failure_destination = (
+            resolve_job_delivery(payload.failure_deliver)[1]
+            if payload.failure_deliver is not None
+            else default_failure_destination
+        )
         procedure_trials = resolve_job_skills(payload.skill, payload.skills)
         workspace = resolve_hermes_job_workdir(payload.workdir)
         if not payload.name.strip() or not payload.prompt.strip():
@@ -7481,6 +7503,7 @@ def create_app(
         _: None = Depends(authenticate),
     ) -> dict[str, Any]:
         validate_hermes_job_id(job_id)
+        current_job = lookup_hermes_job(job_id)
         fields = payload.model_fields_set
         updates = {key: getattr(payload, key) for key in fields}
         if not updates:
@@ -7511,11 +7534,24 @@ def create_app(
                 raise HTTPException(
                     status_code=422, detail="Job delivery cannot be cleared implicitly."
                 )
-            delivery_destination, failure_destination, _deliver = resolve_job_delivery(
+            delivery_destination, default_failure_destination, _deliver = resolve_job_delivery(
                 payload.deliver
             )
             updates["delivery_destination"] = delivery_destination
-            updates["failure_notification_destination"] = failure_destination
+            if "failure_deliver" not in fields and current_job.get(
+                "failure_notification_destination"
+            ) == current_job.get("delivery_destination"):
+                updates["failure_notification_destination"] = default_failure_destination
+        if "failure_deliver" in fields:
+            updates.pop("failure_deliver", None)
+            if payload.failure_deliver is None:
+                updates["failure_notification_destination"] = updates.get(
+                    "delivery_destination", current_job.get("delivery_destination")
+                )
+            else:
+                updates["failure_notification_destination"] = resolve_job_delivery(
+                    payload.failure_deliver
+                )[1]
         if "skill" in fields or "skills" in fields:
             updates.pop("skill", None)
             updates.pop("skills", None)
@@ -7524,7 +7560,6 @@ def create_app(
                 payload.skills if "skills" in fields else None,
             )
         if "schedule" in fields:
-            current_job = lookup_hermes_job(job_id)
             timezone = str(updates.get("timezone", current_job["timezone"]))
             try:
                 frequency, start_at, cron_expression, interval_minutes = parse_hermes_job_schedule(

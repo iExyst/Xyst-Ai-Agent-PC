@@ -2705,6 +2705,19 @@
             "title": "Deliver",
             "type": "string"
           },
+          "failure_deliver": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Deliver"
+          },
           "grace_minutes": {
             "anyOf": [
               {
@@ -2868,6 +2881,19 @@
               }
             ],
             "title": "Enabled"
+          },
+          "failure_deliver": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Deliver"
           },
           "grace_minutes": {
             "anyOf": [
@@ -5664,6 +5690,19 @@
             "minLength": 1,
             "title": "Deliver",
             "type": "string"
+          },
+          "failure_deliver": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Deliver"
           },
           "grace_minutes": {
             "anyOf": [
