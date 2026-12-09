@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
+import sqlite3
 import unicodedata
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -43,6 +45,10 @@ class ChatSessionBranchedError(ValueError):
 
 class ChatSessionEndedError(ValueError):
     """Raised when a caller attempts to change an already persisted end reason."""
+
+
+class ChatSessionMutationConflictError(ValueError):
+    """Raised when a metadata update has a stale fence or reuses a request ID."""
 
 
 def _clip_utf8(value: str, max_bytes: int) -> str:
@@ -356,21 +362,27 @@ class CLIChatStore:
         """Return Hermes-facing metadata for one local chat without altering ``get``."""
         self.validate_id(session_id)
         with self.runs.connection() as connection:
-            row = connection.execute(
-                "SELECT s.id AS session_id,s.parent_session_id,s.ended_at,s.end_reason,"
-                "s.pinned,s.archived,s.hidden,s.unread,"
-                "s.title,c.model,s.updated_at, "
-                "((SELECT COUNT(*) FROM messages AS m WHERE m.session_id=s.id) + "
-                "(SELECT COUNT(*) FROM session_message_archive AS a WHERE a.session_id=s.id)) "
-                "AS message_count, "
-                "(SELECT content FROM (SELECT sequence,content FROM messages AS m "
-                "WHERE m.session_id=s.id UNION ALL SELECT sequence,content "
-                "FROM session_message_archive AS a WHERE a.session_id=s.id) "
-                "ORDER BY sequence DESC LIMIT 1) AS preview "
-                "FROM sessions AS s JOIN cli_chat_config AS c ON c.session_id=s.id "
-                "WHERE s.id=? AND s.channel='cli' AND s.account_id='local-user'",
-                (session_id,),
-            ).fetchone()
+            return self._get_session_summary(connection, session_id)
+
+    @staticmethod
+    def _get_session_summary(
+        connection: sqlite3.Connection, session_id: str
+    ) -> dict[str, Any] | None:
+        row = connection.execute(
+            "SELECT s.id AS session_id,s.parent_session_id,s.ended_at,s.end_reason,"
+            "s.pinned,s.archived,s.hidden,s.unread,"
+            "s.title,c.model,s.updated_at, "
+            "((SELECT COUNT(*) FROM messages AS m WHERE m.session_id=s.id) + "
+            "(SELECT COUNT(*) FROM session_message_archive AS a WHERE a.session_id=s.id)) "
+            "AS message_count, "
+            "(SELECT content FROM (SELECT sequence,content FROM messages AS m "
+            "WHERE m.session_id=s.id UNION ALL SELECT sequence,content "
+            "FROM session_message_archive AS a WHERE a.session_id=s.id) "
+            "ORDER BY sequence DESC LIMIT 1) AS preview "
+            "FROM sessions AS s JOIN cli_chat_config AS c ON c.session_id=s.id "
+            "WHERE s.id=? AND s.channel='cli' AND s.account_id='local-user'",
+            (session_id,),
+        ).fetchone()
         return dict(row) if row is not None else None
 
     def get_latest_compression_descendant(self, session_id: str) -> list[str] | None:
@@ -1557,9 +1569,16 @@ class CLIChatStore:
         archived: bool | None = None,
         hidden: bool | None = None,
         unread: bool | None = None,
-    ) -> dict[str, Any] | None:
-        """Update supported local Hermes metadata atomically."""
+        request_id: str,
+        expected_revision: int,
+        expected_generation: str | None = None,
+    ) -> tuple[int, bool] | None:
+        """Apply fenced, replay-safe local Hermes metadata updates."""
         self.validate_id(session_id)
+        if not request_id or len(request_id) > 128:
+            raise ValueError("Session mutation request_id must contain 1–128 characters.")
+        if type(expected_revision) is not int or expected_revision < 0:
+            raise ValueError("Session mutation expected_revision must be a non-negative integer.")
         normalized_title: str | None = None
         if title is not None:
             normalized_title = title.strip()
@@ -1587,16 +1606,57 @@ class CLIChatStore:
             ):
                 raise ValueError("Session end reason must contain 1–160 printable characters.")
         now = utc_now()
+        mutation_payload = {
+            "title": normalized_title,
+            "end_reason": normalized_reason,
+            "pinned": pinned,
+            "archived": archived,
+            "hidden": hidden,
+            "unread": unread,
+        }
+        payload_digest = hashlib.sha256(
+            json.dumps(
+                {
+                    "operation": "sidebar",
+                    "payload": mutation_payload,
+                    "expected_revision": expected_revision,
+                    "expected_generation": expected_generation,
+                },
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
         with self.runs.connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
+            receipt = connection.execute(
+                "SELECT session_id,payload_digest,result_revision "
+                "FROM session_mutation_receipts WHERE request_id=?",
+                (request_id,),
+            ).fetchone()
+            if receipt is not None:
+                if (
+                    receipt["session_id"] != session_id
+                    or receipt["payload_digest"] != payload_digest
+                ):
+                    raise ChatSessionMutationConflictError("mutation_idempotency_conflict")
+                return int(receipt["result_revision"]), True
             session = connection.execute(
-                "SELECT end_reason,pinned,archived,hidden,unread FROM sessions WHERE id=? AND channel='cli' "
+                "SELECT end_reason,pinned,archived,hidden,unread,runtime_revision,runtime_generation "
+                "FROM sessions WHERE id=? AND channel='cli' "
                 "AND account_id='local-user' AND EXISTS ("
                 "SELECT 1 FROM cli_chat_config WHERE session_id=sessions.id)",
                 (session_id,),
             ).fetchone()
             if session is None:
                 return None
+            if int(session["runtime_revision"]) != expected_revision:
+                raise ChatSessionMutationConflictError("session_revision_conflict")
+            if (
+                expected_generation is not None
+                and str(session["runtime_generation"]) != expected_generation
+            ):
+                raise ChatSessionMutationConflictError("session_generation_conflict")
             if normalized_reason is not None:
                 if session["end_reason"] is not None:
                     if session["end_reason"] != normalized_reason:
@@ -1639,7 +1699,25 @@ class CLIChatStore:
                     session_id,
                 ),
             )
-        return self.get_session_summary(session_id)
+            revision_row = connection.execute(
+                "SELECT runtime_revision FROM sessions WHERE id=?", (session_id,)
+            ).fetchone()
+            if revision_row is None:
+                raise RuntimeError("Updated chat session disappeared before its mutation receipt.")
+            result_revision = int(revision_row["runtime_revision"])
+            connection.execute(
+                "INSERT INTO session_mutation_receipts "
+                "(request_id,session_id,payload_digest,result_revision,created_at) "
+                "VALUES(?,?,?,?,?)",
+                (
+                    request_id,
+                    session_id,
+                    payload_digest,
+                    result_revision,
+                    now,
+                ),
+            )
+        return result_revision, False
 
     def lock_model(self, session_id: str, model: str) -> dict[str, Any] | None:
         """Persist the confirmed model for an idle, active local API session."""

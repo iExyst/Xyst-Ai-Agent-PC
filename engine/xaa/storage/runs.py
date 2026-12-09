@@ -24,7 +24,7 @@ from xaa.runtime.states import ALLOWED_TRANSITIONS, RunState
 from xaa.storage.artifact_names import safe_upload_filename
 from xaa.storage.conversation_index import install_cli_session_index, install_index
 
-DATABASE_SCHEMA_VERSION = 67
+DATABASE_SCHEMA_VERSION = 68
 
 
 def _is_normalized_relative_workspace_path(path: str) -> bool:
@@ -440,6 +440,15 @@ class RunStore:
                     updated_at TEXT NOT NULL,
                     schema_version INTEGER NOT NULL DEFAULT 1
                 );
+                CREATE TABLE IF NOT EXISTS session_mutation_receipts (
+                    request_id TEXT PRIMARY KEY,
+                    session_id TEXT NOT NULL,
+                    payload_digest TEXT NOT NULL,
+                    result_revision INTEGER NOT NULL CHECK(result_revision >= 0),
+                    created_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS session_mutation_receipts_session_created
+                    ON session_mutation_receipts(session_id,created_at);
                 CREATE TABLE IF NOT EXISTS messages (
                     id TEXT PRIMARY KEY,
                     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,

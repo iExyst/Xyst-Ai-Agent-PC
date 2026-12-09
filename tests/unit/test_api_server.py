@@ -11,6 +11,7 @@ from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from uuid import uuid4
 
 import pytest
 import xaa.api.app as api_app_module
@@ -34,6 +35,24 @@ from xaa.storage.runs import RunStore
 
 TOKEN = "api-server-test-token-is-long-enough-to-pass-validation"
 HEADERS = {"Authorization": f"Bearer {TOKEN}"}
+
+
+def _patch_session_metadata(client: TestClient, session_id: str, metadata: dict[str, Any]):
+    snapshot = client.get(f"/api/sessions/{session_id}/mutation-snapshot", headers=HEADERS).json()
+    return client.patch(
+        f"/api/sessions/{session_id}",
+        headers=HEADERS,
+        json={
+            **metadata,
+            "request_id": str(uuid4()),
+            "expected_revision": snapshot["runtime_revision"],
+            "expected_generation": snapshot["runtime_generation"],
+        },
+    )
+
+
+def _get_hermes_session(client: TestClient, session_id: str) -> dict[str, Any]:
+    return client.get(f"/api/sessions/{session_id}", headers=HEADERS).json()["session"]
 
 
 class FixtureProvider(LMStudioProvider):
@@ -3550,6 +3569,12 @@ def test_hermes_session_list_get_and_delete_are_authenticated(workspace_tmp_path
         assert capabilities["features"]["native_session_stats"] is True
         assert capabilities["features"]["native_session_create"] is True
         assert capabilities["features"]["native_session_title_update"] is True
+        assert capabilities["features"]["native_session_update"] is True
+        assert capabilities["features"]["native_session_update_idempotency"] is True
+        assert capabilities["endpoints"]["session_update"] == {
+            "method": "PATCH",
+            "path": "/api/sessions/{session_id}",
+        }
         created = client.post(
             "/chat/sessions/parity-session",
             headers=HEADERS,
@@ -3667,20 +3692,20 @@ def test_hermes_session_list_get_and_delete_are_authenticated(workspace_tmp_path
         assert detail.json()["object"] == "hermes.session"
         assert detail.json()["session"]["title"] == "parity-session"
 
-        renamed = client.patch(
-            "/api/sessions/parity-session", headers=HEADERS, json={"title": "A better title"}
-        )
+        renamed = _patch_session_metadata(client, "parity-session", {"title": "A better title"})
         assert renamed.status_code == 200
-        assert renamed.json()["session"]["title"] == "A better title"
-        sidebar_update = client.patch(
-            "/api/sessions/parity-session",
-            headers=HEADERS,
-            json={"pinned": True, "hidden": True, "archived": True},
+        assert renamed.json()["session_id"] == "parity-session"
+        assert _get_hermes_session(client, "parity-session")["title"] == "A better title"
+        sidebar_update = _patch_session_metadata(
+            client,
+            "parity-session",
+            {"pinned": True, "hidden": True, "archived": True},
         )
         assert sidebar_update.status_code == 200
-        assert sidebar_update.json()["session"]["pinned"] is True
-        assert sidebar_update.json()["session"]["archived"] is True
-        assert sidebar_update.json()["session"]["hidden"] is False
+        updated_sidebar = _get_hermes_session(client, "parity-session")
+        assert updated_sidebar["pinned"] is True
+        assert updated_sidebar["archived"] is True
+        assert updated_sidebar["hidden"] is False
 
         active_run = store.create_run(
             objective="Protect active session from deletion",
@@ -4373,11 +4398,10 @@ def test_hermes_session_fork_copies_a_local_transcript_independently(
             item["id"] for item in fork_messages
         )
         assert (
-            client.patch(
-                "/api/sessions/source-session", headers=HEADERS, json={"title": "Renamed"}
-            ).json()["session"]["title"]
-            == "Renamed"
+            _patch_session_metadata(client, "source-session", {"title": "Renamed"}).status_code
+            == 200
         )
+        assert _get_hermes_session(client, "source-session")["title"] == "Renamed"
         assert (
             client.get("/api/sessions/child-session", headers=HEADERS).json()["session"]["title"]
             == "Independent branch"
@@ -5185,10 +5209,10 @@ def test_hermes_session_metadata_can_close_an_idle_session_atomically(
             json={"id": "metadata-session", "model": "fixture/model", "title": "Before"},
         )
         assert created.status_code == 201
-        updated = client.patch(
-            path,
-            headers=HEADERS,
-            json={
+        updated = _patch_session_metadata(
+            client,
+            "metadata-session",
+            {
                 "title": "Finished",
                 "end_reason": "owner_finished",
                 "archived": True,
@@ -5196,20 +5220,23 @@ def test_hermes_session_metadata_can_close_an_idle_session_atomically(
             },
         )
         assert updated.status_code == 200
-        assert updated.json()["session"]["title"] == "Finished"
-        assert updated.json()["session"]["end_reason"] == "owner_finished"
-        assert updated.json()["session"]["ended_at"]
-        assert updated.json()["session"]["archived"] is True
-        assert updated.json()["session"]["hidden"] is True
-        pinned = client.patch(path, headers=HEADERS, json={"pinned": True})
+        assert updated.json()["session_id"] == "metadata-session"
+        updated_session = _get_hermes_session(client, "metadata-session")
+        assert updated_session["title"] == "Finished"
+        assert updated_session["end_reason"] == "owner_finished"
+        assert updated_session["ended_at"]
+        assert updated_session["archived"] is True
+        assert updated_session["hidden"] is True
+        pinned = _patch_session_metadata(client, "metadata-session", {"pinned": True})
         assert pinned.status_code == 200
-        assert pinned.json()["session"]["pinned"] is True
-        assert pinned.json()["session"]["hidden"] is False
+        pinned_session = _get_hermes_session(client, "metadata-session")
+        assert pinned_session["pinned"] is True
+        assert pinned_session["hidden"] is False
         assert client.get("/api/sessions", headers=HEADERS).json()["data"] == []
-        archived = client.patch(
-            path,
-            headers=HEADERS,
-            json={"pinned": False, "archived": True, "hidden": False},
+        archived = _patch_session_metadata(
+            client,
+            "metadata-session",
+            {"pinned": False, "archived": True, "hidden": False},
         )
         assert archived.status_code == 200
         assert [
@@ -5232,11 +5259,11 @@ def test_hermes_session_metadata_can_close_an_idle_session_atomically(
         assert client.get("/api/sessions?min_messages=-1", headers=HEADERS).status_code == 422
         assert client.get("/api/sessions?order=invalid", headers=HEADERS).status_code == 400
         assert client.get("/api/sessions?order=recent", headers=HEADERS).status_code == 200
-        client.patch(path, headers=HEADERS, json={"archived": False})
-        unpinned = client.patch(
-            path,
-            headers=HEADERS,
-            json={"pinned": False, "archived": False, "hidden": True},
+        _patch_session_metadata(client, "metadata-session", {"archived": False})
+        unpinned = _patch_session_metadata(
+            client,
+            "metadata-session",
+            {"pinned": False, "archived": False, "hidden": True},
         )
         assert unpinned.status_code == 200
         assert client.get("/api/sessions", headers=HEADERS).json()["data"] == []
@@ -5245,25 +5272,32 @@ def test_hermes_session_metadata_can_close_an_idle_session_atomically(
             "/api/sessions?title=Finished&include_hidden=true", headers=HEADERS
         )
         assert [session["id"] for session in hidden_title.json()["data"]] == ["metadata-session"]
-        same_reason = client.patch(path, headers=HEADERS, json={"end_reason": "owner_finished"})
+        same_reason = _patch_session_metadata(
+            client, "metadata-session", {"end_reason": "owner_finished"}
+        )
         assert same_reason.status_code == 200
         assert (
-            client.patch(path, headers=HEADERS, json={"end_reason": "different"}).status_code == 409
+            _patch_session_metadata(
+                client, "metadata-session", {"end_reason": "different"}
+            ).status_code
+            == 409
         )
         assert (
             client.post(f"{path}/chat", headers=HEADERS, json={"input": "Too late"}).status_code
             == 409
         )
-        assert client.patch(path, headers=HEADERS, json={}).status_code == 422
-        assert client.patch(path, headers=HEADERS, json={"title": None}).status_code == 422
-        unread = client.patch(path, headers=HEADERS, json={"unread": True})
+        assert _patch_session_metadata(client, "metadata-session", {}).status_code == 422
+        assert (
+            _patch_session_metadata(client, "metadata-session", {"title": None}).status_code == 422
+        )
+        unread = _patch_session_metadata(client, "metadata-session", {"unread": True})
         assert unread.status_code == 200
-        assert unread.json()["session"]["unread"] is True
+        assert _get_hermes_session(client, "metadata-session")["unread"] is True
         visible_with_hidden = client.get(
             "/api/sessions?title=Finished&include_hidden=true", headers=HEADERS
         )
         assert visible_with_hidden.json()["data"][0]["unread"] is True
-        client.patch(path, headers=HEADERS, json={"unread": False})
+        _patch_session_metadata(client, "metadata-session", {"unread": False})
 
         active_created = client.post(
             "/api/sessions",
@@ -5280,14 +5314,10 @@ def test_hermes_session_metadata_can_close_an_idle_session_atomically(
             hermes_session_id="active-metadata",
             hermes_session_input="Active turn",
         )
-        blocked = client.patch(
-            "/api/sessions/active-metadata",
-            headers=HEADERS,
-            json={
-                "title": "Must roll back",
-                "end_reason": "owner_finished",
-                "hidden": True,
-            },
+        blocked = _patch_session_metadata(
+            client,
+            "active-metadata",
+            {"title": "Must roll back", "end_reason": "owner_finished", "hidden": True},
         )
         assert blocked.status_code == 409
         assert (
@@ -5348,7 +5378,7 @@ def test_hermes_session_mutation_snapshot_tracks_changes_and_recreation(
         assert isinstance(first["runtime_generation"], str)
         assert first["runtime_generation"]
 
-        changed = client.patch("/api/sessions/snapshot", headers=HEADERS, json={"title": "Renamed"})
+        changed = _patch_session_metadata(client, "snapshot", {"title": "Renamed"})
         assert changed.status_code == 200
         second = client.get(path, headers=HEADERS).json()
         assert second["runtime_revision"] == 1
@@ -5374,6 +5404,129 @@ def test_hermes_session_mutation_snapshot_tracks_changes_and_recreation(
         recreated = client.get(path, headers=HEADERS).json()
         assert recreated["runtime_revision"] == 0
         assert recreated["runtime_generation"] != first["runtime_generation"]
+
+
+def test_hermes_session_metadata_updates_are_revision_fenced_and_idempotent(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "session-update-receipts.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    with TestClient(app) as client:
+        created = client.post(
+            "/api/sessions",
+            headers=HEADERS,
+            json={"id": "fenced-session", "model": "fixture/model", "title": "Before"},
+        )
+        assert created.status_code == 201
+        snapshot_path = "/api/sessions/fenced-session/mutation-snapshot"
+        initial = client.get(snapshot_path, headers=HEADERS).json()
+        assert initial["runtime_revision"] == 0
+
+        identity = {
+            "request_id": "rename-once",
+            "expected_revision": initial["runtime_revision"],
+            "expected_generation": initial["runtime_generation"],
+        }
+        first = client.patch(
+            "/api/sessions/fenced-session",
+            headers=HEADERS,
+            json={**identity, "title": "After"},
+        )
+        assert first.status_code == 200, first.text
+        assert set(first.json()) == {"ok", "session_id", "revision", "replayed"}
+        assert first.json()["session_id"] == "fenced-session"
+        assert first.json()["revision"] == 1
+        assert first.json()["replayed"] is False
+
+        retry = client.patch(
+            "/api/sessions/fenced-session",
+            headers=HEADERS,
+            json={**identity, "title": "After"},
+        )
+        assert retry.status_code == 200
+        assert retry.json()["replayed"] is True
+        assert retry.json()["revision"] == 1
+        assert client.get(snapshot_path, headers=HEADERS).json()["runtime_revision"] == 1
+
+        changed_fence = client.patch(
+            "/api/sessions/fenced-session",
+            headers=HEADERS,
+            json={
+                "request_id": "rename-once",
+                "expected_revision": 1,
+                "expected_generation": initial["runtime_generation"],
+                "title": "After",
+            },
+        )
+        assert changed_fence.status_code == 409
+        assert changed_fence.json()["detail"] == "mutation_idempotency_conflict"
+
+        reused_id = client.patch(
+            "/api/sessions/fenced-session",
+            headers=HEADERS,
+            json={**identity, "title": "Different payload"},
+        )
+        assert reused_id.status_code == 409
+        assert reused_id.json()["detail"] == "mutation_idempotency_conflict"
+
+        stale = client.patch(
+            "/api/sessions/fenced-session",
+            headers=HEADERS,
+            json={
+                "request_id": "stale-rename",
+                "expected_revision": 0,
+                "expected_generation": initial["runtime_generation"],
+                "title": "Must not apply",
+            },
+        )
+        assert stale.status_code == 409
+        assert stale.json()["detail"] == "session_revision_conflict"
+        wrong_generation = client.patch(
+            "/api/sessions/fenced-session",
+            headers=HEADERS,
+            json={
+                "request_id": "wrong-generation",
+                "expected_revision": 1,
+                "expected_generation": "0" * 32,
+                "title": "Must not apply",
+            },
+        )
+        assert wrong_generation.status_code == 409
+        assert wrong_generation.json()["detail"] == "session_generation_conflict"
+        missing_identity = client.patch(
+            "/api/sessions/fenced-session", headers=HEADERS, json={"title": "Unfenced"}
+        )
+        assert missing_identity.status_code == 409
+        current = client.get("/api/sessions/fenced-session", headers=HEADERS).json()["session"]
+        assert current["title"] == "After"
+        assert client.get(snapshot_path, headers=HEADERS).json()["runtime_revision"] == 1
+        with store.connection() as connection:
+            receipt = connection.execute(
+                "SELECT session_id,payload_digest,result_revision FROM session_mutation_receipts "
+                "WHERE request_id='rename-once'"
+            ).fetchone()
+            assert receipt["session_id"] == "fenced-session"
+            assert receipt["result_revision"] == 1
+            assert len(receipt["payload_digest"]) == 64
+
+        assert client.delete("/api/sessions/fenced-session", headers=HEADERS).status_code == 200
+        recreated = client.post(
+            "/api/sessions",
+            headers=HEADERS,
+            json={"id": "fenced-session", "model": "fixture/model", "title": "Fresh"},
+        )
+        assert recreated.status_code == 201
+        replay_after_recreation = client.patch(
+            "/api/sessions/fenced-session",
+            headers=HEADERS,
+            json={**identity, "title": "After"},
+        )
+        assert replay_after_recreation.status_code == 200
+        assert replay_after_recreation.json()["replayed"] is True
+        assert (
+            client.get("/api/sessions/fenced-session", headers=HEADERS).json()["session"]["title"]
+            == "Fresh"
+        )
 
 
 def test_hermes_owner_backfill_is_scoped_and_idempotent(workspace_tmp_path: Path) -> None:
@@ -6515,17 +6668,9 @@ def test_hermes_empty_session_count_and_cleanup_are_authenticated_and_bounded(
             assert created.status_code == 200
 
         for session_id in ("empty-ended", "empty-archived", "empty-transcript"):
-            ended = client.patch(
-                f"/api/sessions/{session_id}",
-                headers=HEADERS,
-                json={"end_reason": "finished"},
-            )
+            ended = _patch_session_metadata(client, session_id, {"end_reason": "finished"})
             assert ended.status_code == 200
-        archived = client.patch(
-            "/api/sessions/empty-archived",
-            headers=HEADERS,
-            json={"archived": True},
-        )
+        archived = _patch_session_metadata(client, "empty-archived", {"archived": True})
         assert archived.status_code == 200
 
         with store.connection() as connection:

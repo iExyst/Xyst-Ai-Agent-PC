@@ -225,6 +225,7 @@ from xaa.storage.cli_chat import (
     ChatSessionActiveError,
     ChatSessionBranchedError,
     ChatSessionEndedError,
+    ChatSessionMutationConflictError,
     CLIChatStore,
 )
 from xaa.storage.commands import CommandJournal
@@ -631,10 +632,13 @@ class HermesSessionForkRequest(BaseModel):
 
 
 class HermesSessionMetadataUpdateRequest(BaseModel):
-    """Supported title, end-reason, and sidebar fields from Hermes metadata updates."""
+    """Fenced title, end-reason, and sidebar fields from Hermes metadata updates."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
+    request_id: StrictStr | None = Field(default=None, min_length=1, max_length=128)
+    expected_revision: StrictInt | None = Field(default=None, ge=0)
+    expected_generation: StrictStr | None = Field(default=None, min_length=1, max_length=64)
     title: StrictStr | None = Field(default=None, max_length=80)
     end_reason: StrictStr | None = Field(default=None, max_length=160)
     pinned: StrictBool | None = None
@@ -644,7 +648,9 @@ class HermesSessionMetadataUpdateRequest(BaseModel):
 
     @model_validator(mode="after")
     def validate_metadata_fields(self) -> HermesSessionMetadataUpdateRequest:
-        if not self.model_fields_set:
+        if not self.model_fields_set.intersection(
+            {"title", "end_reason", "pinned", "archived", "hidden", "unread"}
+        ):
             raise ValueError("Provide at least one supported session metadata field.")
         if "title" in self.model_fields_set and self.title is None:
             raise ValueError("Session title cannot be cleared.")
@@ -12688,7 +12694,8 @@ def create_app(
                 "session_chat_submit_local_subset": True,
                 "native_session_chat_stream": True,
                 "native_session_chat_sync": True,
-                "native_session_update": False,
+                "native_session_update": True,
+                "native_session_update_idempotency": True,
                 "native_session_title_update": True,
                 "native_session_end_reason_update": True,
                 "native_session_sidebar_metadata_update": True,
@@ -12753,6 +12760,9 @@ def create_app(
                 "sessions_create": ApiCapabilityEndpoint(method="POST", path="/api/sessions"),
                 "session_mutation_snapshot": ApiCapabilityEndpoint(
                     method="GET", path="/api/sessions/{session_id}/mutation-snapshot"
+                ),
+                "session_update": ApiCapabilityEndpoint(
+                    method="PATCH", path="/api/sessions/{session_id}"
                 ),
                 "sessions_owner_backfill": ApiCapabilityEndpoint(
                     method="POST", path="/api/sessions/owner-backfill"
@@ -13193,8 +13203,10 @@ def create_app(
         payload: HermesSessionMetadataUpdateRequest,
         _: None = Depends(authenticate),
     ) -> dict[str, Any]:
+        if payload.request_id is None or payload.expected_revision is None:
+            raise HTTPException(status_code=409, detail="mutation_identity_required")
         try:
-            record = cli_chat_store.update_hermes_metadata(
+            mutation = cli_chat_store.update_hermes_metadata(
                 session_id,
                 title=payload.title,
                 end_reason=payload.end_reason,
@@ -13202,16 +13214,27 @@ def create_app(
                 archived=payload.archived,
                 hidden=payload.hidden,
                 unread=payload.unread,
+                request_id=payload.request_id,
+                expected_revision=payload.expected_revision,
+                expected_generation=payload.expected_generation,
             )
+        except ChatSessionMutationConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ChatSessionActiveError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ChatSessionEndedError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        if record is None:
+        if mutation is None:
             raise HTTPException(status_code=404, detail="Session not found.")
-        return {"object": "hermes.session", "session": hermes_session_summary(record)}
+        revision, replayed = mutation
+        return {
+            "ok": True,
+            "session_id": session_id,
+            "revision": revision,
+            "replayed": replayed,
+        }
 
     @app.get("/api/sessions/{session_id}/messages", response_model=dict[str, Any])
     async def get_hermes_session_messages(

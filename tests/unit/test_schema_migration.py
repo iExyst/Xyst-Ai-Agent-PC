@@ -2199,3 +2199,44 @@ def test_schema_sixty_six_migration_scopes_existing_permission_grants(workspace_
         assert "permission_grants_one_active_scope" not in session_indexes
         assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_schema_sixty_seven_migration_adds_session_mutation_receipts(workspace_tmp_path):
+    database = workspace_tmp_path / "schema-67-session-mutation-receipts.sqlite3"
+    store = RunStore(database)
+    with store.connection() as connection:
+        now = utc_now()
+        connection.execute(
+            "INSERT INTO sessions(id,channel,account_id,title,created_at,updated_at) "
+            "VALUES('legacy-metadata','cli','local-user','Keep title',?,?)",
+            (now, now),
+        )
+        connection.execute(
+            "INSERT INTO cli_chat_config(session_id,model,workspace,mode) "
+            "VALUES('legacy-metadata','local/model',NULL,'observe')"
+        )
+        connection.execute("DROP TABLE session_mutation_receipts")
+        connection.execute("PRAGMA user_version=67")
+
+    migrated = RunStore(database)
+    with migrated.connection() as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == DATABASE_SCHEMA_VERSION
+        assert (
+            connection.execute("SELECT title FROM sessions WHERE id='legacy-metadata'").fetchone()[
+                0
+            ]
+            == "Keep title"
+        )
+        columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(session_mutation_receipts)")
+        }
+        assert columns == {
+            "request_id",
+            "session_id",
+            "payload_digest",
+            "result_revision",
+            "created_at",
+        }
+        assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []

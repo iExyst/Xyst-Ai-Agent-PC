@@ -4053,7 +4053,7 @@
       },
       "HermesSessionMetadataUpdateRequest": {
         "additionalProperties": false,
-        "description": "Supported title, end-reason, and sidebar fields from Hermes metadata updates.",
+        "description": "Fenced title, end-reason, and sidebar fields from Hermes metadata updates.",
         "properties": {
           "archived": {
             "anyOf": [
@@ -4078,6 +4078,31 @@
             ],
             "title": "End Reason"
           },
+          "expected_generation": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Generation"
+          },
+          "expected_revision": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Revision"
+          },
           "hidden": {
             "anyOf": [
               {
@@ -4099,6 +4124,19 @@
               }
             ],
             "title": "Pinned"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
           },
           "title": {
             "anyOf": [

@@ -5366,17 +5366,23 @@ export interface components {
         };
         /**
          * HermesSessionMetadataUpdateRequest
-         * @description Supported title, end-reason, and sidebar fields from Hermes metadata updates.
+         * @description Fenced title, end-reason, and sidebar fields from Hermes metadata updates.
          */
         HermesSessionMetadataUpdateRequest: {
             /** Archived */
             archived?: boolean | null;
             /** End Reason */
             end_reason?: string | null;
+            /** Expected Generation */
+            expected_generation?: string | null;
+            /** Expected Revision */
+            expected_revision?: number | null;
             /** Hidden */
             hidden?: boolean | null;
             /** Pinned */
             pinned?: boolean | null;
+            /** Request Id */
+            request_id?: string | null;
             /** Title */
             title?: string | null;
             /** Unread */
