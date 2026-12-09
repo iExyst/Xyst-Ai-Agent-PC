@@ -3051,6 +3051,7 @@ def test_v1_run_clarification_exposes_pending_control_and_queues_owner_answer(
         assert status_response.json()["pending_controls"] == [pending_control]
         hermes_status = client.get(f"/v1/runs/{run_id}", headers=HEADERS)
         assert hermes_status.status_code == 200
+        assert hermes_status.json()["status"] == "running"
         assert hermes_status.json()["pending_controls"] == [pending_control]
         clarification_status = hermes_status.json()["clarification"]
         assert clarification_status["event"] == "clarify.request"

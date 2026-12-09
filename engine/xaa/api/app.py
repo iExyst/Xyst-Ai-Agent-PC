@@ -13396,6 +13396,7 @@ def create_app(
                 allow_session=bool(record.get("owner_session_id")),
             )
         if pending_clarification is not None:
+            response["status"] = "running"
             response["clarification"] = hermes_clarification_request_event(
                 run_id,
                 pending_clarification,
