@@ -2923,6 +2923,48 @@ def test_v1_run_status_and_delete_cancellation_are_authenticated(workspace_tmp_p
         assert cancelled.json()["status"] == "cancelled"
 
 
+def test_v1_run_status_exposes_hermes_token_usage_names_without_breaking_aliases(
+    workspace_tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-run-usage.sqlite3")
+    run = store.create_run(
+        objective="Read run usage",
+        acceptance_criteria=[],
+        workspace=None,
+        mode="observe",
+        model="fixture/model",
+    )
+    run_id = str(run["id"])
+    with store.connection() as connection:
+        connection.execute(
+            "UPDATE runs SET state='completed' WHERE id=?",
+            (run_id,),
+        )
+
+    def measured_usage(_run_id: str) -> dict[str, int]:
+        return {
+            "prompt_tokens": 17,
+            "completion_tokens": 9,
+            "total_tokens": 26,
+            "unmeasured_calls": 0,
+        }
+
+    monkeypatch.setattr(store, "token_usage", measured_usage)
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    with TestClient(app) as client:
+        response = client.get(f"/v1/runs/{run_id}", headers=HEADERS)
+    assert response.status_code == 200, response.text
+    usage = response.json()["usage"]
+    assert usage == {
+        "prompt_tokens": 17,
+        "completion_tokens": 9,
+        "total_tokens": 26,
+        "unmeasured_calls": 0,
+        "input_tokens": 17,
+        "output_tokens": 9,
+    }
+
+
 def test_hermes_session_list_get_and_delete_are_authenticated(workspace_tmp_path: Path) -> None:
     store = RunStore(workspace_tmp_path / "api-server-hermes-sessions.sqlite3")
     app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)

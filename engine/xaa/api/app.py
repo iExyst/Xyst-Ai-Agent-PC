@@ -13031,6 +13031,11 @@ def create_app(
         output: str | None = None
         if record["state"] == RunState.COMPLETED.value:
             output, _inference_id = final_assistant_text(run_store.public_events(run_id, 0))
+        usage = run_store.token_usage(run_id)
+        # Hermes' run-status contract uses input/output token names. Keep X.A.A.'s
+        # established names as aliases so existing local clients remain compatible.
+        usage["input_tokens"] = usage.get("prompt_tokens", 0)
+        usage["output_tokens"] = usage.get("completion_tokens", 0)
         return HermesRunStatusResponse(
             run_id=run_id,
             status=hermes_run_status(record["state"]),
@@ -13038,7 +13043,7 @@ def create_app(
             created_at=record["created_at"],
             updated_at=record["updated_at"],
             output=output,
-            usage=run_store.token_usage(run_id),
+            usage=usage,
         )
 
     @app.delete("/v1/runs/{run_id}")
