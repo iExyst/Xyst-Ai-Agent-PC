@@ -3003,10 +3003,50 @@ def test_v1_terminal_run_status_returns_unconsumed_steering(workspace_tmp_path: 
         assert accepted.status_code == 200, accepted.text
         store.transition(run_id, RunState.CANCELLED, reason="user_cancelled")
         status = client.get(f"/v1/runs/{run_id}", headers=HEADERS)
+        event_stream = client.get(f"/v1/runs/{run_id}/events", headers=HEADERS)
 
     assert status.status_code == 200, status.text
     assert status.json()["status"] == "cancelled"
     assert status.json()["pending_steer"] == "Finish the report with the latest figures."
+    assert event_stream.status_code == 200, event_stream.text
+    event_frames = [
+        frame
+        for frame in event_stream.text.replace("\r\n", "\n").split("\n\n")
+        if any(line.startswith("event: ") for line in frame.splitlines())
+    ]
+    assert event_frames, event_stream.text
+    parsed_frames = [
+        (
+            next(
+                line.removeprefix("event: ")
+                for line in frame.splitlines()
+                if line.startswith("event: ")
+            ),
+            json.loads(
+                next(
+                    line.removeprefix("data: ")
+                    for line in frame.splitlines()
+                    if line.startswith("data: ")
+                )
+            ),
+        )
+        for frame in event_frames
+    ]
+    run_event = next(
+        (
+            payload
+            for name, payload in parsed_frames
+            if name == "run_event"
+            and isinstance(payload.get("payload"), dict)
+            and payload.get("event_type") == "run.state_changed"
+            and payload["payload"].get("to") == "cancelled"
+        ),
+        None,
+    )
+    assert run_event is not None, event_stream.text
+    assert run_event["payload"]["pending_steer"] == "Finish the report with the latest figures."
+    terminal = next(payload for name, payload in parsed_frames if name == "done")
+    assert terminal["pending_steer"] == "Finish the report with the latest figures."
 
 
 def test_v1_run_status_exposes_hermes_token_usage_names_without_breaking_aliases(

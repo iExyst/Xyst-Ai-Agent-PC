@@ -10013,11 +10013,32 @@ def create_app(
                 # Read state before events so a terminal transition cannot be missed
                 # between the event query and the terminal-state check.
                 run = run_store.get_run(run_id)
+                terminal_states = {"completed", "failed", "cancelled"}
+                pending_steer = (
+                    run_store.pending_run_steer_text(run_id)
+                    if run is not None and run["state"] in terminal_states
+                    else None
+                )
                 for event in run_store.public_events(run_id, sequence):
                     sequence = event["sequence"]
+                    payload = event.get("payload")
+                    if (
+                        pending_steer is not None
+                        and event.get("event_type") == "run.state_changed"
+                        and isinstance(payload, dict)
+                    ):
+                        payload_data = cast(dict[str, Any], payload)
+                        if payload_data.get("to") in terminal_states:
+                            event["payload"] = {
+                                **payload_data,
+                                "pending_steer": pending_steer,
+                            }
                     yield f"id: {sequence}\nevent: run_event\ndata: {json.dumps(event)}\n\n"
-                if run is None or run["state"] in {"completed", "failed", "cancelled"}:
-                    yield f"event: done\ndata: {json.dumps({'sequence': sequence})}\n\n"
+                if run is None or run["state"] in terminal_states:
+                    terminal_payload: dict[str, Any] = {"sequence": sequence}
+                    if pending_steer is not None:
+                        terminal_payload["pending_steer"] = pending_steer
+                    yield f"event: done\ndata: {json.dumps(terminal_payload)}\n\n"
                     return
                 yield ": keepalive\n\n"
                 await asyncio.sleep(0.5)
