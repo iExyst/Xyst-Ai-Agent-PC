@@ -2028,9 +2028,18 @@ def test_hermes_jobs_api_crud_and_idempotent_run(workspace_tmp_path: Path, monke
             "UPDATE provider_profiles SET selected_model='fixture/model' WHERE id='lm-studio'"
         )
     submitted: list[str] = []
-    monkeypatch.setattr(
-        "xaa.api.app.RunSupervisor.submit", lambda _self, run_id: submitted.append(run_id)
-    )
+
+    def record_submission(_self: object, run_id: str) -> None:
+        if run_id in submitted:
+            return
+        lease = store.acquire_lease(run_id, f"schedule-test-{run_id}", seconds=180)
+        if lease is None:
+            return
+        submitted.append(run_id)
+        store.transition(run_id, RunState.PLANNING, owner=lease)
+        store.transition(run_id, RunState.RUNNING, owner=lease)
+
+    monkeypatch.setattr("xaa.api.app.RunSupervisor.submit", record_submission)
     with TestClient(app) as client:
         assert client.get("/api/jobs").status_code == 401
         malicious_create = client.post(
