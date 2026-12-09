@@ -64,6 +64,24 @@ class RunLimits(TaskBudgets):
     pre_inference_token_reservations: bool = False
 
 
+def _empty_clarification_choices() -> list[str]:
+    return []
+
+
+class PendingRunClarification(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    request_id: str = Field(min_length=1, max_length=128)
+    kind: Literal["clarification"]
+    question: str = Field(min_length=1, max_length=4000)
+    choices: list[str] = Field(default_factory=_empty_clarification_choices, max_length=8)
+    execution_generation: int = Field(ge=1)
+
+
+def _empty_pending_controls() -> list[PendingRunClarification]:
+    return []
+
+
 class RunRecord(BaseModel):
     id: str
     objective: str
@@ -90,6 +108,7 @@ class RunRecord(BaseModel):
     allow_procedure_resource_removal: bool = False
     approved_mcp_tools: list[str] = Field(default_factory=list)
     approved_mcp_sampling_servers: list[str] = Field(default_factory=list)
+    pending_controls: list[PendingRunClarification] = Field(default_factory=_empty_pending_controls)
     procedure_trial: SkillTrialRecord | None = None
     command_grant: CommandGrant | None = None
 

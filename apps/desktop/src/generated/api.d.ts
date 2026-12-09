@@ -5853,6 +5853,22 @@ export interface components {
             /** Updated At */
             updated_at: string;
         };
+        /** PendingRunClarification */
+        PendingRunClarification: {
+            /** Choices */
+            choices?: string[];
+            /** Execution Generation */
+            execution_generation: number;
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "clarification";
+            /** Question */
+            question: string;
+            /** Request Id */
+            request_id: string;
+        };
         /** PinnedHermesJobCreateRequest */
         PinnedHermesJobCreateRequest: {
             /** Catch Up */
@@ -6522,6 +6538,8 @@ export interface components {
             model: string | null;
             /** Objective */
             objective: string;
+            /** Pending Controls */
+            pending_controls?: components["schemas"]["PendingRunClarification"][];
             procedure_trial?: components["schemas"]["SkillTrialRecord"] | null;
             /** Revision */
             revision: number;

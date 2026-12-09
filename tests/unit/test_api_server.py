@@ -3018,15 +3018,18 @@ def test_v1_run_clarification_exposes_pending_control_and_queues_owner_answer(
         )
         status_response = client.get(f"/v1/runs/{run_id}", headers=HEADERS)
         assert status_response.status_code == 200
-        assert status_response.json()["pending_controls"] == [
-            {
-                "request_id": request["request_id"],
-                "kind": "clarification",
-                "question": "Choose an output format.",
-                "choices": ["Markdown", "Plain text"],
-                "execution_generation": request["execution_generation"],
-            }
-        ]
+        pending_control = {
+            "request_id": request["request_id"],
+            "kind": "clarification",
+            "question": "Choose an output format.",
+            "choices": ["Markdown", "Plain text"],
+            "execution_generation": request["execution_generation"],
+        }
+        assert status_response.json()["pending_controls"] == [pending_control]
+        native_status = client.get(f"/runs/{run_id}", headers=HEADERS)
+        assert native_status.status_code == 200
+        assert native_status.json()["pending_controls"] == [pending_control]
+        assert client.get(f"/runs/{run_id}").status_code == 401
         stale = client.post(
             f"/v1/runs/{run_id}/clarify",
             headers=HEADERS,

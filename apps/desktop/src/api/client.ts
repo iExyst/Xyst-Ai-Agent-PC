@@ -11,6 +11,7 @@ function reconnectDelay(milliseconds: number, signal?: AbortSignal): Promise<voi
 }
 
 export type Run = components['schemas']['RunRecord'];
+export type PendingRunClarification = NonNullable<Run['pending_controls']>[number];
 export type RunEvent = components['schemas']['RunEvent'];
 export type RunWorkspaceChange = components['schemas']['RunWorkspaceChange'];
 export type RunWorkspaceChangesPage = components['schemas']['RunWorkspaceChangesPage'];
@@ -763,6 +764,18 @@ export class EngineClient {
 
   control(id: string, action: 'pause' | 'resume' | 'cancel'): Promise<Run> {
     return this.#request(`/runs/${encodeURIComponent(id)}/${action}`, { method: 'POST' });
+  }
+
+  async answerClarification(id: string, request: PendingRunClarification, answer: string): Promise<Run> {
+    await this.#request(`/v1/runs/${encodeURIComponent(id)}/clarify`, {
+      method: 'POST',
+      body: JSON.stringify({
+        request_id: request.request_id,
+        execution_generation: request.execution_generation,
+        answer,
+      }),
+    });
+    return this.getRun(id);
   }
 
   emergencyStop():Promise<components['schemas']['EmergencyStopResult']>{

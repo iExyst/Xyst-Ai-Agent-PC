@@ -8970,6 +8970,8 @@ def create_app(
         record = run_store.get_run(run_id)
         if record is None:
             raise HTTPException(status_code=404, detail="Run not found.")
+        pending_clarification = run_store.pending_run_clarification(run_id)
+        record["pending_controls"] = [pending_clarification] if pending_clarification else []
         return record
 
     @app.get(
