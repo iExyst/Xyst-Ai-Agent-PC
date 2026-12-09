@@ -4898,6 +4898,8 @@ export interface components {
         HermesRunStatusResponse: {
             /** Created At */
             created_at: string;
+            /** Error */
+            error?: string | null;
             /** Model */
             model: string | null;
             /**
