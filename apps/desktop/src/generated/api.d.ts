@@ -4927,6 +4927,8 @@ export interface components {
             object: "hermes.run";
             /** Output */
             output?: string | null;
+            /** Pending Steer */
+            pending_steer?: string | null;
             /** Run Id */
             run_id: string;
             /** Session Id */
