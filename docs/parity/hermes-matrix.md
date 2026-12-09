@@ -1,3 +1,7 @@
+## Return session history under Hermes `messages` field (2026-12-09)
+
+The pinned Hermes session-history route returns its transcript under `messages` ([source](https://github.com/NousResearch/hermes-agent/blob/1e208b280deb18f01d015b0acdf3ef3552d08039/hermes_cli/web_routers/sessions.py)). X.A.A. now returns that canonical field on `GET /api/sessions/{session_id}/messages` and keeps its previous `data` field as an identical compatibility alias. The full API-server suite passes (**111 tests**); Ruff/format, strict Pyright, and OpenAPI contract checks pass. This closes the response-envelope gap only; native tool-protocol, cross-profile, and compacted-display parity remain partial. Exact-head hosted source acceptance is pending.
+
 ## Diagnose and verify WSL workspace release acceptance (2026-12-09)
 
 The exact-source all-platform run [48255364490](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/48255364490) on product source `c3b4c7e9` passed Windows, installer, migration, and Docker; its WSL Ubuntu provisioning step remained active beyond the 35-minute job timeout, so the run was cancelled without final WSL logs. The pinned 356,736,729-byte Ubuntu rootfs URL was reachable and the same old provisioning step passed in about 2 minutes 20 seconds on [48236081605](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/48236081605).

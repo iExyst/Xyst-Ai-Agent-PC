@@ -1,3 +1,7 @@
+## Return Hermes session history in its canonical field (2026-12-09)
+
+`GET /api/sessions/{session_id}/messages` now returns the paginated transcript in the pinned Hermes response field `messages`. X.A.A.'s existing `data` field remains an identical compatibility alias for the desktop and existing clients. The full API-server suite passes (**111 tests**); Ruff/format, strict Pyright, and the OpenAPI contract check pass. No API schema change was needed. The native tool-protocol and other-profile transcript gaps remain partial; exact-head hosted source acceptance is pending.
+
 ## Diagnose WSL release provisioning and pass focused workspace acceptance (2026-12-09)
 
 The full exact-source acceptance run [48255364490](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/48255364490) on product source `c3b4c7e9` passed Windows, installer, migration, and Docker jobs, but WSL stayed in Ubuntu provisioning for over 35 minutes. The workflow was cancelled; GitHub retained the WSL step as in progress and provided no final log. The same provisioning step completed in about 2 minutes 20 seconds on earlier passing run [48236081605](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/48236081605).

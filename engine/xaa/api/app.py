@@ -12895,6 +12895,7 @@ def create_app(
         return {
             "object": "list",
             "session_id": session_id,
+            "messages": messages,
             "data": messages,
             "pagination": {
                 "limit": limit,

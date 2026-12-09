@@ -3403,6 +3403,7 @@ def test_hermes_session_message_history_is_bounded_and_paginated(workspace_tmp_p
 
         default_page = client.get(path, headers=HEADERS)
         assert default_page.status_code == 200
+        assert default_page.json()["messages"] == default_page.json()["data"]
         assert [item["content"] for item in default_page.json()["data"]] == [
             "first request",
             "first answer",
