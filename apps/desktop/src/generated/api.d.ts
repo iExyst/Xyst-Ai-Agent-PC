@@ -4847,6 +4847,8 @@ export interface components {
              * @default UTC
              */
             timezone: string;
+            /** Workdir */
+            workdir?: string | null;
         };
         /** HermesJobPatchRequest */
         HermesJobPatchRequest: {
@@ -4876,6 +4878,8 @@ export interface components {
             skills?: string[] | null;
             /** Timezone */
             timezone?: string | null;
+            /** Workdir */
+            workdir?: string | null;
         };
         /** HermesJobRunRequest */
         HermesJobRunRequest: {
@@ -5768,6 +5772,8 @@ export interface components {
              * @default UTC
              */
             timezone: string;
+            /** Workdir */
+            workdir?: string | null;
         };
         /** PinnedHermesJobRunRequest */
         PinnedHermesJobRunRequest: {

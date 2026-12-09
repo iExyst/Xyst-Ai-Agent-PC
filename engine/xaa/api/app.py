@@ -1407,6 +1407,22 @@ def parse_hermes_grace_minutes(value: int | str | None) -> int | None:
     return parsed
 
 
+def resolve_hermes_job_workdir(value: str | None) -> str | None:
+    """Resolve an explicitly selected cron working directory or clear it when blank."""
+    if value is None or not value.strip():
+        return None
+    path = Path(value.strip()).expanduser()
+    if not path.is_absolute():
+        raise HTTPException(status_code=422, detail="Job workdir must be an absolute path.")
+    try:
+        resolved = path.resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise HTTPException(status_code=409, detail="Job workdir is unavailable.") from exc
+    if not resolved.is_dir():
+        raise HTTPException(status_code=422, detail="Job workdir must be an existing directory.")
+    return str(resolved)
+
+
 def hermes_job_state(schedule: dict[str, Any]) -> str:
     """Derive the operator-facing Hermes state from durable schedule lifecycle data."""
     recurrence_value = schedule.get("recurrence")
@@ -1446,6 +1462,7 @@ class HermesJobCreateRequest(BaseModel):
     repeat: StrictInt | None = None
     catch_up: StrictBool | None = None
     grace_minutes: StrictInt | StrictStr | None = None
+    workdir: StrictStr | None = Field(default=None, max_length=4096)
     skills: list[str] | None = Field(default=None, max_length=50)
     skill: str | None = Field(default=None, max_length=200)
     paused: bool = False
@@ -1614,6 +1631,7 @@ class HermesJobPatchRequest(BaseModel):
     repeat: StrictInt | StrictStr | None = None
     catch_up: StrictBool | None = None
     grace_minutes: StrictInt | StrictStr | None = None
+    workdir: StrictStr | None = Field(default=None, max_length=4096)
     skills: list[str] | None = Field(default=None, max_length=50)
     skill: str | None = Field(default=None, max_length=200)
     enabled: bool | None = None
@@ -7048,6 +7066,7 @@ def create_app(
             "name": schedule["name"],
             "schedule": recurrence.get("schedule_display", recurrence.get("cron_expression")),
             "prompt": schedule["objective"],
+            "workdir": recurrence.get("workspace"),
             "model": recurrence["model"],
             "timezone": schedule["timezone"],
             "deliver": deliver,
@@ -7305,6 +7324,7 @@ def create_app(
             raise HTTPException(status_code=400, detail="A paused reason requires paused=true.")
         delivery_destination, failure_destination, _deliver = resolve_job_delivery(payload.deliver)
         procedure_trials = resolve_job_skills(payload.skill, payload.skills)
+        workspace = resolve_hermes_job_workdir(payload.workdir)
         if not payload.name.strip() or not payload.prompt.strip():
             raise HTTPException(status_code=422, detail="Job name and prompt cannot be blank.")
         prompt_error = validate_cron_prompt(payload.prompt)
@@ -7349,7 +7369,7 @@ def create_app(
                 ),
                 objective=payload.prompt.strip(),
                 acceptance_criteria=[],
-                workspace=None,
+                workspace=workspace,
                 model=selected_model,
                 start_at=first_run,
                 frequency=frequency,
@@ -7482,6 +7502,9 @@ def create_app(
                 updates["grace_minutes"] = parse_hermes_grace_minutes(payload.grace_minutes)
             except (TypeError, ValueError) as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if "workdir" in fields:
+            updates.pop("workdir")
+            updates["workspace"] = resolve_hermes_job_workdir(payload.workdir)
         if "deliver" in fields:
             updates.pop("deliver", None)
             if payload.deliver is None:

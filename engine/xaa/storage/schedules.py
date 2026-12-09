@@ -8,6 +8,7 @@ import re
 import sqlite3
 import uuid
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, Literal, cast
 from zoneinfo import ZoneInfo
 
@@ -678,6 +679,7 @@ class ScheduleStore:
             "repeat",
             "missed_run_policy",
             "grace_minutes",
+            "workspace",
             "model",
             "procedure_trial",
             "procedure_trials",
@@ -715,6 +717,26 @@ class ScheduleStore:
                 if not isinstance(model, str) or not model.strip() or len(model) > 256:
                     raise ValueError("Job model must contain 1–256 characters.")
                 recurrence["model"] = model.strip()
+                assignments.append("recurrence=?")
+                values.append(json.dumps(recurrence))
+            if "workspace" in updates:
+                workspace = updates["workspace"]
+                if workspace is None:
+                    normalized_workspace = None
+                elif isinstance(workspace, str) and workspace.strip() and len(workspace) <= 4096:
+                    path = Path(workspace.strip()).expanduser()
+                    if not path.is_absolute():
+                        raise ValueError("Job workdir must be an absolute path.")
+                    try:
+                        path = path.resolve(strict=True)
+                    except (OSError, RuntimeError) as exc:
+                        raise ValueError("Job workdir is unavailable.") from exc
+                    if not path.is_dir():
+                        raise ValueError("Job workdir must be an existing directory.")
+                    normalized_workspace = str(path)
+                else:
+                    raise ValueError("Job workdir must be an absolute directory path or null.")
+                recurrence["workspace"] = normalized_workspace
                 assignments.append("recurrence=?")
                 values.append(json.dumps(recurrence))
             if "missed_run_policy" in updates:

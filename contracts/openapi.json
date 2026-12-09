@@ -2810,6 +2810,18 @@
             "minLength": 1,
             "title": "Timezone",
             "type": "string"
+          },
+          "workdir": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workdir"
           }
         },
         "required": [
@@ -2988,6 +3000,18 @@
               }
             ],
             "title": "Timezone"
+          },
+          "workdir": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workdir"
           }
         },
         "title": "HermesJobPatchRequest",
@@ -5746,6 +5770,18 @@
             "minLength": 1,
             "title": "Timezone",
             "type": "string"
+          },
+          "workdir": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workdir"
           }
         },
         "required": [

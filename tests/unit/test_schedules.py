@@ -2925,3 +2925,99 @@ def test_schedule_api_email_delivery_requires_a_current_authorized_sender(
         assert updated.json()["failure_notification_destination"] == (
             "email:agent@example.test:owner@example.test"
         )
+
+
+def test_hermes_cron_workdir_is_validated_persisted_and_used_for_runs(
+    workspace_tmp_path: Path, monkeypatch
+) -> None:
+    store = RunStore(workspace_tmp_path / "hermes-cron-workdir.sqlite3")
+    app = create_app(
+        ScheduleProvider(), SecretStr(TOKEN), store=store, shutdown_callback=lambda: None
+    )
+    with store.connection() as connection:
+        connection.execute(
+            "UPDATE provider_profiles SET selected_model='fixture/model' WHERE id='lm-studio'"
+        )
+    submitted: list[str] = []
+    monkeypatch.setattr(
+        "xaa.api.app.RunSupervisor.submit", lambda _self, run_id: submitted.append(run_id)
+    )
+    initial_workdir = workspace_tmp_path.resolve()
+    updated_workdir = workspace_tmp_path / "updated"
+    updated_workdir.mkdir()
+    workdir_file = workspace_tmp_path / "not-a-directory.txt"
+    workdir_file.write_text("not a directory", encoding="utf-8")
+
+    with TestClient(app) as client:
+        created = client.post(
+            "/api/cron/jobs",
+            headers=HEADERS,
+            json={
+                "name": "Workspace-scoped scheduled job",
+                "schedule": "*/15 * * * *",
+                "prompt": "Inspect the selected project and report status.",
+                "workdir": str(initial_workdir),
+            },
+        )
+        assert created.status_code == 200, created.text
+        job_id = created.json()["job"]["id"]
+        assert created.json()["job"]["workdir"] == str(initial_workdir)
+        saved = ScheduleStore(store).get_by_job_id(job_id)
+        assert saved is not None
+        assert saved["recurrence"]["workspace"] == str(initial_workdir)
+        assert saved["mode"] == "observe"
+
+        manual_run = client.post(
+            f"/api/jobs/{job_id}/run",
+            headers={**HEADERS, "Idempotency-Key": "cron-workdir-run"},
+        )
+        assert manual_run.status_code == 200, manual_run.text
+        run = store.get_run(manual_run.json()["run_id"])
+        assert run is not None
+        assert run["workspace"] == str(initial_workdir)
+        assert run["mode"] == "observe"
+        assert submitted == [manual_run.json()["run_id"]]
+
+        updated = client.put(
+            f"/api/cron/jobs/{job_id}",
+            headers=HEADERS,
+            json={"updates": {"workdir": str(updated_workdir)}},
+        )
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["job"]["workdir"] == str(updated_workdir.resolve())
+        saved = ScheduleStore(store).get_by_job_id(job_id)
+        assert saved is not None
+        assert saved["recurrence"]["workspace"] == str(updated_workdir.resolve())
+
+        for invalid_workdir in ("relative/path", str(workdir_file)):
+            rejected = client.put(
+                f"/api/cron/jobs/{job_id}",
+                headers=HEADERS,
+                json={"updates": {"workdir": invalid_workdir}},
+            )
+            assert rejected.status_code == 422, rejected.text
+            still_saved = ScheduleStore(store).get_by_job_id(job_id)
+            assert still_saved is not None
+            assert still_saved["recurrence"]["workspace"] == str(updated_workdir.resolve())
+
+        cleared = client.patch(f"/api/jobs/{job_id}", headers=HEADERS, json={"workdir": None})
+        assert cleared.status_code == 200, cleared.text
+        assert cleared.json()["job"]["workdir"] is None
+        saved = ScheduleStore(store).get_by_job_id(job_id)
+        assert saved is not None
+        assert saved["recurrence"]["workspace"] is None
+
+        relative_create = client.post(
+            "/api/cron/jobs",
+            headers=HEADERS,
+            json={
+                "name": "Relative workdir rejection",
+                "schedule": "*/15 * * * *",
+                "prompt": "This job must not be created.",
+                "workdir": "relative/path",
+            },
+        )
+        assert relative_create.status_code == 422
+        assert [
+            job["id"] for job in client.get("/api/cron/jobs", headers=HEADERS).json()["jobs"]
+        ] == [job_id]
