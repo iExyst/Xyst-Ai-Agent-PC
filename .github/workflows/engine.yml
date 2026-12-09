@@ -932,26 +932,38 @@ jobs:
         run: python -m pip install --disable-pip-version-check --no-deps --require-hashes -r .github/requirements-uv.txt
       - name: Run uv sync --locked
         run: uv sync --locked
-      - name: Provision Ubuntu 24.04 under WSL
+      - name: Download and verify the Ubuntu 24.04 WSL root filesystem
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $rootfs = Join-Path $env:RUNNER_TEMP 'ubuntu-noble-wsl-amd64-24.04lts.rootfs.tar.gz'
           $rootfsUrl = 'https://cloud-images.ubuntu.com/wsl/releases/24.04/current/ubuntu-noble-wsl-amd64-24.04lts.rootfs.tar.gz'
-          Invoke-WebRequest -Uri $rootfsUrl -OutFile $rootfs
+          curl.exe --fail --location --show-error --connect-timeout 20 --max-time 480 --retry 2 --retry-delay 2 --retry-max-time 540 --output $rootfs $rootfsUrl
+          if ($LASTEXITCODE -ne 0) { throw "Ubuntu WSL root filesystem download failed with curl exit code $LASTEXITCODE." }
           $rootfsHash = (Get-FileHash -LiteralPath $rootfs -Algorithm SHA256).Hash.ToLowerInvariant()
           if ($rootfsHash -ne '2a790896740b14d637dbdc583cce1ba081ac53b9e9cdb46dc09a2f73abbd9934') { throw "Ubuntu WSL root filesystem SHA-256 mismatch: $rootfsHash" }
+        timeout-minutes: 10
+      - name: Import Ubuntu 24.04 and install WSL prerequisites
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $rootfs = Join-Path $env:RUNNER_TEMP 'ubuntu-noble-wsl-amd64-24.04lts.rootfs.tar.gz'
           $installLocation = Join-Path $env:RUNNER_TEMP 'wsl-ubuntu-24.04'
           wsl.exe --import Ubuntu-24.04 $installLocation $rootfs --version 2
           if ($LASTEXITCODE -ne 0) { throw 'Could not import the verified Ubuntu 24.04 WSL root filesystem.' }
           $linuxSetup = "printf '[boot]\nsystemd=true\n' > /etc/wsl.conf && apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y bubblewrap nodejs npm python3-venv sudo"
           wsl.exe --distribution Ubuntu-24.04 --user root --exec /bin/bash -lc $linuxSetup
           if ($LASTEXITCODE -ne 0) { throw 'Could not enable systemd and install the Ubuntu Node/npm/Python prerequisites.' }
+        timeout-minutes: 18
+      - name: Restart Ubuntu 24.04 and verify systemd under WSL
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
           wsl.exe --terminate Ubuntu-24.04
           if ($LASTEXITCODE -ne 0) { throw 'Could not restart Ubuntu 24.04 to apply its WSL systemd configuration.' }
           wsl.exe --distribution Ubuntu-24.04 --user root --exec /bin/bash -lc 'test "$(cat /proc/1/comm)" = systemd'
           if ($LASTEXITCODE -ne 0) { throw 'Ubuntu 24.04 systemd is not running as PID 1 under WSL.' }
-        timeout-minutes: 12
+        timeout-minutes: 5
       - name: Install the verified PowerShell runtime for script acceptance
         if: inputs.acceptance == 'all' || inputs.acceptance == 'wsl-specialist-profile'
         shell: pwsh
