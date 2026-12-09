@@ -13,7 +13,7 @@ from xaa.channels.telegram import TelegramIdentity, TelegramStore
 from xaa.providers.lm_studio import LMStudioProvider, ModelInfo
 from xaa.runtime.coordinator import Coordinator
 from xaa.runtime.states import RunState
-from xaa.scheduler.service import ScheduleService, due_occurrence
+from xaa.scheduler.service import ScheduleService, due_occurrence, missed_run_grace
 from xaa.storage.runs import RunStore
 from xaa.storage.schedules import (
     ScheduleStore,
@@ -371,10 +371,11 @@ def create_schedule(
     store: RunStore,
     *,
     start_at: str,
-    frequency: Literal["once", "daily", "weekly", "interval"] = "once",
+    frequency: Literal["once", "daily", "weekly", "interval", "cron"] = "once",
     policy: Literal["skip", "run_once"] = "skip",
     grace_minutes: int | None = None,
     interval_minutes: int | None = None,
+    cron_expression: str | None = None,
 ) -> dict[str, Any]:
     return ScheduleStore(store).create(
         objective="Inspect the workspace",
@@ -383,6 +384,7 @@ def create_schedule(
         model="fixture/model",
         start_at=parse_local_time(start_at),
         frequency=frequency,
+        cron_expression=cron_expression,
         interval_minutes=interval_minutes,
         timezone="UTC",
         missed_run_policy=policy,
@@ -413,11 +415,11 @@ def test_schedule_grace_minutes_override_controls_late_skip(workspace_tmp_path: 
 
 @pytest.mark.parametrize(
     ("frequency", "interval_minutes"),
-    [("daily", None), ("interval", 20)],
+    [("daily", None), ("weekly", None), ("interval", 20)],
 )
 def test_default_schedule_grace_scales_with_cadence(
     workspace_tmp_path: Path,
-    frequency: Literal["daily", "interval"],
+    frequency: Literal["daily", "weekly", "interval"],
     interval_minutes: int | None,
 ) -> None:
     store = RunStore(workspace_tmp_path / f"default-grace-{frequency}.sqlite3")
@@ -435,6 +437,33 @@ def test_default_schedule_grace_scales_with_cadence(
     assert saved["executions"][0]["state"] == "queued"
     assert "grace_minutes" not in saved["recurrence"]
     assert submitted == run_ids
+    if frequency == "weekly":
+        assert missed_run_grace("weekly", {}, occurrence=datetime(2025, 1, 1, 12, 0)) == timedelta(
+            hours=2
+        )
+
+
+def test_default_cron_grace_uses_next_scheduled_occurrence(workspace_tmp_path: Path) -> None:
+    store = RunStore(workspace_tmp_path / "default-grace-cron.sqlite3")
+    schedule = create_schedule(
+        store,
+        start_at="2025-01-01T12:00",
+        frequency="cron",
+        cron_expression="*/15 * * * *",
+    )
+    submitted: list[str] = []
+    run_ids = ScheduleService(store, submitted.append).tick(datetime(2025, 1, 1, 12, 7, tzinfo=UTC))
+    assert len(run_ids) == 1
+    saved = ScheduleStore(store).get(schedule["id"])
+    assert saved is not None
+    assert saved["executions"][0]["state"] == "queued"
+    assert "grace_minutes" not in saved["recurrence"]
+    assert submitted == run_ids
+    assert missed_run_grace(
+        "cron",
+        {"cron_expression": "*/15 * * * *"},
+        occurrence=datetime(2025, 1, 1, 12, 0),
+    ) == timedelta(minutes=7, seconds=30)
 
 
 def test_local_timezone_resolves_dst_gap_and_ambiguous_time() -> None:
