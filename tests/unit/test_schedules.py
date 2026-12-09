@@ -2835,6 +2835,19 @@ def test_hermes_job_telegram_delivery_uses_only_a_linked_configured_recipient(
         failure_saved = ScheduleStore(store).get_by_job_id(failure_job["id"])
         assert failure_saved is not None
         assert failure_saved["failure_notification_destination"] is None
+        restored_failure_target = client.patch(
+            f"/api/jobs/{failure_job['id']}",
+            headers=HEADERS,
+            json={"failure_deliver": "telegram:123"},
+        )
+        assert restored_failure_target.status_code == 200, restored_failure_target.text
+        cleared_by_empty_failure_target = client.put(
+            f"/api/cron/jobs/{failure_job['id']}",
+            headers=HEADERS,
+            json={"updates": {"failure_deliver": ""}},
+        )
+        assert cleared_by_empty_failure_target.status_code == 200
+        assert cleared_by_empty_failure_target.json()["job"]["failure_deliver"] == "local"
         scheduled = ScheduleStore(store).get_by_job_id(job["id"])
         assert scheduled is not None
         scheduled["recurrence"]["next_at"] = "2030-01-02T09:00"

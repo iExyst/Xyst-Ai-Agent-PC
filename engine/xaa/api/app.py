@@ -1458,7 +1458,7 @@ class HermesJobCreateRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=5_000)
     model: str | None = Field(default=None, min_length=1, max_length=256)
     deliver: str = Field(default="local", min_length=1, max_length=200)
-    failure_deliver: str | None = Field(default=None, min_length=1, max_length=200)
+    failure_deliver: str | None = Field(default=None, max_length=200)
     timezone: str = Field(default="UTC", min_length=1, max_length=128)
     repeat: StrictInt | None = None
     catch_up: StrictBool | None = None
@@ -1629,7 +1629,7 @@ class HermesJobPatchRequest(BaseModel):
     model: str | None = Field(default=None, min_length=1, max_length=256)
     timezone: str | None = Field(default=None, min_length=1, max_length=128)
     deliver: str | None = Field(default=None, min_length=1, max_length=200)
-    failure_deliver: str | None = Field(default=None, min_length=1, max_length=200)
+    failure_deliver: str | None = Field(default=None, max_length=200)
     repeat: StrictInt | StrictStr | None = None
     catch_up: StrictBool | None = None
     grace_minutes: StrictInt | StrictStr | None = None
@@ -7340,9 +7340,12 @@ def create_app(
         delivery_destination, default_failure_destination, _deliver = resolve_job_delivery(
             payload.deliver
         )
+        failure_delivery_override = (
+            payload.failure_deliver.strip() if payload.failure_deliver is not None else ""
+        )
         failure_destination = (
-            resolve_job_delivery(payload.failure_deliver)[1]
-            if payload.failure_deliver is not None
+            resolve_job_delivery(failure_delivery_override)[1]
+            if failure_delivery_override
             else default_failure_destination
         )
         procedure_trials = resolve_job_skills(payload.skill, payload.skills)
@@ -7544,13 +7547,13 @@ def create_app(
                 updates["failure_notification_destination"] = default_failure_destination
         if "failure_deliver" in fields:
             updates.pop("failure_deliver", None)
-            if payload.failure_deliver is None:
+            if payload.failure_deliver is None or not payload.failure_deliver.strip():
                 updates["failure_notification_destination"] = updates.get(
                     "delivery_destination", current_job.get("delivery_destination")
                 )
             else:
                 updates["failure_notification_destination"] = resolve_job_delivery(
-                    payload.failure_deliver
+                    payload.failure_deliver.strip()
                 )[1]
         if "skill" in fields or "skills" in fields:
             updates.pop("skill", None)
