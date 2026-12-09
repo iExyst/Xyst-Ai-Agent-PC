@@ -206,9 +206,21 @@ class ScheduleService:
                         outcome = "run"
                 else:
                     late_by = current - instant
-                    grace = (
-                        ONESHOT_MISSED_GRACE if frequency in {"once", "once_utc"} else MISSED_GRACE
-                    )
+                    grace_minutes = recurrence.get("grace_minutes")
+                    if (
+                        isinstance(grace_minutes, int)
+                        and not isinstance(grace_minutes, bool)
+                        and 0 <= grace_minutes <= 1440
+                    ):
+                        # Hermes keeps a 120-second scheduler-tick tolerance even when an
+                        # explicit zero-minute override asks to skip missed work.
+                        grace = timedelta(seconds=max(120, grace_minutes * 60))
+                    else:
+                        grace = (
+                            ONESHOT_MISSED_GRACE
+                            if frequency in {"once", "once_utc"}
+                            else MISSED_GRACE
+                        )
                     outcome = (
                         "missed" if policy == "skip" and (late_by > grace or count > 1) else "run"
                     )

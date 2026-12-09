@@ -4819,6 +4819,8 @@ export interface components {
              * @default local
              */
             deliver: string;
+            /** Grace Minutes */
+            grace_minutes?: number | string | null;
             /** Model */
             model?: string | null;
             /** Name */
@@ -4854,6 +4856,8 @@ export interface components {
             deliver?: string | null;
             /** Enabled */
             enabled?: boolean | null;
+            /** Grace Minutes */
+            grace_minutes?: number | string | null;
             /** Model */
             model?: string | null;
             /** Name */
@@ -5736,6 +5740,8 @@ export interface components {
              * @default local
              */
             deliver: string;
+            /** Grace Minutes */
+            grace_minutes?: number | string | null;
             /** Model */
             model?: string | null;
             /** Name */

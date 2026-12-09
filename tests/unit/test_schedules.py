@@ -373,6 +373,7 @@ def create_schedule(
     start_at: str,
     frequency: Literal["once", "daily", "weekly"] = "once",
     policy: Literal["skip", "run_once"] = "skip",
+    grace_minutes: int | None = None,
 ) -> dict[str, Any]:
     return ScheduleStore(store).create(
         objective="Inspect the workspace",
@@ -383,9 +384,29 @@ def create_schedule(
         frequency=frequency,
         timezone="UTC",
         missed_run_policy=policy,
+        grace_minutes=grace_minutes,
         max_iterations=4,
         max_seconds=60,
     )
+
+
+def test_schedule_grace_minutes_override_controls_late_skip(workspace_tmp_path: Path) -> None:
+    store = RunStore(workspace_tmp_path / "schedule-grace-override.sqlite3")
+    schedule = create_schedule(
+        store,
+        start_at="2025-01-01T12:00",
+        frequency="daily",
+        policy="skip",
+        grace_minutes=5,
+    )
+    submitted: list[str] = []
+    run_ids = ScheduleService(store, submitted.append).tick(datetime(2025, 1, 1, 12, 3, tzinfo=UTC))
+    assert len(run_ids) == 1
+    saved = ScheduleStore(store).get(schedule["id"])
+    assert saved is not None
+    assert saved["executions"][0]["state"] == "queued"
+    assert saved["recurrence"]["grace_minutes"] == 5
+    assert submitted == run_ids
 
 
 def test_local_timezone_resolves_dst_gap_and_ambiguous_time() -> None:
@@ -1800,11 +1821,13 @@ def test_pinned_cron_job_route_subset_uses_durable_local_jobs(
                 "name": "Canonical cron route",
                 "schedule": "0 9 * * *",
                 "prompt": "Inspect the current local project status.",
+                "grace_minutes": 10,
             },
         )
         assert created.status_code == 200, created.text
         job = created.json()["job"]
         job_id = job["id"]
+        assert job["grace_minutes"] == 10
         for value, expected in ((True, "run_once"), (False, "skip"), (None, "skip")):
             updated_catch_up = client.put(
                 f"/api/cron/jobs/{job_id}",
@@ -1822,6 +1845,24 @@ def test_pinned_cron_job_route_subset_uses_durable_local_jobs(
             json={"updates": {"catch_up": "yes"}},
         )
         assert invalid_catch_up_update.status_code == 422
+        for value in (5, 0, None):
+            updated_grace = client.put(
+                f"/api/cron/jobs/{job_id}",
+                headers=HEADERS,
+                json={"updates": {"grace_minutes": value}},
+            )
+            assert updated_grace.status_code == 200, updated_grace.text
+            assert updated_grace.json()["job"]["grace_minutes"] == value
+            saved_schedule = ScheduleStore(store).get_by_job_id(job_id)
+            assert saved_schedule is not None
+            assert saved_schedule["recurrence"].get("grace_minutes") == value
+        for invalid_grace in (True, "1.5", -1, 1441):
+            invalid_grace_update = client.put(
+                f"/api/cron/jobs/{job_id}",
+                headers=HEADERS,
+                json={"updates": {"grace_minutes": invalid_grace}},
+            )
+            assert invalid_grace_update.status_code == 422
         catch_up_job_ids: list[str] = []
         for value, expected in ((True, "run_once"), (False, "skip"), (None, "skip")):
             catch_up_payload: dict[str, str | bool] = {
@@ -1844,6 +1885,7 @@ def test_pinned_cron_job_route_subset_uses_durable_local_jobs(
                 client.delete(f"/api/cron/jobs/{catch_up_job_id}", headers=HEADERS).status_code
                 == 200
             )
+        job = client.get(f"/api/cron/jobs/{job_id}", headers=HEADERS).json()["job"]
         assert client.get("/api/cron/jobs", headers=HEADERS).json() == {"jobs": [job]}
         assert client.get(f"/api/cron/jobs/{job_id}", headers=HEADERS).json() == {"job": job}
         updated = client.put(

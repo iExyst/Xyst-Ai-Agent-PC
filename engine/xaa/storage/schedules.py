@@ -128,6 +128,7 @@ class ScheduleStore:
         schedule_display: str | None = None,
         timezone: str,
         missed_run_policy: Literal["skip", "run_once"],
+        grace_minutes: int | None = None,
         max_iterations: int,
         max_seconds: int,
         mode: Literal["observe", "authorized_automation"] = "observe",
@@ -146,6 +147,8 @@ class ScheduleStore:
             raise ValueError("Job ID must be 12 lowercase hexadecimal characters.")
         if repeat_limit is not None and repeat_limit < 1:
             raise ValueError("Repeat limit must be at least one.")
+        if grace_minutes is not None and not 0 <= grace_minutes <= 1440:
+            raise ValueError("Job grace_minutes must be between 0 and 1440.")
         if paused_reason is not None and enabled:
             raise ValueError("A paused reason is valid only for a disabled schedule.")
         if procedure_trial is not None and procedure_trials is not None:
@@ -226,6 +229,8 @@ class ScheduleStore:
             request_payload["procedure_trials"] = procedure_trials
         if repeat_limit is not None:
             request_payload["repeat_limit"] = repeat_limit
+        if grace_minutes is not None:
+            request_payload["grace_minutes"] = grace_minutes
         if not enabled:
             request_payload["enabled"] = False
         request_digest = (
@@ -269,6 +274,8 @@ class ScheduleStore:
             request_payload["paused_reason"] = paused_reason
         if procedure_trial is not None:
             recurrence["procedure_trial"] = procedure_trial
+        if grace_minutes is not None:
+            recurrence["grace_minutes"] = grace_minutes
         if procedure_trials is not None:
             recurrence["procedure_trials"] = procedure_trials
         if job_id is not None or repeat_limit is not None:
@@ -670,6 +677,7 @@ class ScheduleStore:
             "paused_reason",
             "repeat",
             "missed_run_policy",
+            "grace_minutes",
             "model",
             "procedure_trial",
             "procedure_trials",
@@ -715,6 +723,20 @@ class ScheduleStore:
                     raise ValueError("Job missed-run policy must be skip or run_once.")
                 assignments.append("missed_run_policy=?")
                 values.append(missed_run_policy)
+            if "grace_minutes" in updates:
+                grace_minutes = updates["grace_minutes"]
+                if grace_minutes is None:
+                    recurrence.pop("grace_minutes", None)
+                elif (
+                    isinstance(grace_minutes, bool)
+                    or not isinstance(grace_minutes, int)
+                    or not 0 <= grace_minutes <= 1440
+                ):
+                    raise ValueError("Job grace_minutes must be between 0 and 1440.")
+                else:
+                    recurrence["grace_minutes"] = grace_minutes
+                assignments.append("recurrence=?")
+                values.append(json.dumps(recurrence))
             if "procedure_trial" in updates:
                 procedure_trial = updates["procedure_trial"]
                 recurrence.pop("procedure_trials", None)

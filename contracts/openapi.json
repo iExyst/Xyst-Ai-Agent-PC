@@ -2705,6 +2705,20 @@
             "title": "Deliver",
             "type": "string"
           },
+          "grace_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grace Minutes"
+          },
           "model": {
             "anyOf": [
               {
@@ -2842,6 +2856,20 @@
               }
             ],
             "title": "Enabled"
+          },
+          "grace_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grace Minutes"
           },
           "model": {
             "anyOf": [
@@ -5612,6 +5640,20 @@
             "minLength": 1,
             "title": "Deliver",
             "type": "string"
+          },
+          "grace_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grace Minutes"
           },
           "model": {
             "anyOf": [

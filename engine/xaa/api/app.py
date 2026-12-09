@@ -1389,6 +1389,24 @@ def parse_hermes_repeat_limit(value: int | str | None) -> int | None:
     return value if value > 0 else None
 
 
+def parse_hermes_grace_minutes(value: int | str | None) -> int | None:
+    """Validate the pinned Hermes per-job catch-up grace override."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    if isinstance(value, bool):
+        raise TypeError("grace_minutes must be a whole number from 0 to 1440.")
+    if isinstance(value, str):
+        normalized = value.strip()
+        if re.fullmatch(r"\+?\d+", normalized) is None:
+            raise ValueError("grace_minutes must be a whole number from 0 to 1440.")
+        parsed = int(normalized)
+    else:
+        parsed = value
+    if not 0 <= parsed <= 1440:
+        raise ValueError("grace_minutes must be a whole number from 0 to 1440.")
+    return parsed
+
+
 def hermes_job_state(schedule: dict[str, Any]) -> str:
     """Derive the operator-facing Hermes state from durable schedule lifecycle data."""
     recurrence_value = schedule.get("recurrence")
@@ -1427,6 +1445,7 @@ class HermesJobCreateRequest(BaseModel):
     timezone: str = Field(default="UTC", min_length=1, max_length=128)
     repeat: StrictInt | None = None
     catch_up: StrictBool | None = None
+    grace_minutes: StrictInt | StrictStr | None = None
     skills: list[str] | None = Field(default=None, max_length=50)
     skill: str | None = Field(default=None, max_length=200)
     paused: bool = False
@@ -1594,6 +1613,7 @@ class HermesJobPatchRequest(BaseModel):
     deliver: str | None = Field(default=None, min_length=1, max_length=200)
     repeat: StrictInt | StrictStr | None = None
     catch_up: StrictBool | None = None
+    grace_minutes: StrictInt | StrictStr | None = None
     skills: list[str] | None = Field(default=None, max_length=50)
     skill: str | None = Field(default=None, max_length=200)
     enabled: bool | None = None
@@ -7037,6 +7057,7 @@ def create_app(
             "paused_reason": recurrence.get("paused_reason"),
             "repeat": {"times": repeat.get("times"), "completed": int(repeat.get("completed", 0))},
             "catch_up": schedule["missed_run_policy"] == "run_once",
+            "grace_minutes": recurrence.get("grace_minutes"),
             "skill": selected_skills[0] if len(selected_skills) == 1 else None,
             "skills": selected_skills,
             "created_at": schedule["created_at"],
@@ -7343,6 +7364,7 @@ def create_app(
                 ),
                 timezone=payload.timezone,
                 missed_run_policy=("run_once" if payload.catch_up is True else "skip"),
+                grace_minutes=parse_hermes_grace_minutes(payload.grace_minutes),
                 max_iterations=8,
                 max_seconds=900,
                 mode="observe",
@@ -7455,6 +7477,11 @@ def create_app(
         if "catch_up" in fields:
             updates.pop("catch_up")
             updates["missed_run_policy"] = "run_once" if payload.catch_up is True else "skip"
+        if "grace_minutes" in fields:
+            try:
+                updates["grace_minutes"] = parse_hermes_grace_minutes(payload.grace_minutes)
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
         if "deliver" in fields:
             updates.pop("deliver", None)
             if payload.deliver is None:
