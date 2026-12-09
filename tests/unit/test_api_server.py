@@ -4245,6 +4245,7 @@ def test_hermes_session_fork_copies_a_local_transcript_independently(
         assert client.post(fork_path, json={}).status_code == 401
         capabilities = client.get("/v1/capabilities", headers=HEADERS).json()
         assert capabilities["features"]["native_session_fork"] is True
+        assert capabilities["features"]["native_session_fork_idempotency"] is True
         assert capabilities["features"]["native_session_latest_descendant"] is True
         assert capabilities["endpoints"]["session_fork"] == {
             "method": "POST",
@@ -4453,6 +4454,58 @@ def test_hermes_session_fork_copies_a_local_transcript_independently(
             client.post("/api/sessions/active-session/fork", headers=HEADERS, json={}).status_code
             == 409
         )
+
+
+def test_hermes_session_fork_is_revision_fenced_and_idempotent(workspace_tmp_path: Path) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-hermes-session-fork-receipts.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    with TestClient(app) as client:
+        created = client.post(
+            "/api/sessions",
+            headers=HEADERS,
+            json={"id": "fork-fenced-source", "model": "fixture/model", "title": "Source"},
+        )
+        assert created.status_code == 201
+        snapshot = client.get(
+            "/api/sessions/fork-fenced-source/mutation-snapshot", headers=HEADERS
+        ).json()
+        body = {
+            "request_id": "fork-once",
+            "expected_revision": snapshot["runtime_revision"],
+            "expected_generation": snapshot["runtime_generation"],
+            "title": "Child copy",
+        }
+        stale = client.post(
+            "/api/sessions/fork-fenced-source/fork",
+            headers=HEADERS,
+            json={**body, "expected_revision": snapshot["runtime_revision"] + 1},
+        )
+        assert stale.status_code == 409, stale.text
+        assert stale.json()["detail"] == "session_revision_conflict"
+        assert (
+            "end_reason"
+            not in client.get("/api/sessions/fork-fenced-source", headers=HEADERS).json()["session"]
+        )
+
+        first = client.post("/api/sessions/fork-fenced-source/fork", headers=HEADERS, json=body)
+        assert first.status_code == 201
+        first_session = first.json()["session"]
+        assert first_session["parent_session_id"] == "fork-fenced-source"
+        assert first_session["title"] == "Child copy"
+        assert first.json()["replayed"] is False
+
+        retry = client.post("/api/sessions/fork-fenced-source/fork", headers=HEADERS, json=body)
+        assert retry.status_code == 201
+        assert retry.json()["replayed"] is True
+        assert retry.json()["session"]["id"] == first_session["id"]
+
+        changed = client.post(
+            "/api/sessions/fork-fenced-source/fork",
+            headers=HEADERS,
+            json={**body, "title": "Different child"},
+        )
+        assert changed.status_code == 409
+        assert changed.json()["detail"] == "mutation_idempotency_conflict"
 
 
 def test_hermes_session_latest_descendant_follows_compression_not_forks(

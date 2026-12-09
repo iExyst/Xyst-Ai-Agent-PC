@@ -616,18 +616,25 @@ class HermesSessionImportRequest(BaseModel):
 
 
 class HermesSessionForkRequest(BaseModel):
-    """Supported session-ID and title subset of Hermes session forking."""
+    """Supported session fork fields with optional revision-fenced retry identity."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
     id: StrictStr | None = Field(default=None, min_length=1, max_length=64)
     session_id: StrictStr | None = Field(default=None, min_length=1, max_length=64)
     title: StrictStr | None = Field(default=None, min_length=1, max_length=80)
+    request_id: StrictStr | None = Field(default=None, min_length=1, max_length=128)
+    expected_revision: StrictInt | None = Field(default=None, ge=0)
+    expected_generation: StrictStr | None = Field(default=None, min_length=1, max_length=64)
 
     @model_validator(mode="after")
     def validate_identifier_aliases(self) -> HermesSessionForkRequest:
         if self.id is not None and self.session_id is not None:
             raise ValueError("Provide either id or session_id, not both.")
+        if (self.request_id is None) != (self.expected_revision is None):
+            raise ValueError("request_id and expected_revision must be provided together.")
+        if self.expected_generation is not None and self.request_id is None:
+            raise ValueError("expected_generation requires request_id and expected_revision.")
         return self
 
 
@@ -12700,6 +12707,7 @@ def create_app(
                 "native_session_delete_idempotency": True,
                 "native_session_create": True,
                 "native_session_fork": True,
+                "native_session_fork_idempotency": True,
                 "native_session_model_lock": True,
                 "native_session_chat_submit": False,
                 "session_chat_submit_local_subset": True,
@@ -13042,19 +13050,43 @@ def create_app(
         payload: HermesSessionForkRequest,
         _: None = Depends(authenticate),
     ) -> dict[str, Any]:
-        fork_id = payload.id or payload.session_id or f"api_{uuid4().hex[:24]}"
         try:
-            record = cli_chat_store.fork_session(session_id, fork_id, title=payload.title)
+            if payload.request_id is None:
+                fork_id = payload.id or payload.session_id or f"api_{uuid4().hex[:24]}"
+                record = cli_chat_store.fork_session(session_id, fork_id, title=payload.title)
+                replayed = None
+            else:
+                if payload.expected_revision is None:
+                    raise HTTPException(status_code=409, detail="mutation_identity_required")
+                mutation = cli_chat_store.fork_session_fenced(
+                    session_id,
+                    fork_id=payload.id or payload.session_id,
+                    title=payload.title,
+                    request_id=payload.request_id,
+                    expected_revision=payload.expected_revision,
+                    expected_generation=payload.expected_generation,
+                )
+                if mutation is None:
+                    raise HTTPException(status_code=404, detail="Session not found.")
+                record, replayed = mutation
         except ChatSessionActiveError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ChatSessionBranchedError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ChatSessionMutationConflictError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ValueError as exc:
             status_code = 409 if str(exc) == "Session already exists." else 422
             raise HTTPException(status_code=status_code, detail=str(exc)) from exc
         if record is None:
             raise HTTPException(status_code=404, detail="Session not found.")
-        return {"object": "hermes.session", "session": hermes_session_summary(record)}
+        response: dict[str, Any] = {
+            "object": "hermes.session",
+            "session": hermes_session_summary(record),
+        }
+        if replayed is not None:
+            response["replayed"] = replayed
+        return response
 
     @app.get("/api/sessions", response_model=dict[str, Any])
     async def list_hermes_sessions(

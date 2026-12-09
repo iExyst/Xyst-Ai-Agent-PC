@@ -4042,8 +4042,33 @@
       },
       "HermesSessionForkRequest": {
         "additionalProperties": false,
-        "description": "Supported session-ID and title subset of Hermes session forking.",
+        "description": "Supported session fork fields with optional revision-fenced retry identity.",
         "properties": {
+          "expected_generation": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Generation"
+          },
+          "expected_revision": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Revision"
+          },
           "id": {
             "anyOf": [
               {
@@ -4056,6 +4081,19 @@
               }
             ],
             "title": "Id"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
           },
           "session_id": {
             "anyOf": [

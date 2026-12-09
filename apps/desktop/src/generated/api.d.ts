@@ -5366,11 +5366,17 @@ export interface components {
         };
         /**
          * HermesSessionForkRequest
-         * @description Supported session-ID and title subset of Hermes session forking.
+         * @description Supported session fork fields with optional revision-fenced retry identity.
          */
         HermesSessionForkRequest: {
+            /** Expected Generation */
+            expected_generation?: string | null;
+            /** Expected Revision */
+            expected_revision?: number | null;
             /** Id */
             id?: string | null;
+            /** Request Id */
+            request_id?: string | null;
             /** Session Id */
             session_id?: string | null;
             /** Title */
