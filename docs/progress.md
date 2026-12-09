@@ -6960,10 +6960,6 @@ The one newly authorized native desktop retry enumerated the selected physical d
 
 Full acceptance [48416080193](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/48416080193) passed all five jobs on `0972ea1d52ecd7e2d1e71fb8cf754d046f256e83`: Windows **2,237 passed, 51 skipped in 1,033.28 seconds**, unsigned installer lifecycle and packaged AppContainer checks, schema-1/schema-35 migrations through schema 68, WSL procedures, and Docker (**21 passed**). Both migrations report SQLite integrity `ok`, zero foreign-key violations, and preserved records and attachment bytes. The 0.1.1 x64 installer is **80,648,655 bytes**, SHA-256 `32136cca3f55b38a0bf978531002364dbe1dba1edfd89cc0ac5c295d8313c5bb`, matching its manifest. Reports and package are retained in [`.acceptance/hosted-full-48416080193/`](../.acceptance/hosted-full-48416080193/). No live LLM inference or physical microphone capture ran in CI; the installer is unsigned. Overall project progress remains approximately **74%**.
 
-## Make Hermes session forks replay-safe (2026-12-09)
-
-`POST /api/sessions/{session_id}/fork` now optionally accepts a request ID, the source mutation revision, and an optional generation. The transaction validates that fence, confirms no active run, copies the owned transcript/protocol history, marks the source as branched, and writes a digest-only receipt atomically. If the caller omits the child ID, a deterministic local child ID is derived from the source and request ID. Exact retries return the same child and `replayed: true`; changed request data or stale revisions return HTTP 409. Existing unfenced calls retain their behavior. Focused API fork tests pass (**2 tests**); exact-head hosted acceptance is pending. No migration was needed; overall completion remains approximately **74%**, with cross-profile/channel session operations and remaining Hermes mutation verbs partial.
-
 Overall project progress remains approximately **74%**; the current pending-control slice passed exact-head release acceptance, while other approval scopes and broader `CHANNEL-API_SERVER` parity remain open.
 
 ## Match Hermes run pending-control shapes (2026-12-09)
