@@ -1782,6 +1782,17 @@ def test_pinned_cron_job_route_subset_uses_durable_local_jobs(
         )
         assert rejected_create.status_code == 422
         assert client.get("/api/cron/jobs", headers=HEADERS).json() == {"jobs": []}
+        invalid_catch_up = client.post(
+            "/api/cron/jobs",
+            headers=HEADERS,
+            json={
+                "name": "Invalid catch-up type",
+                "schedule": "0 9 * * *",
+                "prompt": "A string must not be coerced to a boolean.",
+                "catch_up": "yes",
+            },
+        )
+        assert invalid_catch_up.status_code == 422
         created = client.post(
             "/api/cron/jobs",
             headers=HEADERS,
@@ -1794,6 +1805,28 @@ def test_pinned_cron_job_route_subset_uses_durable_local_jobs(
         assert created.status_code == 200, created.text
         job = created.json()["job"]
         job_id = job["id"]
+        catch_up_job_ids: list[str] = []
+        for value, expected in ((True, "run_once"), (False, "skip"), (None, "skip")):
+            catch_up_payload: dict[str, str | bool] = {
+                "name": f"Catch-up {value}",
+                "schedule": "0 10 * * *",
+                "prompt": "Resume one missed occurrence if enabled.",
+            }
+            if value is not None:
+                catch_up_payload["catch_up"] = value
+            catch_up_response = client.post(
+                "/api/cron/jobs", headers=HEADERS, json=catch_up_payload
+            )
+            assert catch_up_response.status_code == 200, catch_up_response.text
+            catch_up_job_ids.append(catch_up_response.json()["job"]["id"])
+            catch_up_record = ScheduleStore(store).get_by_job_id(catch_up_job_ids[-1])
+            assert catch_up_record is not None
+            assert catch_up_record["missed_run_policy"] == expected
+        for catch_up_job_id in catch_up_job_ids:
+            assert (
+                client.delete(f"/api/cron/jobs/{catch_up_job_id}", headers=HEADERS).status_code
+                == 200
+            )
         assert client.get("/api/cron/jobs", headers=HEADERS).json() == {"jobs": [job]}
         assert client.get(f"/api/cron/jobs/{job_id}", headers=HEADERS).json() == {"job": job}
         updated = client.put(

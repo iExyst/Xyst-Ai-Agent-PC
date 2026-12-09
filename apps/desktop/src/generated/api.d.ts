@@ -4812,6 +4812,8 @@ export interface components {
         };
         /** HermesJobCreateRequest */
         HermesJobCreateRequest: {
+            /** Catch Up */
+            catch_up?: boolean | null;
             /**
              * Deliver
              * @default local
@@ -5725,6 +5727,8 @@ export interface components {
         };
         /** PinnedHermesJobCreateRequest */
         PinnedHermesJobCreateRequest: {
+            /** Catch Up */
+            catch_up?: boolean | null;
             /**
              * Deliver
              * @default local

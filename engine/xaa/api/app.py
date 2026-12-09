@@ -1426,6 +1426,7 @@ class HermesJobCreateRequest(BaseModel):
     deliver: str = Field(default="local", min_length=1, max_length=200)
     timezone: str = Field(default="UTC", min_length=1, max_length=128)
     repeat: StrictInt | None = None
+    catch_up: StrictBool | None = None
     skills: list[str] | None = Field(default=None, max_length=50)
     skill: str | None = Field(default=None, max_length=200)
     paused: bool = False
@@ -7339,7 +7340,7 @@ def create_app(
                     else payload.schedule.strip()
                 ),
                 timezone=payload.timezone,
-                missed_run_policy="skip",
+                missed_run_policy=("run_once" if payload.catch_up is True else "skip"),
                 max_iterations=8,
                 max_seconds=900,
                 mode="observe",

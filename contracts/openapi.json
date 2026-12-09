@@ -2687,6 +2687,17 @@
       },
       "HermesJobCreateRequest": {
         "properties": {
+          "catch_up": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catch Up"
+          },
           "deliver": {
             "default": "local",
             "maxLength": 200,
@@ -5573,6 +5584,17 @@
       "PinnedHermesJobCreateRequest": {
         "additionalProperties": false,
         "properties": {
+          "catch_up": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catch Up"
+          },
           "deliver": {
             "default": "local",
             "maxLength": 200,
