@@ -2638,11 +2638,13 @@ class RunStore:
                 "SELECT payload FROM run_events WHERE run_id=? AND event_type='run.permission_granted'",
                 (run_id,),
             ).fetchall()
-        record["approved_web_search"] = record["approved_web_search"] or any(
+        run_scoped_web_search_grant = any(
             (grant := json.loads(row[0])).get("scope") == "web.search"
             and grant.get("actor") == "local_user"
             for row in permission_grants
         )
+        record["approved_web_search_run_scoped"] = run_scoped_web_search_grant
+        record["approved_web_search"] = record["approved_web_search"] or run_scoped_web_search_grant
         record["approved_browser"] = (
             bool(json.loads(web_grants[0][0]).get("browser", False))
             if len(web_grants) == 1

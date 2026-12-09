@@ -2619,12 +2619,10 @@ class Coordinator:
                 "procedure_catalog",
             }
             tools = [tool for tool in tools if tool["function"]["name"] not in workspace_only]
-            tools = [
-                tool
-                for tool in tools
-                if tool["function"]["name"]
-                not in {"web_fetch", "browser_run", "browser_submit_form"}
-            ]
+            hidden_web_tools = {"web_fetch", "browser_run", "browser_submit_form"}
+            if not run.get("approved_web_search_run_scoped"):
+                hidden_web_tools.add("web_search")
+            tools = [tool for tool in tools if tool["function"]["name"] not in hidden_web_tools]
         if self.mcp_manager is not None:
             tools.extend(self.mcp_manager.tools_for_run(set(run.get("approved_mcp_tools", []))))
             if self.mcp_manager.tools_for_run(set()) and any(
