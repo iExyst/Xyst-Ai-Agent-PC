@@ -3097,6 +3097,7 @@
           "decision": {
             "enum": [
               "once",
+              "always",
               "deny"
             ],
             "title": "Decision",
@@ -3134,6 +3135,7 @@
           "decision": {
             "enum": [
               "once",
+              "always",
               "deny"
             ],
             "title": "Decision",
@@ -6039,6 +6041,27 @@
         "title": "PendingRunClarification",
         "type": "object"
       },
+      "PermissionGrant": {
+        "additionalProperties": false,
+        "properties": {
+          "granted_at": {
+            "format": "date-time",
+            "title": "Granted At",
+            "type": "string"
+          },
+          "scope": {
+            "const": "web.search",
+            "title": "Scope",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scope",
+          "granted_at"
+        ],
+        "title": "PermissionGrant",
+        "type": "object"
+      },
       "PinnedHermesJobCreateRequest": {
         "additionalProperties": false,
         "properties": {
@@ -8089,6 +8112,11 @@
           "approved_web_search": {
             "default": false,
             "title": "Approved Web Search",
+            "type": "boolean"
+          },
+          "approved_web_search_persisted": {
+            "default": false,
+            "title": "Approved Web Search Persisted",
             "type": "boolean"
           },
           "command_grant": {
@@ -18707,6 +18735,70 @@
           }
         ],
         "summary": "Unload Model"
+      }
+    },
+    "/permissions/grants": {
+      "get": {
+        "operationId": "list_permission_grants_permissions_grants_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PermissionGrant"
+                  },
+                  "title": "Response List Permission Grants Permissions Grants Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Permission Grants"
+      }
+    },
+    "/permissions/grants/{scope}": {
+      "delete": {
+        "operationId": "revoke_permission_grant_permissions_grants__scope__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "scope",
+            "required": true,
+            "schema": {
+              "title": "Scope",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Revoke Permission Grant"
       }
     },
     "/providers": {

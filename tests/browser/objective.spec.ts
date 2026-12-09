@@ -12,6 +12,7 @@ test('connect, submit an objective and render its saved events', async ({ page }
   let usageUnavailable = true;
   let braveSearchConfigured = false;
   let braveSearchSecret = '';
+  let permissionGrants: {scope:string;granted_at:string}[] = [];
   let memories: {id: string; content: string; provenance: string}[] = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('request', request => { if (request.url().includes('RunResources')) runResourcesRequests.push(request.url()); });
@@ -29,6 +30,8 @@ test('connect, submit an objective and render its saved events', async ({ page }
       return route.fulfill({json:{configured:braveSearchConfigured},headers});
     }
     if(path==='/providers/brave-search/diagnostics'&&request.method()==='POST')return route.fulfill({json:{reachable:true,result_count:1},headers});
+    if(path==='/permissions/grants'&&request.method()==='GET')return route.fulfill({json:permissionGrants,headers});
+    if(path==='/permissions/grants/web.search'&&request.method()==='DELETE'){permissionGrants=[];return route.fulfill({status:204,headers});}
     if(path==='/runs'&&request.method()==='GET')return route.fulfill({json:{items:[],next_cursor:null},headers});
     if (path.startsWith('/memory')) {
       if (request.method() === 'DELETE') { memories=[]; return route.fulfill({status:204,headers}); }
@@ -114,6 +117,12 @@ test('connect, submit an objective and render its saved events', async ({ page }
   await page.getByRole('button',{name:'Clear saved key'}).click();
   await expect(page.getByText('Brave Search is not configured',{exact:true})).toBeVisible();
   expect(braveSearchSecret).toBe('');
+  permissionGrants=[{scope:'web.search',granted_at:new Date().toISOString()}];
+  await page.getByRole('button',{name:'Refresh status'}).click();
+  await expect(page.getByText('Web search is always allowed for desktop-created runs in this profile until revoked.',{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Revoke saved web search permission'}).click();
+  await expect.poll(()=>permissionGrants).toEqual([]);
+  await expect(page.getByText('No persistent web search permission is saved.',{exact:true})).toBeVisible();
   await page.locator('summary').filter({hasText:'Web search'}).click();
   await selectLocalModel(page,'fixture/model');
   await expect(page.getByRole('status').filter({hasText:'Model ready'})).toBeVisible();

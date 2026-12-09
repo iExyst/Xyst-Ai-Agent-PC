@@ -74,6 +74,7 @@ from xaa.api.contracts import (
     MCPReconciliationDecision,
     MCPReconciliationItem,
     MemoryRecord,
+    PermissionGrant,
     PlanRecord,
     ProjectValidationSummary,
     RunEvent,
@@ -438,7 +439,7 @@ class HermesRunApprovalRequest(BaseModel):
 
     request_id: StrictStr = Field(min_length=1, max_length=128)
     execution_generation: StrictInt = Field(ge=1)
-    decision: Literal["once", "deny"]
+    decision: Literal["once", "always", "deny"]
 
 
 class HermesSessionCreateRequest(BaseModel):
@@ -742,7 +743,7 @@ class HermesRunApprovalResponse(BaseModel):
     request_id: str
     accepted: Literal[True] = True
     status: Literal["queued"] = "queued"
-    decision: Literal["once", "deny"]
+    decision: Literal["once", "always", "deny"]
 
 
 class HermesSessionChatSubmitResponse(BaseModel):
@@ -13304,6 +13305,18 @@ def create_app(
             status=cast(Literal["queued"], record["state"]),
             decision=payload.decision,
         )
+
+    @app.get("/permissions/grants", response_model=list[PermissionGrant])
+    async def list_permission_grants(_: None = Depends(authenticate)) -> list[dict[str, Any]]:
+        return await asyncio.to_thread(run_store.permission_grants)
+
+    @app.delete("/permissions/grants/{scope}", status_code=status.HTTP_204_NO_CONTENT)
+    async def revoke_permission_grant(scope: str, _: None = Depends(authenticate)) -> Response:
+        try:
+            await asyncio.to_thread(run_store.revoke_permission_grant, scope)
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail="Permission grant not found.") from exc
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     @app.delete("/v1/runs/{run_id}")
     async def cancel_compat_run(run_id: str, _: None = Depends(authenticate)) -> dict[str, Any]:

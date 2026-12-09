@@ -612,7 +612,7 @@ function App() {
     catch(failure){setError(`Could not send the clarification answer: ${String(failure)}`);}
     finally{setBusy(false);}
   }
-  async function answerApproval(request:PendingRunApproval,decision:'once'|'deny') {
+  async function answerApproval(request:PendingRunApproval,decision:'once'|'always'|'deny') {
     if(!client||!run)return;
     setBusy(true);setError('');
     try {const saved=await client.answerApproval(run.id,request,decision);setRun(saved);setHistoryRefresh(current=>current+1);void watch(saved);}

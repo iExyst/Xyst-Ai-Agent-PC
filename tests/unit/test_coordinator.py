@@ -154,6 +154,7 @@ class ApprovalProvider(LMStudioProvider):
         assert json.loads(messages[-1]["content"]) == {
             "status": "approved",
             "scope": "web.search",
+            "duration": "run",
         }
         assert "web_search" in names
         return {"choices": [{"message": {"role": "assistant", "content": "Search is approved."}}]}
@@ -316,6 +317,101 @@ async def test_one_run_web_search_approval_persists_and_resumes_with_the_granted
         }
         assert "request_approval" not in denied_tools
         assert "web_search" not in denied_tools
+    finally:
+        await provider.close()
+
+
+async def test_always_web_search_grant_applies_only_to_desktop_runs_and_is_revocable(
+    workspace_tmp_path,
+):
+    store = RunStore(workspace_tmp_path / "run-persistent-web-search-grant.sqlite3")
+    request_run = store.create_run(
+        objective="Ask to save a search permission",
+        acceptance_criteria=[],
+        workspace=None,
+        mode="observe",
+        model="fixture/model",
+        owner_interaction_available=True,
+    )
+    lease = store.acquire_lease(request_run["id"], "persistent-approval-test", seconds=180)
+    assert lease is not None
+    store.transition(request_run["id"], RunState.PLANNING, owner=lease)
+    store.transition(request_run["id"], RunState.RUNNING, owner=lease)
+    pending = store.request_run_approval(
+        request_run["id"],
+        lease,
+        call_id="persistent-approval-call",
+        scope="web.search",
+        action_summary="Search official documentation on future desktop tasks.",
+    )
+
+    granted = store.respond_run_approval(
+        request_run["id"],
+        request_id=pending["request_id"],
+        execution_generation=pending["execution_generation"],
+        decision="always",
+    )
+    assert granted["state"] == RunState.QUEUED.value
+    assert store.permission_grants()[0]["scope"] == "web.search"
+    reopened_store = RunStore(store.path)
+    assert reopened_store.permission_grants()[0]["scope"] == "web.search"
+
+    provider = ApprovalProvider()
+    try:
+        desktop_run = reopened_store.create_run(
+            objective="Search from a desktop run without a workspace",
+            acceptance_criteria=[],
+            workspace=None,
+            mode="observe",
+            model="fixture/model",
+            owner_interaction_available=True,
+        )
+        desktop_record = reopened_store.get_run(desktop_run["id"])
+        assert desktop_record is not None
+        assert desktop_record["approved_web_search"] is True
+        assert desktop_record["approved_web_search_persisted"] is True
+        desktop_tools = {
+            tool["function"]["name"]
+            for tool in Coordinator(reopened_store, provider)._tools(
+                desktop_run["id"], desktop_record
+            )
+        }
+        assert "web_search" in desktop_tools
+        assert "request_approval" not in desktop_tools
+
+        external_run = reopened_store.create_run(
+            objective="Do not inherit a desktop permission",
+            acceptance_criteria=[],
+            workspace=None,
+            mode="observe",
+            model="fixture/model",
+            owner_interaction_available=False,
+        )
+        external_record = reopened_store.get_run(external_run["id"])
+        assert external_record is not None
+        assert external_record["approved_web_search"] is False
+        external_tools = {
+            tool["function"]["name"]
+            for tool in Coordinator(reopened_store, provider)._tools(
+                external_run["id"], external_record
+            )
+        }
+        assert "web_search" not in external_tools
+        assert "request_approval" not in external_tools
+
+        assert reopened_store.revoke_permission_grant("web.search") is True
+        assert store.permission_grants() == []
+        revoked_run = reopened_store.create_run(
+            objective="Search again only after approval",
+            acceptance_criteria=[],
+            workspace=None,
+            mode="observe",
+            model="fixture/model",
+            owner_interaction_available=True,
+        )
+        revoked_record = reopened_store.get_run(revoked_run["id"])
+        assert revoked_record is not None
+        assert revoked_record["approved_web_search"] is False
     finally:
         await provider.close()
 

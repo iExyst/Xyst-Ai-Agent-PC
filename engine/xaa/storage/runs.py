@@ -24,7 +24,7 @@ from xaa.runtime.states import ALLOWED_TRANSITIONS, RunState
 from xaa.storage.artifact_names import safe_upload_filename
 from xaa.storage.conversation_index import install_cli_session_index, install_index
 
-DATABASE_SCHEMA_VERSION = 65
+DATABASE_SCHEMA_VERSION = 66
 
 
 def _is_normalized_relative_workspace_path(path: str) -> bool:
@@ -569,6 +569,17 @@ class RunStore:
                     expires_at TEXT,
                     created_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS permission_grants (
+                    id TEXT PRIMARY KEY,
+                    scope TEXT NOT NULL CHECK(scope IN ('web.search')),
+                    granted_at TEXT NOT NULL,
+                    granted_by TEXT NOT NULL CHECK(granted_by='local_user'),
+                    source_run_id TEXT NOT NULL,
+                    source_request_id TEXT NOT NULL,
+                    revoked_at TEXT
+                );
+                CREATE UNIQUE INDEX IF NOT EXISTS permission_grants_one_active_scope
+                    ON permission_grants(scope) WHERE revoked_at IS NULL;
                 CREATE TABLE IF NOT EXISTS memories (
                     id TEXT PRIMARY KEY,
                     kind TEXT NOT NULL,
@@ -2643,8 +2654,23 @@ class RunStore:
             and grant.get("actor") == "local_user"
             for row in permission_grants
         )
+        persistent_web_search_grant = False
+        if self.owner_interaction_available(run_id):
+            with self._connection() as connection:
+                persistent_web_search_grant = (
+                    connection.execute(
+                        "SELECT 1 FROM permission_grants WHERE scope='web.search' "
+                        "AND revoked_at IS NULL LIMIT 1"
+                    ).fetchone()
+                    is not None
+                )
         record["approved_web_search_run_scoped"] = run_scoped_web_search_grant
-        record["approved_web_search"] = record["approved_web_search"] or run_scoped_web_search_grant
+        record["approved_web_search_persisted"] = persistent_web_search_grant
+        record["approved_web_search"] = (
+            record["approved_web_search"]
+            or run_scoped_web_search_grant
+            or persistent_web_search_grant
+        )
         record["approved_browser"] = (
             bool(json.loads(web_grants[0][0]).get("browser", False))
             if len(web_grants) == 1
@@ -4042,6 +4068,27 @@ class RunStore:
                 is not None
             )
 
+    def permission_grants(self) -> list[dict[str, Any]]:
+        """List active owner grants without exposing their originating run details."""
+        with self._connection() as connection:
+            rows = connection.execute(
+                "SELECT scope,granted_at FROM permission_grants WHERE revoked_at IS NULL "
+                "ORDER BY scope"
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def revoke_permission_grant(self, scope: str) -> bool:
+        """Revoke one durable permission and preserve its audit record."""
+        if scope != "web.search":
+            raise ValueError("Only web.search permission grants can be revoked here.")
+        now = utc_now()
+        with self._connection() as connection:
+            changed = connection.execute(
+                "UPDATE permission_grants SET revoked_at=? WHERE scope=? AND revoked_at IS NULL",
+                (now, scope),
+            ).rowcount
+        return changed == 1
+
     def respond_run_approval(
         self,
         run_id: str,
@@ -4050,9 +4097,9 @@ class RunStore:
         execution_generation: int,
         decision: str,
     ) -> dict[str, Any]:
-        """Atomically grant web search for this run or reject the pending request."""
-        if decision not in {"once", "deny"}:
-            raise ValueError("Approval decision must be once or deny.")
+        """Atomically apply a one-run, persistent, or denied search permission."""
+        if decision not in {"once", "always", "deny"}:
+            raise ValueError("Approval decision must be once, always, or deny.")
         if not request_id or len(request_id) > 128:
             raise ValueError("Approval request ID is missing or invalid.")
         with self._connection() as connection:
@@ -4102,8 +4149,9 @@ class RunStore:
                 (decision, now, request_id, run_id),
             ).rowcount
             result = {
-                "status": "approved" if decision == "once" else "denied",
+                "status": "approved" if decision in {"once", "always"} else "denied",
                 "scope": approval["requested_scope"],
+                "duration": "always" if decision == "always" else "run",
             }
             tool_changed = connection.execute(
                 "UPDATE tool_calls SET state='completed',result=?,updated_at=? "
@@ -4122,12 +4170,36 @@ class RunStore:
                 "run.approval_responded",
                 {"request_id": request_id, "call_id": call_id, "decision": decision},
             )
-            if decision == "once":
+            if decision in {"once", "always"}:
+                if decision == "always":
+                    connection.execute(
+                        "UPDATE permission_grants SET revoked_at=? "
+                        "WHERE scope=? AND revoked_at IS NULL",
+                        (now, approval["requested_scope"]),
+                    )
+                    connection.execute(
+                        "INSERT INTO permission_grants "
+                        "(id,scope,granted_at,granted_by,source_run_id,source_request_id,revoked_at) "
+                        "VALUES (?,?,?,?,?,?,NULL)",
+                        (
+                            str(uuid.uuid4()),
+                            approval["requested_scope"],
+                            now,
+                            "local_user",
+                            run_id,
+                            request_id,
+                        ),
+                    )
                 self.record_event(
                     connection,
                     run_id,
                     "run.permission_granted",
-                    {"request_id": request_id, "scope": "web.search", "actor": "local_user"},
+                    {
+                        "request_id": request_id,
+                        "scope": "web.search",
+                        "actor": "local_user",
+                        "duration": "always" if decision == "always" else "run",
+                    },
                 )
             changed = connection.execute(
                 "UPDATE runs SET state='queued',updated_at=?,revision=revision+1 "

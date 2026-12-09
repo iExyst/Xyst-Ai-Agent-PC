@@ -41,7 +41,7 @@ test('answer a durable clarification from the active run panel',async({page})=>{
   await expect(page.getByText('NEEDS YOUR INPUT',{exact:true})).toHaveCount(0);
 });
 
-test('deny a one-run web search approval from the active run panel',async({page})=>{
+test('save an always-allow web search approval from the active run panel',async({page})=>{
   const control={request_id:'approval-1',kind:'approval',scope:'web.search',action_summary:'Find official product documentation.',execution_generation:2};
   const run={id:'approval-run',objective:'Find current documentation',state:'waiting_for_approval',acceptance_criteria:[],revision:2,model:'fixture/model',workspace:'C:\\fixture',pending_controls:[control]};
   let sentDecision:Record<string,unknown>|undefined;
@@ -58,7 +58,7 @@ test('deny a one-run web search approval from the active run panel',async({page}
       expect(request.method()).toBe('POST');
       sentDecision=request.postDataJSON() as Record<string,unknown>;
       run.state='queued';run.pending_controls=[];run.revision++;
-      return route.fulfill({json:{object:'hermes.run.approval_response',run_id:run.id,request_id:control.request_id,accepted:true,status:'queued',decision:'deny'},headers});
+      return route.fulfill({json:{object:'hermes.run.approval_response',run_id:run.id,request_id:control.request_id,accepted:true,status:'queued',decision:'always'},headers});
     }
     if(path.endsWith('/plan'))return route.fulfill({json:{tasks:[],ready:[],blocked:[]},headers});
     if(path.endsWith('/events/stream'))return route.fulfill({headers,contentType:'text/event-stream',body:'event: done\ndata: {}\n\n'});
@@ -73,12 +73,13 @@ test('deny a one-run web search approval from the active run panel',async({page}
   await page.getByLabel('Workspace path').fill('C:\\fixture');
   await page.getByLabel('Objective',{exact:true}).fill(run.objective);
   await page.getByRole('button',{name:'Start objective'}).click();
-  const approval=page.getByRole('region',{name:'Allow web search for this run?'});
+  const approval=page.getByRole('region',{name:'Allow web search?'});
   await expect(approval).toContainText('Search queries will be sent to your configured web search provider.');
-  await approval.getByRole('button',{name:'Deny',exact:true}).click();
-  await expect.poll(()=>sentDecision).toEqual({request_id:'approval-1',execution_generation:2,decision:'deny'});
+  await expect(approval).toContainText('future desktop runs in this profile until you revoke it');
+  await approval.getByRole('button',{name:'Always allow',exact:true}).click();
+  await expect.poll(()=>sentDecision).toEqual({request_id:'approval-1',execution_generation:2,decision:'always'});
   await expect(page.getByRole('heading',{name:'Active run queued'})).toBeVisible();
-  await expect(page.getByRole('heading',{name:'Allow web search for this run?'})).toHaveCount(0);
+  await expect(page.getByRole('heading',{name:'Allow web search?'})).toHaveCount(0);
 });
 
 test('inspect evidence and explicitly accept a specialist candidate',async({page})=>{

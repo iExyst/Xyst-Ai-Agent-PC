@@ -2620,7 +2620,10 @@ class Coordinator:
             }
             tools = [tool for tool in tools if tool["function"]["name"] not in workspace_only]
             hidden_web_tools = {"web_fetch", "browser_run", "browser_submit_form"}
-            if not run.get("approved_web_search_run_scoped"):
+            if not (
+                run.get("approved_web_search_run_scoped")
+                or run.get("approved_web_search_persisted")
+            ):
                 hidden_web_tools.add("web_search")
             tools = [tool for tool in tools if tool["function"]["name"] not in hidden_web_tools]
         if self.mcp_manager is not None:

@@ -14,6 +14,7 @@ export type Run = components['schemas']['RunRecord'];
 export type PendingRunControl = NonNullable<Run['pending_controls']>[number];
 export type PendingRunClarification = Extract<PendingRunControl, {kind:'clarification'}>;
 export type PendingRunApproval = Extract<PendingRunControl, {kind:'approval'}>;
+export type PermissionGrant = components['schemas']['PermissionGrant'];
 export type RunEvent = components['schemas']['RunEvent'];
 export type RunWorkspaceChange = components['schemas']['RunWorkspaceChange'];
 export type RunWorkspaceChangesPage = components['schemas']['RunWorkspaceChangesPage'];
@@ -780,12 +781,20 @@ export class EngineClient {
     return this.getRun(id);
   }
 
-  async answerApproval(id:string,request:PendingRunApproval,decision:'once'|'deny'):Promise<Run>{
+  async answerApproval(id:string,request:PendingRunApproval,decision:'once'|'always'|'deny'):Promise<Run>{
     await this.#request(`/v1/runs/${encodeURIComponent(id)}/approval`,{
       method:'POST',
       body:JSON.stringify({request_id:request.request_id,execution_generation:request.execution_generation,decision}),
     });
     return this.getRun(id);
+  }
+
+  permissionGrants():Promise<PermissionGrant[]>{
+    return this.#request('/permissions/grants');
+  }
+
+  async revokePermissionGrant(scope:PermissionGrant['scope']):Promise<void>{
+    await this.#request(`/permissions/grants/${encodeURIComponent(scope)}`,{method:'DELETE'});
   }
 
   emergencyStop():Promise<components['schemas']['EmergencyStopResult']>{

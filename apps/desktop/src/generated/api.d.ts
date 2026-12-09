@@ -2033,6 +2033,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/permissions/grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Permission Grants */
+        get: operations["list_permission_grants_permissions_grants_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/permissions/grants/{scope}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Revoke Permission Grant */
+        delete: operations["revoke_permission_grant_permissions_grants__scope__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/providers": {
         parameters: {
             query?: never;
@@ -4959,7 +4993,7 @@ export interface components {
              * Decision
              * @enum {string}
              */
-            decision: "once" | "deny";
+            decision: "once" | "always" | "deny";
             /** Execution Generation */
             execution_generation: number;
             /** Request Id */
@@ -4977,7 +5011,7 @@ export interface components {
              * Decision
              * @enum {string}
              */
-            decision: "once" | "deny";
+            decision: "once" | "always" | "deny";
             /**
              * Object
              * @default hermes.run.approval_response
@@ -5955,6 +5989,19 @@ export interface components {
             /** Request Id */
             request_id: string;
         };
+        /** PermissionGrant */
+        PermissionGrant: {
+            /**
+             * Granted At
+             * Format: date-time
+             */
+            granted_at: string;
+            /**
+             * Scope
+             * @constant
+             */
+            scope: "web.search";
+        };
         /** PinnedHermesJobCreateRequest */
         PinnedHermesJobCreateRequest: {
             /** Catch Up */
@@ -6604,6 +6651,11 @@ export interface components {
              * @default false
              */
             approved_web_search: boolean;
+            /**
+             * Approved Web Search Persisted
+             * @default false
+             */
+            approved_web_search_persisted: boolean;
             command_grant?: components["schemas"]["CommandGrant"] | null;
             /**
              * Created At
@@ -12289,6 +12341,55 @@ export interface operations {
                         [key: string]: string;
                     };
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_permission_grants_permissions_grants_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PermissionGrant"][];
+                };
+            };
+        };
+    };
+    revoke_permission_grant_permissions_grants__scope__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scope: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

@@ -1,14 +1,18 @@
 import {useEffect,useState} from 'react';
-import type {EngineClient,CredentialStatus} from './api/client.ts';
+import type {EngineClient,CredentialStatus,PermissionGrant} from './api/client.ts';
 
 export function SearchProviderPanel({client}:{client:EngineClient}) {
   const [status,setStatus]=useState<CredentialStatus>();
+  const [grants,setGrants]=useState<PermissionGrant[]>([]);
   const [key,setKey]=useState('');
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
   const [diagnostic,setDiagnostic]=useState('');
   async function refresh() {
-    try {setStatus(await client.braveSearchStatus());setError('');}
+    try {
+      const [nextStatus,nextGrants]=await Promise.all([client.braveSearchStatus(),client.permissionGrants()]);
+      setStatus(nextStatus);setGrants(nextGrants);setError('');
+    }
     catch(failure) {setError(failure instanceof Error?failure.message:'Could not read search provider status.');}
   }
   useEffect(()=>{void refresh();},[client]);
@@ -22,6 +26,12 @@ export function SearchProviderPanel({client}:{client:EngineClient}) {
     setBusy(true);setError('');
     try {setStatus(await client.clearBraveSearchKey());setKey('');setDiagnostic('');}
     catch(failure) {setError(failure instanceof Error?failure.message:'Could not clear the search API key.');}
+    finally {setBusy(false);}
+  }
+  async function revokeGrant(scope:PermissionGrant['scope']) {
+    setBusy(true);setError('');
+    try {await client.revokePermissionGrant(scope);setGrants(await client.permissionGrants());}
+    catch(failure) {setError(failure instanceof Error?failure.message:'Could not revoke the saved permission.');}
     finally {setBusy(false);}
   }
   async function testConnection() {
@@ -44,6 +54,8 @@ export function SearchProviderPanel({client}:{client:EngineClient}) {
       <button type="button" onClick={()=>void refresh()} disabled={busy}>Refresh status</button>
     </div>
     {status&&<p role="status">{status.configured?'Brave Search is configured':'Brave Search is not configured'}</p>}
+    <h4>Saved search permission</h4>
+    {grants.some(grant=>grant.scope==='web.search')?<><p role="status">Web search is always allowed for desktop-created runs in this profile until revoked.</p><button type="button" onClick={()=>void revokeGrant('web.search')} disabled={busy}>Revoke saved web search permission</button></>:<p>No persistent web search permission is saved.</p>}
     {diagnostic&&<p role="status">{diagnostic}</p>}
     {error&&<p role="alert">{error}</p>}
   </section>;

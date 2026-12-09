@@ -3100,7 +3100,12 @@ def test_v1_run_approval_is_scoped_to_the_interactive_run_and_decision(
     store = RunStore(workspace_tmp_path / "api-server-run-approval.sqlite3")
     app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
     runs: dict[str, dict[str, Any]] = {}
-    for label, owner_available in (("allow", True), ("deny", True), ("external", False)):
+    for label, owner_available in (
+        ("allow", True),
+        ("deny", True),
+        ("always", True),
+        ("external", False),
+    ):
         run = store.create_run(
             objective=f"Approval {label}",
             acceptance_criteria=[],
@@ -3111,7 +3116,7 @@ def test_v1_run_approval_is_scoped_to_the_interactive_run_and_decision(
         )
         runs[label] = run
     requests: dict[str, dict[str, Any]] = {}
-    for label in ("allow", "deny"):
+    for label in ("allow", "deny", "always"):
         run_id = str(runs[label]["id"])
         lease = store.acquire_lease(run_id, f"approval-{label}", seconds=180)
         assert lease is not None
@@ -3195,6 +3200,39 @@ def test_v1_run_approval_is_scoped_to_the_interactive_run_and_decision(
         assert denied.status_code == 200, denied.text
         assert store.get_run(denied_id)["approved_web_search"] is False
         assert store.unresolved_tool_calls(denied_id) == []
+
+        always_id = str(runs["always"]["id"])
+        always_request = requests["always"]
+        saved = client.post(
+            f"/v1/runs/{always_id}/approval",
+            headers=HEADERS,
+            json={
+                "request_id": always_request["request_id"],
+                "execution_generation": always_request["execution_generation"],
+                "decision": "always",
+            },
+        )
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["decision"] == "always"
+        grant_response = client.get("/permissions/grants", headers=HEADERS)
+        assert grant_response.status_code == 200
+        assert len(grant_response.json()) == 1
+        assert grant_response.json()[0]["scope"] == "web.search"
+        assert datetime.fromisoformat(grant_response.json()[0]["granted_at"])
+        inherited = store.create_run(
+            objective="Future desktop run inherits saved search grant",
+            acceptance_criteria=[],
+            workspace=None,
+            mode="observe",
+            model=None,
+            owner_interaction_available=True,
+        )
+        assert store.get_run(inherited["id"])["approved_web_search_persisted"] is True
+        assert store.get_run(external_id)["approved_web_search"] is False
+        revoked = client.delete("/permissions/grants/web.search", headers=HEADERS)
+        assert revoked.status_code == 204
+        assert client.get("/permissions/grants", headers=HEADERS).json() == []
+        assert store.get_run(inherited["id"])["approved_web_search"] is False
 
 
 def test_v1_terminal_run_status_returns_unconsumed_steering(workspace_tmp_path: Path) -> None:

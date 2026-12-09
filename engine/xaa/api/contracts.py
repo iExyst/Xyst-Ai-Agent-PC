@@ -88,6 +88,22 @@ class PendingRunApproval(BaseModel):
     execution_generation: int = Field(ge=1)
 
 
+class PermissionGrant(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    scope: Literal["web.search"]
+    granted_at: datetime
+
+    @field_validator("granted_at", mode="before")
+    @classmethod
+    def parse_granted_at(cls, value: Any) -> datetime:
+        if isinstance(value, str):
+            return datetime.fromisoformat(value)
+        if not isinstance(value, datetime):
+            raise TypeError("Grant timestamp must be an ISO datetime.")
+        return value
+
+
 PendingRunControl = PendingRunClarification | PendingRunApproval
 
 
@@ -111,6 +127,7 @@ class RunRecord(BaseModel):
     file_checks: list[FileContentCheck]
     approved_web_hosts: list[str] = Field(default_factory=list)
     approved_web_search: bool = False
+    approved_web_search_persisted: bool = False
     approved_browser: bool = False
     approved_browser_submission: bool = False
     approved_browser_download: bool = False
