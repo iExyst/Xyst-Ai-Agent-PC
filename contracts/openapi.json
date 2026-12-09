@@ -4715,6 +4715,42 @@
         "title": "HermesSessionPruneRequest",
         "type": "object"
       },
+      "HermesSessionResetRequest": {
+        "additionalProperties": false,
+        "description": "Required mutation identity for revision-fenced local session reset.",
+        "properties": {
+          "expected_generation": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Generation"
+          },
+          "expected_revision": {
+            "minimum": 0.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "request_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "expected_revision"
+        ],
+        "title": "HermesSessionResetRequest",
+        "type": "object"
+      },
       "InstalledDistribution": {
         "properties": {
           "name": {
@@ -15029,6 +15065,62 @@
           }
         ],
         "summary": "Get Hermes Session Mutation Snapshot"
+      }
+    },
+    "/api/sessions/{session_id}/reset": {
+      "post": {
+        "operationId": "reset_hermes_session_api_sessions__session_id__reset_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HermesSessionResetRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Reset Hermes Session Api Sessions  Session Id  Reset Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reset Hermes Session"
       }
     },
     "/api/sessions/{session_id}/timeline": {

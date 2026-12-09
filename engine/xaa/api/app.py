@@ -638,6 +638,16 @@ class HermesSessionForkRequest(BaseModel):
         return self
 
 
+class HermesSessionResetRequest(BaseModel):
+    """Required mutation identity for revision-fenced local session reset."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    request_id: StrictStr = Field(min_length=1, max_length=128)
+    expected_revision: StrictInt = Field(ge=0)
+    expected_generation: StrictStr | None = Field(default=None, min_length=1, max_length=64)
+
+
 class HermesSessionMetadataUpdateRequest(BaseModel):
     """Fenced title, end-reason, and sidebar fields from Hermes metadata updates."""
 
@@ -12708,6 +12718,8 @@ def create_app(
                 "native_session_create": True,
                 "native_session_fork": True,
                 "native_session_fork_idempotency": True,
+                "native_session_reset": True,
+                "native_session_reset_idempotency": True,
                 "native_session_model_lock": True,
                 "native_session_chat_submit": False,
                 "session_chat_submit_local_subset": True,
@@ -12791,6 +12803,9 @@ def create_app(
                 ),
                 "session_fork": ApiCapabilityEndpoint(
                     method="POST", path="/api/sessions/{session_id}/fork"
+                ),
+                "session_reset": ApiCapabilityEndpoint(
+                    method="POST", path="/api/sessions/{session_id}/reset"
                 ),
                 "session_chat_submit": ApiCapabilityEndpoint(
                     method="POST", path="/api/sessions/{session_id}/chat/submit"
@@ -13087,6 +13102,36 @@ def create_app(
         if replayed is not None:
             response["replayed"] = replayed
         return response
+
+    @app.post("/api/sessions/{session_id}/reset", response_model=dict[str, Any], status_code=201)
+    async def reset_hermes_session(
+        session_id: str,
+        payload: HermesSessionResetRequest,
+        _: None = Depends(authenticate),
+    ) -> dict[str, Any]:
+        try:
+            mutation = cli_chat_store.reset_session_fenced(
+                session_id,
+                request_id=payload.request_id,
+                expected_revision=payload.expected_revision,
+                expected_generation=payload.expected_generation,
+            )
+        except ChatSessionActiveError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ChatSessionBranchedError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ChatSessionMutationConflictError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if mutation is None:
+            raise HTTPException(status_code=404, detail="Session not found.")
+        record, replayed = mutation
+        return {
+            "object": "hermes.session",
+            "session": hermes_session_summary(record),
+            "replayed": replayed,
+        }
 
     @app.get("/api/sessions", response_model=dict[str, Any])
     async def list_hermes_sessions(

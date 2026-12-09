@@ -1668,6 +1668,142 @@ class CLIChatStore:
             raise RuntimeError("Forked chat session disappeared after it was created.")
         return record, replayed
 
+    def reset_session_fenced(
+        self,
+        session_id: str,
+        *,
+        request_id: str,
+        expected_revision: int,
+        expected_generation: str | None = None,
+    ) -> tuple[dict[str, Any], bool] | None:
+        """Start a fresh local child session with revision fencing and a durable retry receipt."""
+        self.validate_id(session_id)
+        if not request_id or len(request_id) > 128:
+            raise ValueError("Session mutation request_id must contain 1–128 characters.")
+        if type(expected_revision) is not int or expected_revision < 0:
+            raise ValueError("Session mutation expected_revision must be a non-negative integer.")
+        if expected_generation is not None and (
+            not expected_generation or len(expected_generation) > 64
+        ):
+            raise ValueError("Session mutation expected_generation must contain 1–64 characters.")
+        reset_id = (
+            f"reset_{uuid5(NAMESPACE_URL, f'xaa-session-reset:{session_id}:{request_id}').hex[:24]}"
+        )
+        payload_digest = hashlib.sha256(
+            json.dumps(
+                {
+                    "operation": "reset",
+                    "session_id": session_id,
+                    "reset_id": reset_id,
+                    "expected_revision": expected_revision,
+                    "expected_generation": expected_generation,
+                },
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+        now = utc_now()
+        replayed = False
+        with self.runs.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            receipt = connection.execute(
+                "SELECT session_id,payload_digest FROM session_mutation_receipts "
+                "WHERE request_id=?",
+                (request_id,),
+            ).fetchone()
+            if receipt is not None:
+                if (
+                    receipt["session_id"] != session_id
+                    or receipt["payload_digest"] != payload_digest
+                ):
+                    raise ChatSessionMutationConflictError("mutation_idempotency_conflict")
+                child = connection.execute(
+                    "SELECT 1 FROM sessions AS s JOIN cli_chat_config AS c ON c.session_id=s.id "
+                    "WHERE s.id=? AND s.parent_session_id=? AND s.channel='cli' "
+                    "AND s.account_id='local-user'",
+                    (reset_id, session_id),
+                ).fetchone()
+                if child is None:
+                    return None
+                replayed = True
+            if not replayed:
+                active = connection.execute(
+                    "SELECT 1 FROM runs AS r JOIN run_events AS e ON e.run_id=r.id "
+                    "WHERE e.event_type='run.queued' "
+                    "AND (json_extract(e.payload,'$.hermes_session_id')=? "
+                    "OR json_extract(e.payload,'$.owner_session_id')=?) "
+                    "AND r.state NOT IN ('completed','failed','cancelled','blocked','paused') "
+                    "LIMIT 1",
+                    (session_id, session_id),
+                ).fetchone()
+                if active is not None:
+                    raise ChatSessionActiveError("Cannot reset a session while its run is active.")
+                source = connection.execute(
+                    "SELECT s.title,s.end_reason,s.runtime_revision,s.runtime_generation,"
+                    "c.model,c.workspace,c.git_branch,c.mode FROM sessions AS s "
+                    "JOIN cli_chat_config AS c ON c.session_id=s.id "
+                    "WHERE s.id=? AND s.channel='cli' AND s.account_id='local-user'",
+                    (session_id,),
+                ).fetchone()
+                if source is None:
+                    return None
+                if int(source["runtime_revision"]) != expected_revision:
+                    raise ChatSessionMutationConflictError("session_revision_conflict")
+                if (
+                    expected_generation is not None
+                    and str(source["runtime_generation"]) != expected_generation
+                ):
+                    raise ChatSessionMutationConflictError("session_generation_conflict")
+                if source["end_reason"] is not None:
+                    raise ChatSessionBranchedError("Cannot reset an ended session.")
+                if connection.execute("SELECT 1 FROM sessions WHERE id=?", (reset_id,)).fetchone():
+                    raise ValueError("Reset session already exists.")
+                connection.execute(
+                    "INSERT INTO sessions(id,parent_session_id,channel,account_id,title,created_at,updated_at) "
+                    "VALUES(?,?,'cli','local-user',?,?,?)",
+                    (reset_id, session_id, source["title"], now, now),
+                )
+                connection.execute(
+                    "INSERT INTO cli_chat_config(session_id,model,workspace,git_branch,mode) "
+                    "VALUES(?,?,?,?,?)",
+                    (
+                        reset_id,
+                        source["model"],
+                        source["workspace"],
+                        source["git_branch"],
+                        source["mode"],
+                    ),
+                )
+                connection.execute(
+                    "UPDATE sessions SET ended_at=?,end_reason='session_reset',updated_at=? "
+                    "WHERE id=?",
+                    (now, now, session_id),
+                )
+                revision = connection.execute(
+                    "SELECT runtime_revision FROM sessions WHERE id=?", (session_id,)
+                ).fetchone()
+                if revision is None:
+                    raise RuntimeError("Reset source disappeared before its mutation receipt.")
+                connection.execute(
+                    "INSERT INTO session_mutation_receipts "
+                    "(request_id,session_id,payload_digest,result_revision,created_at) "
+                    "VALUES(?,?,?,?,?)",
+                    (
+                        request_id,
+                        session_id,
+                        payload_digest,
+                        int(revision["runtime_revision"]),
+                        now,
+                    ),
+                )
+        record = self.get_session_summary(reset_id)
+        if record is None:
+            if replayed:
+                return None
+            raise RuntimeError("Reset chat session disappeared after it was created.")
+        return record, replayed
+
     def rename(self, session_id: str, title: str) -> bool:
         """Change only the display title of an owned local chat session."""
         self.validate_id(session_id)

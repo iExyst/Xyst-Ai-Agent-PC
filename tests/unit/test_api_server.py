@@ -4508,6 +4508,121 @@ def test_hermes_session_fork_is_revision_fenced_and_idempotent(workspace_tmp_pat
         assert changed.json()["detail"] == "mutation_idempotency_conflict"
 
 
+def test_hermes_session_reset_is_revision_fenced_and_idempotent(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-hermes-session-reset-receipts.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    with TestClient(app) as client:
+        reset_path = "/api/sessions/reset-source/reset"
+        body = {"request_id": "reset-once", "expected_revision": 0}
+        assert client.post(reset_path, json=body).status_code == 401
+        capabilities = client.get("/v1/capabilities", headers=HEADERS).json()
+        assert capabilities["features"]["native_session_reset"] is True
+        assert capabilities["features"]["native_session_reset_idempotency"] is True
+        assert capabilities["endpoints"]["session_reset"] == {
+            "method": "POST",
+            "path": "/api/sessions/{session_id}/reset",
+        }
+        assert client.post(reset_path, headers=HEADERS, json=body).status_code == 404
+
+        created = client.post(
+            "/api/sessions",
+            headers=HEADERS,
+            json={"id": "reset-source", "model": "fixture/model", "title": "Fresh start"},
+        )
+        assert created.status_code == 201
+        with store.connection() as connection:
+            connection.execute(
+                "INSERT INTO messages(id,session_id,run_id,sequence,role,content,created_at) "
+                "VALUES('reset-source-message','reset-source',NULL,1,'user','keep old history',?)",
+                ("2026-12-09T12:00:00+00:00",),
+            )
+        snapshot = client.get(
+            "/api/sessions/reset-source/mutation-snapshot", headers=HEADERS
+        ).json()
+        body["expected_revision"] = snapshot["runtime_revision"]
+        body["expected_generation"] = snapshot["runtime_generation"]
+
+        stale = client.post(
+            reset_path,
+            headers=HEADERS,
+            json={**body, "expected_revision": snapshot["runtime_revision"] + 1},
+        )
+        assert stale.status_code == 409
+        assert stale.json()["detail"] == "session_revision_conflict"
+        assert (
+            "end_reason"
+            not in client.get("/api/sessions/reset-source", headers=HEADERS).json()["session"]
+        )
+
+        first = client.post(reset_path, headers=HEADERS, json=body)
+        assert first.status_code == 201
+        child = first.json()["session"]
+        assert first.json()["replayed"] is False
+        assert child["id"].startswith("reset_")
+        assert child["parent_session_id"] == "reset-source"
+        assert child["title"] == "Fresh start"
+        assert child["model"] == "fixture/model"
+        assert child["message_count"] == 0
+        assert (
+            client.get("/api/sessions/reset-source", headers=HEADERS).json()["session"][
+                "end_reason"
+            ]
+            == "session_reset"
+        )
+        old_messages = client.get("/api/sessions/reset-source/messages", headers=HEADERS).json()[
+            "data"
+        ]
+        assert [message["content"] for message in old_messages] == ["keep old history"]
+        assert (
+            client.get(f"/api/sessions/{child['id']}/messages", headers=HEADERS).json()["data"]
+            == []
+        )
+
+        retry = client.post(reset_path, headers=HEADERS, json=body)
+        assert retry.status_code == 201
+        assert retry.json()["replayed"] is True
+        assert retry.json()["session"]["id"] == child["id"]
+        changed = client.post(
+            reset_path,
+            headers=HEADERS,
+            json={**body, "expected_revision": snapshot["runtime_revision"] + 1},
+        )
+        assert changed.status_code == 409
+        assert changed.json()["detail"] == "mutation_idempotency_conflict"
+
+        active = client.post(
+            "/api/sessions",
+            headers=HEADERS,
+            json={"id": "reset-active", "model": "fixture/model"},
+        )
+        assert active.status_code == 201
+        active_snapshot = client.get(
+            "/api/sessions/reset-active/mutation-snapshot", headers=HEADERS
+        ).json()
+        store.create_run(
+            objective="Keep the reset target active.",
+            acceptance_criteria=["The active session is not reset."],
+            workspace=None,
+            mode="observe",
+            model="fixture/model",
+            hermes_session_id="reset-active",
+            hermes_session_input="active turn",
+        )
+        blocked = client.post(
+            "/api/sessions/reset-active/reset",
+            headers=HEADERS,
+            json={
+                "request_id": "reset-active-once",
+                "expected_revision": active_snapshot["runtime_revision"],
+                "expected_generation": active_snapshot["runtime_generation"],
+            },
+        )
+        assert blocked.status_code == 409
+        assert blocked.json()["detail"] == "Cannot reset a session while its run is active."
+
+
 def test_hermes_session_latest_descendant_follows_compression_not_forks(
     workspace_tmp_path: Path,
 ) -> None:
