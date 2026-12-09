@@ -3063,3 +3063,69 @@ def test_hermes_cron_workdir_is_validated_persisted_and_used_for_runs(
         assert [
             job["id"] for job in client.get("/api/cron/jobs", headers=HEADERS).json()["jobs"]
         ] == [job_id]
+
+
+def test_hermes_job_provider_selects_configured_profile_and_run_model(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "cron-provider-selection.sqlite3")
+    app = create_app(
+        ScheduleProvider(), SecretStr(TOKEN), store=store, shutdown_callback=lambda: None
+    )
+    with store.connection() as connection:
+        connection.execute(
+            "UPDATE provider_profiles SET selected_model='fixture/lm' WHERE id='lm-studio'"
+        )
+        connection.execute(
+            "UPDATE provider_profiles SET selected_model='openai-compatible::fixture/remote' "
+            "WHERE id='openai-compatible'"
+        )
+
+    with TestClient(app) as client:
+        created = client.post(
+            "/api/cron/jobs",
+            headers=HEADERS,
+            json={
+                "name": "Provider-specific schedule",
+                "schedule": "0 9 * * *",
+                "prompt": "Inspect the local project status.",
+                "provider": "openai-compatible",
+            },
+        )
+        assert created.status_code == 200, created.text
+        job = created.json()["job"]
+        job_id = job["id"]
+        assert job["provider"] == "openai-compatible"
+        assert job["model"] == "openai-compatible::fixture/remote"
+
+        mismatch = client.post(
+            "/api/cron/jobs",
+            headers=HEADERS,
+            json={
+                "name": "Mismatched provider model",
+                "schedule": "0 9 * * *",
+                "prompt": "This job must not be saved.",
+                "provider": "lm-studio",
+                "model": "openai-compatible::fixture/remote",
+            },
+        )
+        assert mismatch.status_code == 422
+
+        updated = client.put(
+            f"/api/cron/jobs/{job_id}",
+            headers=HEADERS,
+            json={"updates": {"provider": "lm-studio"}},
+        )
+        assert updated.status_code == 200, updated.text
+        updated_job = updated.json()["job"]
+        assert updated_job["provider"] == "lm-studio"
+        assert updated_job["model"] == "fixture/lm"
+
+    schedule_store = ScheduleStore(store)
+    schedule = schedule_store.get_by_job_id(job_id)
+    assert schedule is not None
+    run_id, _created = schedule_store.trigger_now(schedule["id"], "provider-selection-test")
+    assert run_id is not None
+    run = store.get_run(run_id)
+    assert run is not None
+    assert run["model"] == "fixture/lm"

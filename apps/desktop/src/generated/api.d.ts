@@ -4836,6 +4836,8 @@ export interface components {
             paused_reason?: string | null;
             /** Prompt */
             prompt: string;
+            /** Provider */
+            provider?: string | null;
             /** Repeat */
             repeat?: number | null;
             /** Schedule */
@@ -4872,6 +4874,8 @@ export interface components {
             paused_reason?: string | null;
             /** Prompt */
             prompt?: string | null;
+            /** Provider */
+            provider?: string | null;
             /** Repeat */
             repeat?: number | string | null;
             /** Schedule */
@@ -5765,6 +5769,8 @@ export interface components {
             paused_reason?: string | null;
             /** Prompt */
             prompt: string;
+            /** Provider */
+            provider?: string | null;
             /** Repeat */
             repeat?: number | null;
             /** Schedule */

@@ -1451,12 +1451,24 @@ def hermes_job_state(schedule: dict[str, Any]) -> str:
     return "paused"
 
 
+def hermes_provider_for_model(model: str | None) -> str | None:
+    if not model:
+        return None
+    if model.startswith(OPENAI_PROFILE_MODEL_PREFIX):
+        profile_id = model.removeprefix(OPENAI_PROFILE_MODEL_PREFIX).partition("::")[0]
+        return profile_id or None
+    if model.startswith(OPENAI_MODEL_PREFIX):
+        return "openai-compatible"
+    return "lm-studio"
+
+
 class HermesJobCreateRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
     name: str = Field(min_length=1, max_length=200)
     schedule: str = Field(min_length=1, max_length=128)
     prompt: str = Field(min_length=1, max_length=5_000)
     model: str | None = Field(default=None, min_length=1, max_length=256)
+    provider: StrictStr | None = Field(default=None, min_length=1, max_length=80)
     deliver: str = Field(default="local", min_length=1, max_length=200)
     failure_deliver: str | None = Field(default=None, max_length=200)
     timezone: str = Field(default="UTC", min_length=1, max_length=128)
@@ -1627,6 +1639,7 @@ class HermesJobPatchRequest(BaseModel):
     schedule: str | None = Field(default=None, min_length=1, max_length=128)
     prompt: str | None = Field(default=None, min_length=1, max_length=5_000)
     model: str | None = Field(default=None, min_length=1, max_length=256)
+    provider: StrictStr | None = Field(default=None, min_length=1, max_length=80)
     timezone: str | None = Field(default=None, min_length=1, max_length=128)
     deliver: str | None = Field(default=None, min_length=1, max_length=200)
     failure_deliver: str | None = Field(default=None, max_length=200)
@@ -7024,6 +7037,56 @@ def create_app(
             "status": "verified",
         }
 
+    def resolve_hermes_job_model(provider_id: str | None, model: str | None) -> str:
+        with run_store.connection() as connection:
+            rows = connection.execute(
+                "SELECT id,selected_model FROM provider_profiles "
+                "WHERE selected_model IS NOT NULL "
+                "ORDER BY CASE id WHEN 'lm-studio' THEN 0 ELSE 1 END, id"
+            ).fetchall()
+            provider_exists = (
+                connection.execute(
+                    "SELECT 1 FROM provider_profiles WHERE id=?",
+                    (provider_id.strip(),),
+                ).fetchone()
+                if provider_id is not None
+                else None
+            )
+        configured = [(str(row["id"]), str(row["selected_model"])) for row in rows]
+        if provider_id is not None:
+            provider_id = provider_id.strip()
+            owned_models = [selected for owner, selected in configured if owner == provider_id]
+            if not owned_models:
+                if provider_exists is None:
+                    raise HTTPException(
+                        status_code=422,
+                        detail="Choose an existing configured provider profile for this job.",
+                    )
+                raise HTTPException(
+                    status_code=409,
+                    detail="Select a model in this provider profile before scheduling the job.",
+                )
+            if model is not None:
+                if model not in owned_models:
+                    raise HTTPException(
+                        status_code=422,
+                        detail="The selected model does not belong to the requested provider profile.",
+                    )
+                return model
+            return owned_models[0]
+        if model is not None:
+            if not any(selected == model for _, selected in configured):
+                raise HTTPException(
+                    status_code=422,
+                    detail="Choose a model selected in a configured provider profile.",
+                )
+            return model
+        if configured:
+            return configured[0][1]
+        raise HTTPException(
+            status_code=409, detail="Select a provider model before creating an API job."
+        )
+
     def hermes_job_record(schedule: dict[str, Any]) -> dict[str, Any]:
         recurrence = schedule["recurrence"]
         repeat = recurrence.get("repeat", {"times": None, "completed": 0})
@@ -7074,6 +7137,7 @@ def create_app(
             "prompt": schedule["objective"],
             "workdir": recurrence.get("workspace"),
             "model": recurrence["model"],
+            "provider": hermes_provider_for_model(cast(str | None, recurrence.get("model"))),
             "timezone": schedule["timezone"],
             "deliver": deliver,
             "failure_deliver": (
@@ -7361,25 +7425,7 @@ def create_app(
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        with run_store.connection() as connection:
-            model_rows = connection.execute(
-                "SELECT selected_model FROM provider_profiles "
-                "WHERE selected_model IS NOT NULL "
-                "ORDER BY CASE id WHEN 'lm-studio' THEN 0 ELSE 1 END"
-            ).fetchall()
-        configured_models = {str(row["selected_model"]) for row in model_rows}
-        if payload.model is not None and payload.model not in configured_models:
-            raise HTTPException(
-                status_code=422,
-                detail="Choose a model selected in a configured provider profile.",
-            )
-        selected_model = payload.model or (
-            str(model_rows[0]["selected_model"]) if model_rows else None
-        )
-        if selected_model is None:
-            raise HTTPException(
-                status_code=409, detail="Select a provider model before creating an API job."
-            )
+        selected_model = resolve_hermes_job_model(payload.provider, payload.model)
         try:
             schedule = schedule_store.create(
                 name=payload.name.strip(),
@@ -7582,19 +7628,13 @@ def create_app(
                 if frequency == "interval"
                 else str(payload.schedule).strip()
             )
-        if "model" in fields:
+        if "provider" in fields:
+            updates.pop("provider", None)
+            updates["model"] = resolve_hermes_job_model(payload.provider, payload.model)
+        elif "model" in fields:
             if payload.model is None:
                 raise HTTPException(status_code=422, detail="Job model cannot be cleared.")
-            with run_store.connection() as connection:
-                configured = connection.execute(
-                    "SELECT 1 FROM provider_profiles WHERE selected_model=? LIMIT 1",
-                    (payload.model,),
-                ).fetchone()
-            if configured is None:
-                raise HTTPException(
-                    status_code=422,
-                    detail="Choose a model selected in a configured provider profile.",
-                )
+            updates["model"] = resolve_hermes_job_model(None, payload.model)
         try:
             job = schedule_store.update_job(job_id, updates)
         except ValueError as exc:

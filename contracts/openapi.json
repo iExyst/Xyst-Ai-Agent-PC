@@ -2772,6 +2772,19 @@
             "title": "Prompt",
             "type": "string"
           },
+          "provider": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
           "repeat": {
             "anyOf": [
               {
@@ -2957,6 +2970,19 @@
               }
             ],
             "title": "Prompt"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
           },
           "repeat": {
             "anyOf": [
@@ -5755,6 +5781,19 @@
             "minLength": 1,
             "title": "Prompt",
             "type": "string"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
           },
           "repeat": {
             "anyOf": [
