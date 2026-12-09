@@ -2805,6 +2805,7 @@ def test_hermes_run_status_exposes_completed_output_and_usage(workspace_tmp_path
         assert status.status_code == 200
         assert status.json()["status"] == "completed"
         assert status.json()["output"] == "Verified fixture answer"
+        assert "error" not in status.json()
         assert status.json()["usage"] == {
             "prompt_tokens": 12,
             "completion_tokens": 4,
@@ -2813,6 +2814,31 @@ def test_hermes_run_status_exposes_completed_output_and_usage(workspace_tmp_path
             "total_tokens": 16,
             "unmeasured_calls": 0,
         }
+
+
+@pytest.mark.parametrize(
+    ("reason", "expected_error"),
+    [
+        ("RuntimeError", "Run failed (RuntimeError)."),
+        ("RuntimeError secret=private", "Run failed."),
+    ],
+)
+def test_hermes_run_status_reports_safe_failure_error(workspace_tmp_path, reason, expected_error):
+    store = RunStore(workspace_tmp_path / "hermes-run-status-error.sqlite3")
+    headers = {"Authorization": f"Bearer {TOKEN}"}
+    with TestClient(create_app(FakeProvider(), SecretStr(TOKEN), store=store)) as client:
+        created = client.post("/runs", headers=headers, json={"objective": "Fail safely"})
+        assert created.status_code == 201
+        run_id = created.json()["id"]
+        store.transition(run_id, RunState.PLANNING)
+        store.transition(run_id, RunState.FAILED, reason=reason)
+
+        status = client.get(f"/v1/runs/{run_id}", headers=headers)
+
+        assert status.status_code == 200
+        assert status.json()["status"] == "failed"
+        assert status.json()["error"] == expected_error
+        assert "private" not in status.text
 
 
 def test_hermes_native_run_submission_uses_configured_default_model(workspace_tmp_path):

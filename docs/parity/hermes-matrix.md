@@ -1,3 +1,7 @@
+## Include safe error in failed run status (2026-12-09)
+
+The pinned Hermes run status carries an `error` string for failed runs ([source](https://github.com/NousResearch/hermes-agent/blob/1e208b280deb18f01d015b0acdf3ef3552d08039/gateway/platforms/api_server_runs.py)). X.A.A.'s `/v1/runs/{run_id}` now returns a bounded exception-class diagnostic from its stored failed-state reason and falls back to `Run failed.` for malformed/free-form values. Completed and other nonfailed responses omit the optional field. The **84-test API file**, Ruff/format, strict Pyright, and OpenAPI audit pass locally; exact-head release acceptance is pending. Pending approval, clarification, and steering remain unsupported, so `CHANNEL-API_SERVER` remains partial.
+
 ## Add Hermes token names to native run status (2026-12-09)
 
 The first all-platform run on `1b0451d24258506cfbb0a1679b7c33c9674a2292` found two outdated exact usage-dictionary expectations; both were corrected to include the aliases. Exact-head all-platform acceptance [48245186993](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/48245186993) passed on `ccc6606acd023e558b2180de604ff8fb635ee036`: Windows **2,219 passed, 51 skipped**, with installer, populated-profile migrations, WSL, and Docker also passing. The Windows installer remains unsigned. A separate local physical-microphone retest opened the selected device but observed zero input; the app rejected silence and retained no audio. This does not verify successful physical speech capture.

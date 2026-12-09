@@ -657,6 +657,7 @@ class HermesRunStatusResponse(BaseModel):
     updated_at: str
     output: str | None = None
     usage: dict[str, int] = Field(default_factory=dict)
+    error: str | None = None
 
 
 class HermesSessionChatSubmitResponse(BaseModel):
@@ -13021,7 +13022,11 @@ def create_app(
             raise HTTPException(status_code=404, detail="Session not found.")
         return {"id": session_id, "object": "hermes.session", "deleted": True}
 
-    @app.get("/v1/runs/{run_id}", response_model=HermesRunStatusResponse)
+    @app.get(
+        "/v1/runs/{run_id}",
+        response_model=HermesRunStatusResponse,
+        response_model_exclude_unset=True,
+    )
     async def get_compat_run(
         run_id: str, _: None = Depends(authenticate)
     ) -> HermesRunStatusResponse:
@@ -13036,15 +13041,38 @@ def create_app(
         # established names as aliases so existing local clients remain compatible.
         usage["input_tokens"] = usage.get("prompt_tokens", 0)
         usage["output_tokens"] = usage.get("completion_tokens", 0)
-        return HermesRunStatusResponse(
-            run_id=run_id,
-            status=hermes_run_status(record["state"]),
-            model=record["model"],
-            created_at=record["created_at"],
-            updated_at=record["updated_at"],
-            output=output,
-            usage=usage,
-        )
+        response: dict[str, Any] = {
+            "object": "hermes.run",
+            "run_id": run_id,
+            "status": hermes_run_status(record["state"]),
+            "model": record["model"],
+            "created_at": record["created_at"],
+            "updated_at": record["updated_at"],
+            "output": output,
+            "usage": usage,
+        }
+        if record["state"] == RunState.FAILED.value:
+            reason: str | None = None
+            events: list[dict[str, Any]] = run_store.list_events(run_id)
+            for event in reversed(events):
+                payload = event.get("payload")
+                if not isinstance(payload, dict):
+                    continue
+                payload_data = cast(dict[str, Any], payload)
+                if (
+                    event.get("event_type") == "run.state_changed"
+                    and payload_data.get("to") == RunState.FAILED.value
+                ):
+                    value = payload_data.get("reason")
+                    reason = value if isinstance(value, str) else None
+                    break
+            category = (
+                reason
+                if reason is not None and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,63}", reason)
+                else None
+            )
+            response["error"] = f"Run failed ({category})." if category else "Run failed."
+        return HermesRunStatusResponse(**response)
 
     @app.delete("/v1/runs/{run_id}")
     async def cancel_compat_run(run_id: str, _: None = Depends(authenticate)) -> dict[str, Any]:
