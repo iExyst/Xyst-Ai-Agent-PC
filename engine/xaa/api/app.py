@@ -10152,7 +10152,8 @@ def create_app(
                                 run_id,
                                 approval_data,
                                 timestamp=event.get("created_at"),
-                                allow_session=isinstance(owner_session, str) and bool(owner_session),
+                                allow_session=isinstance(owner_session, str)
+                                and bool(owner_session),
                             )
                             yield (
                                 f"id: {sequence}\nevent: approval.request\n"

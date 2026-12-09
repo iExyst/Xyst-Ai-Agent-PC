@@ -3191,9 +3191,7 @@ def test_v1_run_approval_is_scoped_to_the_interactive_run_and_decision(
         assert approval_status["request_id"] == pending["request_id"]
         assert approval_status["execution_generation"] == pending["execution_generation"]
         assert isinstance(approval_status["timestamp"], (int, float))
-        session_status = client.get(
-            f"/v1/runs/{runs['session']['id']}", headers=HEADERS
-        ).json()
+        session_status = client.get(f"/v1/runs/{runs['session']['id']}", headers=HEADERS).json()
         assert session_status["approval"]["choices"] == ["once", "session", "always", "deny"]
         with client.stream("GET", f"/v1/runs/{run_id}/events", headers=HEADERS) as stream:
             event_name: str | None = None
