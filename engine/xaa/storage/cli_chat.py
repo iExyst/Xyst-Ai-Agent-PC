@@ -1454,10 +1454,11 @@ class CLIChatStore:
             active = connection.execute(
                 "SELECT 1 FROM runs AS r JOIN run_events AS e ON e.run_id=r.id "
                 "WHERE e.event_type='run.queued' "
-                "AND json_extract(e.payload,'$.hermes_session_id')=? "
+                "AND (json_extract(e.payload,'$.hermes_session_id')=? "
+                "OR json_extract(e.payload,'$.owner_session_id')=?) "
                 "AND r.state NOT IN ('completed','failed','cancelled','blocked','paused') "
                 "LIMIT 1",
-                (session_id,),
+                (session_id, session_id),
             ).fetchone()
             if active is not None:
                 raise ChatSessionActiveError("Cannot fork a session while its run is active.")
@@ -1989,10 +1990,11 @@ class CLIChatStore:
             active = connection.execute(
                 "SELECT 1 FROM runs AS r JOIN run_events AS e ON e.run_id=r.id "
                 "WHERE e.event_type='run.queued' "
-                "AND json_extract(e.payload,'$.hermes_session_id')=? "
+                "AND (json_extract(e.payload,'$.hermes_session_id')=? "
+                "OR json_extract(e.payload,'$.owner_session_id')=?) "
                 "AND r.state NOT IN ('completed','failed','cancelled','blocked','paused') "
                 "LIMIT 1",
-                (session_id,),
+                (session_id, session_id),
             ).fetchone()
             if active is not None:
                 raise ChatSessionActiveError("Cannot delete a session while its run is active.")
@@ -2021,7 +2023,8 @@ class CLIChatStore:
                 "SELECT DISTINCT s.id AS session_id "
                 "FROM sessions AS s JOIN cli_chat_config AS c ON c.session_id=s.id "
                 "JOIN run_events AS e ON e.event_type='run.queued' "
-                "AND json_extract(e.payload,'$.hermes_session_id')=s.id "
+                "AND (json_extract(e.payload,'$.hermes_session_id')=s.id "
+                "OR json_extract(e.payload,'$.owner_session_id')=s.id) "
                 "JOIN runs AS r ON r.id=e.run_id "
                 "AND r.state NOT IN ('completed','failed','cancelled','blocked','paused') "
                 "WHERE s.channel='cli' AND s.account_id='local-user' "

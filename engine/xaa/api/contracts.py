@@ -93,6 +93,7 @@ class PermissionGrant(BaseModel):
 
     scope: Literal["web.search"]
     granted_at: datetime
+    session_id: str | None = None
 
     @field_validator("granted_at", mode="before")
     @classmethod
@@ -118,6 +119,7 @@ class RunRecord(BaseModel):
     workspace: str | None
     mode: Literal["observe", "workspace", "authorized_automation"]
     model: str | None
+    owner_session_id: str | None = None
     state: RunState
     created_at: datetime
     updated_at: datetime
@@ -128,6 +130,7 @@ class RunRecord(BaseModel):
     approved_web_hosts: list[str] = Field(default_factory=list)
     approved_web_search: bool = False
     approved_web_search_persisted: bool = False
+    approved_web_search_session: bool = False
     approved_browser: bool = False
     approved_browser_submission: bool = False
     approved_browser_download: bool = False

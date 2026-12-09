@@ -1760,6 +1760,20 @@
             "title": "Owner Interaction Available",
             "type": "boolean"
           },
+          "owner_session_id": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9._-]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Session Id"
+          },
           "pre_inference_token_reservations": {
             "default": false,
             "description": "Require exact prompt counting and a durable token hold before each inference.",
@@ -3097,6 +3111,7 @@
           "decision": {
             "enum": [
               "once",
+              "session",
               "always",
               "deny"
             ],
@@ -3135,6 +3150,7 @@
           "decision": {
             "enum": [
               "once",
+              "session",
               "always",
               "deny"
             ],
@@ -6053,6 +6069,17 @@
             "const": "web.search",
             "title": "Scope",
             "type": "string"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
           }
         },
         "required": [
@@ -8119,6 +8146,11 @@
             "title": "Approved Web Search Persisted",
             "type": "boolean"
           },
+          "approved_web_search_session": {
+            "default": false,
+            "title": "Approved Web Search Session",
+            "type": "boolean"
+          },
           "command_grant": {
             "anyOf": [
               {
@@ -8171,6 +8203,17 @@
           "objective": {
             "title": "Objective",
             "type": "string"
+          },
+          "owner_session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Session Id"
           },
           "pending_controls": {
             "items": {
@@ -18799,6 +18842,52 @@
           }
         ],
         "summary": "Revoke Permission Grant"
+      }
+    },
+    "/permissions/grants/{scope}/sessions/{session_id}": {
+      "delete": {
+        "operationId": "revoke_session_permission_grant_permissions_grants__scope__sessions__session_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "scope",
+            "required": true,
+            "schema": {
+              "title": "Scope",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Revoke Session Permission Grant"
       }
     },
     "/providers": {

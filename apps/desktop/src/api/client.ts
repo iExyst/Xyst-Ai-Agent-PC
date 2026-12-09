@@ -781,7 +781,7 @@ export class EngineClient {
     return this.getRun(id);
   }
 
-  async answerApproval(id:string,request:PendingRunApproval,decision:'once'|'always'|'deny'):Promise<Run>{
+  async answerApproval(id:string,request:PendingRunApproval,decision:'once'|'session'|'always'|'deny'):Promise<Run>{
     await this.#request(`/v1/runs/${encodeURIComponent(id)}/approval`,{
       method:'POST',
       body:JSON.stringify({request_id:request.request_id,execution_generation:request.execution_generation,decision}),
@@ -793,8 +793,11 @@ export class EngineClient {
     return this.#request('/permissions/grants');
   }
 
-  async revokePermissionGrant(scope:PermissionGrant['scope']):Promise<void>{
-    await this.#request(`/permissions/grants/${encodeURIComponent(scope)}`,{method:'DELETE'});
+  async revokePermissionGrant(scope:PermissionGrant['scope'],sessionId?:string):Promise<void>{
+    const path=sessionId
+      ?`/permissions/grants/${encodeURIComponent(scope)}/sessions/${encodeURIComponent(sessionId)}`
+      :`/permissions/grants/${encodeURIComponent(scope)}`;
+    await this.#request(path,{method:'DELETE'});
   }
 
   emergencyStop():Promise<components['schemas']['EmergencyStopResult']>{

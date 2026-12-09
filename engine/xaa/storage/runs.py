@@ -24,7 +24,7 @@ from xaa.runtime.states import ALLOWED_TRANSITIONS, RunState
 from xaa.storage.artifact_names import safe_upload_filename
 from xaa.storage.conversation_index import install_cli_session_index, install_index
 
-DATABASE_SCHEMA_VERSION = 66
+DATABASE_SCHEMA_VERSION = 67
 
 
 def _is_normalized_relative_workspace_path(path: str) -> bool:
@@ -572,14 +572,13 @@ class RunStore:
                 CREATE TABLE IF NOT EXISTS permission_grants (
                     id TEXT PRIMARY KEY,
                     scope TEXT NOT NULL CHECK(scope IN ('web.search')),
+                    session_id TEXT REFERENCES sessions(id) ON DELETE CASCADE,
                     granted_at TEXT NOT NULL,
                     granted_by TEXT NOT NULL CHECK(granted_by='local_user'),
                     source_run_id TEXT NOT NULL,
                     source_request_id TEXT NOT NULL,
                     revoked_at TEXT
                 );
-                CREATE UNIQUE INDEX IF NOT EXISTS permission_grants_one_active_scope
-                    ON permission_grants(scope) WHERE revoked_at IS NULL;
                 CREATE TABLE IF NOT EXISTS memories (
                     id TEXT PRIMARY KEY,
                     kind TEXT NOT NULL,
@@ -1437,6 +1436,32 @@ class RunStore:
                 END""",
             ):
                 connection.execute(trigger)
+            if previous_schema_version < 67:
+                permission_grant_columns = {
+                    str(row[1])
+                    for row in connection.execute("PRAGMA table_info(permission_grants)")
+                }
+                if "session_id" not in permission_grant_columns:
+                    connection.execute(
+                        "ALTER TABLE permission_grants ADD COLUMN session_id TEXT "
+                        "REFERENCES sessions(id) ON DELETE CASCADE"
+                    )
+                connection.execute("DROP INDEX IF EXISTS permission_grants_one_active_scope")
+                connection.execute(
+                    "DROP INDEX IF EXISTS permission_grants_one_active_profile_scope"
+                )
+                connection.execute(
+                    "DROP INDEX IF EXISTS permission_grants_one_active_session_scope"
+                )
+                connection.execute(
+                    "CREATE UNIQUE INDEX permission_grants_one_active_profile_scope "
+                    "ON permission_grants(scope) WHERE session_id IS NULL AND revoked_at IS NULL"
+                )
+                connection.execute(
+                    "CREATE UNIQUE INDEX permission_grants_one_active_session_scope "
+                    "ON permission_grants(scope,session_id) "
+                    "WHERE session_id IS NOT NULL AND revoked_at IS NULL"
+                )
             install_cli_session_index(connection)
             connection.execute(f"PRAGMA user_version={DATABASE_SCHEMA_VERSION}")
 
@@ -1583,6 +1608,7 @@ class RunStore:
         allow_procedure_resource_removal: bool = False,
         memory_scope: str | None = "local-user",
         owner_interaction_available: bool = False,
+        owner_session_id: str | None = None,
         image_bytes: bytes | None = None,
         image_media_type: str | None = None,
         image_source_bytes: bytes | None = None,
@@ -1625,6 +1651,11 @@ class RunStore:
             raise ValueError(
                 "Idempotent run requests require both a request ID and payload digest."
             )
+        if owner_session_id is not None and (
+            not owner_interaction_available
+            or re.fullmatch(r"[A-Za-z0-9._-]{1,64}", owner_session_id) is None
+        ):
+            raise ValueError("An owner session requires a valid interactive desktop run.")
         if (hermes_session_id is None) != (hermes_session_input is None):
             raise ValueError("Hermes session runs require both session identity and user input.")
         if hermes_session_id is not None and (
@@ -2088,6 +2119,14 @@ class RunStore:
                 ).fetchone()
                 if active_session_run is not None:
                     raise ValueError("This Hermes session already has an active run.")
+            if owner_session_id is not None:
+                owner_session = connection.execute(
+                    "SELECT 1 FROM sessions AS s JOIN cli_chat_config AS c ON c.session_id=s.id "
+                    "WHERE s.id=? AND s.channel='cli' AND s.account_id='local-user'",
+                    (owner_session_id,),
+                ).fetchone()
+                if owner_session is None:
+                    raise ValueError("Owner session must be a saved local conversation.")
             connection.execute(
                 "INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL)",
                 (
@@ -2130,6 +2169,7 @@ class RunStore:
                     "pre_inference_token_reservations": pre_inference_token_reservations,
                     "memory_scope": memory_scope,
                     "owner_interaction_available": owner_interaction_available,
+                    **({"owner_session_id": owner_session_id} if owner_session_id else {}),
                     **(
                         {
                             "hermes_session_id": hermes_session_id,
@@ -2619,6 +2659,14 @@ class RunStore:
             return None
         record: dict[str, Any] = dict(row)
         with self._connection() as connection:
+            queued = connection.execute(
+                "SELECT payload FROM run_events WHERE run_id=? AND event_type='run.queued' "
+                "ORDER BY sequence LIMIT 1",
+                (run_id,),
+            ).fetchone()
+        owner_session_id = json.loads(queued[0]).get("owner_session_id") if queued else None
+        record["owner_session_id"] = owner_session_id
+        with self._connection() as connection:
             started = connection.execute(
                 "SELECT created_at FROM run_events WHERE run_id=? AND event_type='run.state_changed' "
                 "AND json_extract(payload,'$.to')='planning' ORDER BY sequence LIMIT 1",
@@ -2655,21 +2703,33 @@ class RunStore:
             for row in permission_grants
         )
         persistent_web_search_grant = False
+        session_web_search_grant = False
         if self.owner_interaction_available(run_id):
             with self._connection() as connection:
                 persistent_web_search_grant = (
                     connection.execute(
-                        "SELECT 1 FROM permission_grants WHERE scope='web.search' "
+                        "SELECT 1 FROM permission_grants WHERE scope='web.search' AND session_id IS NULL "
                         "AND revoked_at IS NULL LIMIT 1"
                     ).fetchone()
                     is not None
                 )
+                if owner_session_id is not None:
+                    session_web_search_grant = (
+                        connection.execute(
+                            "SELECT 1 FROM permission_grants WHERE scope='web.search' "
+                            "AND session_id=? AND revoked_at IS NULL LIMIT 1",
+                            (owner_session_id,),
+                        ).fetchone()
+                        is not None
+                    )
         record["approved_web_search_run_scoped"] = run_scoped_web_search_grant
         record["approved_web_search_persisted"] = persistent_web_search_grant
+        record["approved_web_search_session"] = session_web_search_grant
         record["approved_web_search"] = (
             record["approved_web_search"]
             or run_scoped_web_search_grant
             or persistent_web_search_grant
+            or session_web_search_grant
         )
         record["approved_browser"] = (
             bool(json.loads(web_grants[0][0]).get("browser", False))
@@ -4072,20 +4132,21 @@ class RunStore:
         """List active owner grants without exposing their originating run details."""
         with self._connection() as connection:
             rows = connection.execute(
-                "SELECT scope,granted_at FROM permission_grants WHERE revoked_at IS NULL "
-                "ORDER BY scope"
+                "SELECT scope,granted_at,session_id FROM permission_grants WHERE revoked_at IS NULL "
+                "ORDER BY scope,session_id"
             ).fetchall()
         return [dict(row) for row in rows]
 
-    def revoke_permission_grant(self, scope: str) -> bool:
+    def revoke_permission_grant(self, scope: str, *, session_id: str | None = None) -> bool:
         """Revoke one durable permission and preserve its audit record."""
         if scope != "web.search":
             raise ValueError("Only web.search permission grants can be revoked here.")
         now = utc_now()
         with self._connection() as connection:
             changed = connection.execute(
-                "UPDATE permission_grants SET revoked_at=? WHERE scope=? AND revoked_at IS NULL",
-                (now, scope),
+                "UPDATE permission_grants SET revoked_at=? WHERE scope=? AND session_id IS ? "
+                "AND revoked_at IS NULL",
+                (now, scope, session_id),
             ).rowcount
         return changed == 1
 
@@ -4098,7 +4159,7 @@ class RunStore:
         decision: str,
     ) -> dict[str, Any]:
         """Atomically apply a one-run, persistent, or denied search permission."""
-        if decision not in {"once", "always", "deny"}:
+        if decision not in {"once", "always", "session", "deny"}:
             raise ValueError("Approval decision must be once, always, or deny.")
         if not request_id or len(request_id) > 128:
             raise ValueError("Approval request ID is missing or invalid.")
@@ -4149,9 +4210,9 @@ class RunStore:
                 (decision, now, request_id, run_id),
             ).rowcount
             result = {
-                "status": "approved" if decision in {"once", "always"} else "denied",
+                "status": "approved" if decision in {"once", "always", "session"} else "denied",
                 "scope": approval["requested_scope"],
-                "duration": "always" if decision == "always" else "run",
+                "duration": decision if decision in {"always", "session"} else "run",
             }
             tool_changed = connection.execute(
                 "UPDATE tool_calls SET state='completed',result=?,updated_at=? "
@@ -4170,20 +4231,35 @@ class RunStore:
                 "run.approval_responded",
                 {"request_id": request_id, "call_id": call_id, "decision": decision},
             )
-            if decision in {"once", "always"}:
-                if decision == "always":
+            if decision in {"once", "always", "session"}:
+                if decision in {"always", "session"}:
+                    owner_session_id = None
+                    if decision == "session":
+                        queued = connection.execute(
+                            "SELECT payload FROM run_events WHERE run_id=? AND event_type='run.queued' "
+                            "ORDER BY sequence LIMIT 1",
+                            (run_id,),
+                        ).fetchone()
+                        owner_session_id = (
+                            json.loads(queued[0]).get("owner_session_id") if queued else None
+                        )
+                        if owner_session_id is None:
+                            raise ValueError(
+                                "This run has no saved conversation for a session grant."
+                            )
                     connection.execute(
                         "UPDATE permission_grants SET revoked_at=? "
-                        "WHERE scope=? AND revoked_at IS NULL",
-                        (now, approval["requested_scope"]),
+                        "WHERE scope=? AND session_id IS ? AND revoked_at IS NULL",
+                        (now, approval["requested_scope"], owner_session_id),
                     )
                     connection.execute(
                         "INSERT INTO permission_grants "
-                        "(id,scope,granted_at,granted_by,source_run_id,source_request_id,revoked_at) "
-                        "VALUES (?,?,?,?,?,?,NULL)",
+                        "(id,scope,session_id,granted_at,granted_by,source_run_id,source_request_id,revoked_at) "
+                        "VALUES (?,?,?,?,?,?,?,NULL)",
                         (
                             str(uuid.uuid4()),
                             approval["requested_scope"],
+                            owner_session_id,
                             now,
                             "local_user",
                             run_id,
@@ -4198,7 +4274,7 @@ class RunStore:
                         "request_id": request_id,
                         "scope": "web.search",
                         "actor": "local_user",
-                        "duration": "always" if decision == "always" else "run",
+                        "duration": decision if decision in {"always", "session"} else "run",
                     },
                 )
             changed = connection.execute(

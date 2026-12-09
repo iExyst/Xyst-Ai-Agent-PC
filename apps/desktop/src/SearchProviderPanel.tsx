@@ -28,9 +28,9 @@ export function SearchProviderPanel({client}:{client:EngineClient}) {
     catch(failure) {setError(failure instanceof Error?failure.message:'Could not clear the search API key.');}
     finally {setBusy(false);}
   }
-  async function revokeGrant(scope:PermissionGrant['scope']) {
+  async function revokeGrant(scope:PermissionGrant['scope'],sessionId?:string) {
     setBusy(true);setError('');
-    try {await client.revokePermissionGrant(scope);setGrants(await client.permissionGrants());}
+    try {await client.revokePermissionGrant(scope,sessionId);setGrants(await client.permissionGrants());}
     catch(failure) {setError(failure instanceof Error?failure.message:'Could not revoke the saved permission.');}
     finally {setBusy(false);}
   }
@@ -55,7 +55,9 @@ export function SearchProviderPanel({client}:{client:EngineClient}) {
     </div>
     {status&&<p role="status">{status.configured?'Brave Search is configured':'Brave Search is not configured'}</p>}
     <h4>Saved search permission</h4>
-    {grants.some(grant=>grant.scope==='web.search')?<><p role="status">Web search is always allowed for desktop-created runs in this profile until revoked.</p><button type="button" onClick={()=>void revokeGrant('web.search')} disabled={busy}>Revoke saved web search permission</button></>:<p>No persistent web search permission is saved.</p>}
+    {grants.some(grant=>grant.scope==='web.search'&&!grant.session_id)?<><p role="status">Web search is always allowed for desktop-created runs in this profile until revoked.</p><button type="button" onClick={()=>void revokeGrant('web.search')} disabled={busy}>Revoke profile web search permission</button></>:null}
+    {grants.filter(grant=>grant.scope==='web.search'&&grant.session_id).map(grant=><div key={grant.session_id}><p role="status">Web search is always allowed in conversation {grant.session_id}.</p><button type="button" onClick={()=>void revokeGrant('web.search',grant.session_id??undefined)} disabled={busy}>Revoke conversation web search permission</button></div>)}
+    {grants.length===0&&<p>No persistent web search permission is saved.</p>}
     {diagnostic&&<p role="status">{diagnostic}</p>}
     {error&&<p role="alert">{error}</p>}
   </section>;

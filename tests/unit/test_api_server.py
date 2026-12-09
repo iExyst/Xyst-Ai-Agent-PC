@@ -3099,11 +3099,23 @@ def test_v1_run_approval_is_scoped_to_the_interactive_run_and_decision(
 ) -> None:
     store = RunStore(workspace_tmp_path / "api-server-run-approval.sqlite3")
     app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    timestamp = "2026-01-01T00:00:00+00:00"
+    with store.connection() as connection:
+        connection.execute(
+            "INSERT INTO sessions(id,channel,account_id,title,created_at,updated_at) "
+            "VALUES('approval-session','cli','local-user','Approval session',?,?)",
+            (timestamp, timestamp),
+        )
+        connection.execute(
+            "INSERT INTO cli_chat_config(session_id,model,workspace,mode) "
+            "VALUES('approval-session','local/model',NULL,'observe')"
+        )
     runs: dict[str, dict[str, Any]] = {}
     for label, owner_available in (
         ("allow", True),
         ("deny", True),
         ("always", True),
+        ("session", True),
         ("external", False),
     ):
         run = store.create_run(
@@ -3113,10 +3125,11 @@ def test_v1_run_approval_is_scoped_to_the_interactive_run_and_decision(
             mode="observe",
             model=None,
             owner_interaction_available=owner_available,
+            owner_session_id="approval-session" if label == "session" else None,
         )
         runs[label] = run
     requests: dict[str, dict[str, Any]] = {}
-    for label in ("allow", "deny", "always"):
+    for label in ("allow", "deny", "always", "session"):
         run_id = str(runs[label]["id"])
         lease = store.acquire_lease(run_id, f"approval-{label}", seconds=180)
         assert lease is not None
@@ -3141,6 +3154,20 @@ def test_v1_run_approval_is_scoped_to_the_interactive_run_and_decision(
         )
 
     with TestClient(app) as client:
+        linked_run = client.post(
+            "/runs",
+            headers=HEADERS,
+            json={
+                "objective": "Bind this desktop run to the selected saved conversation",
+                "workspace": None,
+                "mode": "observe",
+                "model": None,
+                "owner_interaction_available": True,
+                "owner_session_id": "approval-session",
+            },
+        )
+        assert linked_run.status_code == 201, linked_run.text
+        assert linked_run.json()["owner_session_id"] == "approval-session"
         run_id = str(runs["allow"]["id"])
         pending = requests["allow"]
         status_response = client.get(f"/runs/{run_id}", headers=HEADERS)
@@ -3219,6 +3246,22 @@ def test_v1_run_approval_is_scoped_to_the_interactive_run_and_decision(
         assert len(grant_response.json()) == 1
         assert grant_response.json()[0]["scope"] == "web.search"
         assert datetime.fromisoformat(grant_response.json()[0]["granted_at"])
+        session_id = str(runs["session"]["id"])
+        session_request = requests["session"]
+        session_saved = client.post(
+            f"/v1/runs/{session_id}/approval",
+            headers=HEADERS,
+            json={
+                "request_id": session_request["request_id"],
+                "execution_generation": session_request["execution_generation"],
+                "decision": "session",
+            },
+        )
+        assert session_saved.status_code == 200, session_saved.text
+        assert session_saved.json()["decision"] == "session"
+        grants = client.get("/permissions/grants", headers=HEADERS).json()
+        assert len(grants) == 2
+        assert {grant["session_id"] for grant in grants} == {None, "approval-session"}
         inherited = store.create_run(
             objective="Future desktop run inherits saved search grant",
             acceptance_criteria=[],
@@ -3228,7 +3271,34 @@ def test_v1_run_approval_is_scoped_to_the_interactive_run_and_decision(
             owner_interaction_available=True,
         )
         assert store.get_run(inherited["id"])["approved_web_search_persisted"] is True
+        scoped = store.create_run(
+            objective="A run in the approved conversation inherits scoped search permission",
+            acceptance_criteria=[],
+            workspace=None,
+            mode="observe",
+            model=None,
+            owner_interaction_available=True,
+            owner_session_id="approval-session",
+        )
+        other = store.create_run(
+            objective="Another conversation does not inherit it",
+            acceptance_criteria=[],
+            workspace=None,
+            mode="observe",
+            model=None,
+            owner_interaction_available=True,
+        )
+        assert store.get_run(scoped["id"])["approved_web_search_session"] is True
+        assert (
+            store.get_run(other["id"])["approved_web_search"] is True
+        )  # Profile grant remains independent.
         assert store.get_run(external_id)["approved_web_search"] is False
+        revoked_session = client.delete(
+            "/permissions/grants/web.search/sessions/approval-session", headers=HEADERS
+        )
+        assert revoked_session.status_code == 204
+        assert store.get_run(scoped["id"])["approved_web_search_session"] is False
+        assert store.get_run(other["id"])["approved_web_search"] is True
         revoked = client.delete("/permissions/grants/web.search", headers=HEADERS)
         assert revoked.status_code == 204
         assert client.get("/permissions/grants", headers=HEADERS).json() == []

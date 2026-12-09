@@ -315,6 +315,9 @@ class CreateRunRequest(BaseModel):
     mode: Literal["observe", "workspace"] = "observe"
     model: str | None = Field(default=None, max_length=256)
     owner_interaction_available: StrictBool = False
+    owner_session_id: str | None = Field(
+        default=None, min_length=1, max_length=64, pattern=r"^[A-Za-z0-9._-]+$"
+    )
     max_iterations: int = Field(default=8, ge=1, le=100)
     max_seconds: int = Field(default=900, ge=1, le=86400)
     max_total_tokens: int | None = Field(default=None, ge=1, le=100_000_000, strict=True)
@@ -439,7 +442,7 @@ class HermesRunApprovalRequest(BaseModel):
 
     request_id: StrictStr = Field(min_length=1, max_length=128)
     execution_generation: StrictInt = Field(ge=1)
-    decision: Literal["once", "always", "deny"]
+    decision: Literal["once", "session", "always", "deny"]
 
 
 class HermesSessionCreateRequest(BaseModel):
@@ -743,7 +746,7 @@ class HermesRunApprovalResponse(BaseModel):
     request_id: str
     accepted: Literal[True] = True
     status: Literal["queued"] = "queued"
-    decision: Literal["once", "always", "deny"]
+    decision: Literal["once", "session", "always", "deny"]
 
 
 class HermesSessionChatSubmitResponse(BaseModel):
@@ -8893,6 +8896,7 @@ def create_app(
                 mode=payload.mode,
                 model=payload.model,
                 owner_interaction_available=payload.owner_interaction_available,
+                owner_session_id=payload.owner_session_id,
                 max_iterations=payload.max_iterations,
                 max_seconds=payload.max_seconds,
                 max_total_tokens=payload.max_total_tokens,
@@ -13316,6 +13320,23 @@ def create_app(
             await asyncio.to_thread(run_store.revoke_permission_grant, scope)
         except ValueError as exc:
             raise HTTPException(status_code=404, detail="Permission grant not found.") from exc
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.delete(
+        "/permissions/grants/{scope}/sessions/{session_id}",
+        status_code=status.HTTP_204_NO_CONTENT,
+    )
+    async def revoke_session_permission_grant(
+        scope: str, session_id: str, _: None = Depends(authenticate)
+    ) -> Response:
+        try:
+            revoked = await asyncio.to_thread(
+                run_store.revoke_permission_grant, scope, session_id=session_id
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail="Permission grant not found.") from exc
+        if not revoked:
+            raise HTTPException(status_code=404, detail="Permission grant not found.")
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     @app.delete("/v1/runs/{run_id}")

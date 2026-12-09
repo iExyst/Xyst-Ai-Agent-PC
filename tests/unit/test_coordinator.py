@@ -3,12 +3,14 @@ import base64
 import hashlib
 import json
 
+import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from xaa.api.app import create_app
 from xaa.providers.lm_studio import LMStudioProvider
 from xaa.runtime.coordinator import Coordinator
 from xaa.runtime.states import RunState
+from xaa.storage.cli_chat import ChatSessionActiveError, CLIChatStore
 from xaa.storage.runs import RunStore
 from xaa.storage.skills import SkillDraft, SkillStore
 
@@ -414,6 +416,107 @@ async def test_always_web_search_grant_applies_only_to_desktop_runs_and_is_revoc
         assert revoked_record["approved_web_search"] is False
     finally:
         await provider.close()
+
+
+def test_session_web_search_grant_is_bound_to_saved_conversation_and_revocable(
+    workspace_tmp_path,
+):
+    store = RunStore(workspace_tmp_path / "run-session-web-search-grant.sqlite3")
+    now = "2026-01-01T00:00:00+00:00"
+    with store.connection() as connection:
+        for session_id in ("conversation-a", "conversation-b"):
+            connection.execute(
+                "INSERT INTO sessions(id,channel,account_id,title,created_at,updated_at) "
+                "VALUES(?,'cli','local-user',?,?,?)",
+                (session_id, session_id, now, now),
+            )
+            connection.execute(
+                "INSERT INTO cli_chat_config(session_id,model,workspace,mode) "
+                "VALUES(?,'fixture/model',NULL,'observe')",
+                (session_id,),
+            )
+    with pytest.raises(ValueError, match="saved local conversation"):
+        store.create_run(
+            objective="Reject a session that does not belong to the local owner",
+            acceptance_criteria=[],
+            workspace=None,
+            mode="observe",
+            model="fixture/model",
+            owner_interaction_available=True,
+            owner_session_id="unknown-session",
+        )
+    with pytest.raises(ValueError, match="valid interactive desktop run"):
+        store.create_run(
+            objective="Reject a session grant without owner interaction",
+            acceptance_criteria=[],
+            workspace=None,
+            mode="observe",
+            model="fixture/model",
+            owner_interaction_available=False,
+            owner_session_id="conversation-a",
+        )
+    request_run = store.create_run(
+        objective="Ask to save a conversation search permission",
+        acceptance_criteria=[],
+        workspace=None,
+        mode="observe",
+        model="fixture/model",
+        owner_interaction_available=True,
+        owner_session_id="conversation-a",
+    )
+    assert request_run["owner_session_id"] == "conversation-a"
+    with pytest.raises(ChatSessionActiveError):
+        CLIChatStore(store).delete("conversation-a")
+    lease = store.acquire_lease(request_run["id"], "session-approval-test", seconds=180)
+    assert lease is not None
+    store.transition(request_run["id"], RunState.PLANNING, owner=lease)
+    store.transition(request_run["id"], RunState.RUNNING, owner=lease)
+    pending = store.request_run_approval(
+        request_run["id"],
+        lease,
+        call_id="session-approval-call",
+        scope="web.search",
+        action_summary="Search official documentation for this conversation.",
+    )
+    store.respond_run_approval(
+        request_run["id"],
+        request_id=pending["request_id"],
+        execution_generation=pending["execution_generation"],
+        decision="session",
+    )
+    grant = store.permission_grants()[0]
+    assert grant["scope"] == "web.search"
+    assert grant["session_id"] == "conversation-a"
+    reopened = RunStore(store.path)
+    same_session = reopened.create_run(
+        objective="Search in the same conversation",
+        acceptance_criteria=[],
+        workspace=None,
+        mode="observe",
+        model="fixture/model",
+        owner_interaction_available=True,
+        owner_session_id="conversation-a",
+    )
+    same_record = reopened.get_run(same_session["id"])
+    assert same_record is not None
+    assert same_record["approved_web_search_session"] is True
+    assert same_record["approved_web_search"] is True
+    other_session = reopened.create_run(
+        objective="Do not inherit another conversation's permission",
+        acceptance_criteria=[],
+        workspace=None,
+        mode="observe",
+        model="fixture/model",
+        owner_interaction_available=True,
+        owner_session_id="conversation-b",
+    )
+    other_record = reopened.get_run(other_session["id"])
+    assert other_record is not None
+    assert other_record["approved_web_search"] is False
+    assert reopened.get_run(request_run["id"])["approved_web_search_session"] is True
+    assert reopened.revoke_permission_grant("web.search", session_id="conversation-a") is True
+    assert reopened.permission_grants() == []
+    assert reopened.get_run(same_session["id"])["approved_web_search"] is False
 
 
 class EditingProvider(ScriptedProvider):

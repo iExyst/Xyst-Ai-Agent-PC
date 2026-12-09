@@ -2067,6 +2067,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/permissions/grants/{scope}/sessions/{session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Revoke Session Permission Grant */
+        delete: operations["revoke_session_permission_grant_permissions_grants__scope__sessions__session_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/providers": {
         parameters: {
             query?: never;
@@ -4569,6 +4586,8 @@ export interface components {
              * @default false
              */
             owner_interaction_available: boolean;
+            /** Owner Session Id */
+            owner_session_id?: string | null;
             /**
              * Pre Inference Token Reservations
              * @description Require exact prompt counting and a durable token hold before each inference.
@@ -4993,7 +5012,7 @@ export interface components {
              * Decision
              * @enum {string}
              */
-            decision: "once" | "always" | "deny";
+            decision: "once" | "session" | "always" | "deny";
             /** Execution Generation */
             execution_generation: number;
             /** Request Id */
@@ -5011,7 +5030,7 @@ export interface components {
              * Decision
              * @enum {string}
              */
-            decision: "once" | "always" | "deny";
+            decision: "once" | "session" | "always" | "deny";
             /**
              * Object
              * @default hermes.run.approval_response
@@ -6001,6 +6020,8 @@ export interface components {
              * @constant
              */
             scope: "web.search";
+            /** Session Id */
+            session_id?: string | null;
         };
         /** PinnedHermesJobCreateRequest */
         PinnedHermesJobCreateRequest: {
@@ -6656,6 +6677,11 @@ export interface components {
              * @default false
              */
             approved_web_search_persisted: boolean;
+            /**
+             * Approved Web Search Session
+             * @default false
+             */
+            approved_web_search_session: boolean;
             command_grant?: components["schemas"]["CommandGrant"] | null;
             /**
              * Created At
@@ -6676,6 +6702,8 @@ export interface components {
             model: string | null;
             /** Objective */
             objective: string;
+            /** Owner Session Id */
+            owner_session_id?: string | null;
             /** Pending Controls */
             pending_controls?: (components["schemas"]["PendingRunClarification"] | components["schemas"]["PendingRunApproval"])[];
             procedure_trial?: components["schemas"]["SkillTrialRecord"] | null;
@@ -12379,6 +12407,36 @@ export interface operations {
             header?: never;
             path: {
                 scope: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_session_permission_grant_permissions_grants__scope__sessions__session_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scope: string;
+                session_id: string;
             };
             cookie?: never;
         };

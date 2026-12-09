@@ -41,9 +41,9 @@ test('answer a durable clarification from the active run panel',async({page})=>{
   await expect(page.getByText('NEEDS YOUR INPUT',{exact:true})).toHaveCount(0);
 });
 
-test('save an always-allow web search approval from the active run panel',async({page})=>{
+test('save a conversation-scoped web search approval from the active run panel',async({page})=>{
   const control={request_id:'approval-1',kind:'approval',scope:'web.search',action_summary:'Find official product documentation.',execution_generation:2};
-  const run={id:'approval-run',objective:'Find current documentation',state:'waiting_for_approval',acceptance_criteria:[],revision:2,model:'fixture/model',workspace:'C:\\fixture',pending_controls:[control]};
+  const run={id:'approval-run',objective:'Find current documentation',state:'waiting_for_approval',acceptance_criteria:[],revision:2,model:'fixture/model',workspace:'C:\\fixture',owner_session_id:'conversation-a',pending_controls:[control]};
   let sentDecision:Record<string,unknown>|undefined;
   await page.route('http://127.0.0.1:8765/**',async route=>{
     const request=route.request();
@@ -75,9 +75,9 @@ test('save an always-allow web search approval from the active run panel',async(
   await page.getByRole('button',{name:'Start objective'}).click();
   const approval=page.getByRole('region',{name:'Allow web search?'});
   await expect(approval).toContainText('Search queries will be sent to your configured web search provider.');
-  await expect(approval).toContainText('future desktop runs in this profile until you revoke it');
-  await approval.getByRole('button',{name:'Always allow',exact:true}).click();
-  await expect.poll(()=>sentDecision).toEqual({request_id:'approval-1',execution_generation:2,decision:'always'});
+  await expect(approval).toContainText('Profile grants apply to desktop runs until revoked');
+  await approval.getByRole('button',{name:'Always allow in this conversation',exact:true}).click();
+  await expect.poll(()=>sentDecision).toEqual({request_id:'approval-1',execution_generation:2,decision:'session'});
   await expect(page.getByRole('heading',{name:'Active run queued'})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Allow web search?'})).toHaveCount(0);
 });

@@ -2156,3 +2156,46 @@ def test_schema_sixty_four_migration_adds_git_branch_without_losing_sessions(wor
         assert tuple(migrated_chat) == ("legacy-branch-session", "local/model", None)
         assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_schema_sixty_six_migration_scopes_existing_permission_grants(workspace_tmp_path):
+    database = workspace_tmp_path / "schema-66-permission-grants.sqlite3"
+    store = RunStore(database)
+    with store.connection() as connection:
+        connection.execute("DROP INDEX permission_grants_one_active_profile_scope")
+        connection.execute("DROP INDEX permission_grants_one_active_session_scope")
+        connection.execute("DROP TABLE permission_grants")
+        connection.execute(
+            "CREATE TABLE permission_grants ("
+            "id TEXT PRIMARY KEY, scope TEXT NOT NULL CHECK(scope IN ('web.search')), "
+            "granted_at TEXT NOT NULL, granted_by TEXT NOT NULL CHECK(granted_by='local_user'), "
+            "source_run_id TEXT NOT NULL, source_request_id TEXT NOT NULL, revoked_at TEXT)"
+        )
+        connection.execute(
+            "CREATE UNIQUE INDEX permission_grants_one_active_scope ON permission_grants(scope) "
+            "WHERE revoked_at IS NULL"
+        )
+        connection.execute(
+            "INSERT INTO permission_grants "
+            "VALUES('legacy-grant','web.search',?,'local_user','legacy-run','legacy-request',NULL)",
+            (utc_now(),),
+        )
+        connection.execute("PRAGMA user_version=66")
+
+    migrated = RunStore(database)
+    with migrated.connection() as connection:
+        columns = {row[1] for row in connection.execute("PRAGMA table_info(permission_grants)")}
+        assert "session_id" in columns
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == DATABASE_SCHEMA_VERSION
+        grant = connection.execute(
+            "SELECT id,scope,session_id FROM permission_grants WHERE id='legacy-grant'"
+        ).fetchone()
+        assert tuple(grant) == ("legacy-grant", "web.search", None)
+        session_indexes = {
+            row[1] for row in connection.execute("PRAGMA index_list(permission_grants)")
+        }
+        assert "permission_grants_one_active_profile_scope" in session_indexes
+        assert "permission_grants_one_active_session_scope" in session_indexes
+        assert "permission_grants_one_active_scope" not in session_indexes
+        assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
