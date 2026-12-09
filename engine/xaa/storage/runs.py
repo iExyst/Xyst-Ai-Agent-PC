@@ -3429,6 +3429,39 @@ class RunStore:
             ).fetchall()
         return [{**dict(row), "payload": json.loads(row["payload"])} for row in rows]
 
+    def active_run_seconds(self, run_id: str) -> float:
+        """Count coordinator-owned time only; owner clarification and manual pauses are free."""
+        active_states = {
+            RunState.PLANNING.value,
+            RunState.RUNNING.value,
+            RunState.VERIFYING.value,
+        }
+        elapsed = 0.0
+        active_since: datetime | None = None
+        for event in self.list_events(run_id):
+            if event["event_type"] != "run.state_changed":
+                continue
+            payload_value: Any = event.get("payload")
+            if not isinstance(payload_value, dict):
+                continue
+            payload = cast(dict[str, Any], payload_value)
+            source = payload.get("from")
+            destination = payload.get("to")
+            if not isinstance(source, str) or not isinstance(destination, str):
+                continue
+            try:
+                changed_at = datetime.fromisoformat(str(event["created_at"]))
+            except (KeyError, TypeError, ValueError):
+                continue
+            if source in active_states and destination not in active_states and active_since:
+                elapsed += max(0.0, (changed_at - active_since).total_seconds())
+                active_since = None
+            elif source not in active_states and destination in active_states:
+                active_since = changed_at
+        if active_since is not None:
+            elapsed += max(0.0, (datetime.now(UTC) - active_since).total_seconds())
+        return elapsed
+
     def public_events(self, run_id: str, after_sequence: int = 0) -> list[dict[str, Any]]:
         return [public_run_event(event) for event in self.list_events(run_id, after_sequence)]
 
@@ -3672,6 +3705,227 @@ class RunStore:
                 {"call_id": call_id, "tool": tool, "internal": internal or self.internal_tools},
             )
             return True
+
+    def request_run_clarification(
+        self,
+        run_id: str,
+        token: str,
+        *,
+        call_id: str,
+        question: str,
+        choices: list[str],
+    ) -> dict[str, Any]:
+        """Atomically pause a run at an owner clarification request."""
+        if not call_id or not question.strip() or len(question) > 4000:
+            raise ValueError("Clarification requires a tool call ID and a bounded question.")
+        if len(choices) not in {0, 2, 3, 4, 5, 6, 7, 8} or any(
+            not choice.strip() or len(choice) > 128 for choice in choices
+        ):
+            raise ValueError("Clarification choices must be non-empty and bounded.")
+        encoded_arguments = json.dumps(
+            {"question": question, "choices": choices}, sort_keys=True, ensure_ascii=False
+        )
+        request_id = str(uuid.uuid4())
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            self.require_lease(connection, run_id, token)
+            row = connection.execute(
+                "SELECT state,revision FROM runs WHERE id=?", (run_id,)
+            ).fetchone()
+            if row is None:
+                raise KeyError(run_id)
+            source = RunState(row["state"])
+            if source not in {RunState.PLANNING, RunState.RUNNING, RunState.VERIFYING}:
+                raise InvalidTransition("Run is not active for clarification.")
+            if connection.execute(
+                "SELECT 1 FROM tool_calls WHERE run_id=? AND provider_call_id=?",
+                (run_id, call_id),
+            ).fetchone():
+                raise ValueError("Clarification tool call ID was already used.")
+            now = utc_now()
+            connection.execute(
+                "INSERT INTO tool_calls (id,task_id,run_id,tool_name,tool_version,arguments,idempotency_key,state,result,error,created_at,updated_at,provider_call_id) "
+                "VALUES (?,?,?,?,?,?,?,'intended',NULL,NULL,?,?,?)",
+                (
+                    str(uuid.uuid4()),
+                    f"{run_id}:{self.task_scope.task_id}" if self.task_scope else None,
+                    run_id,
+                    "run.request_clarification",
+                    "1",
+                    encoded_arguments,
+                    call_id,
+                    now,
+                    now,
+                    call_id,
+                ),
+            )
+            self.record_event(
+                connection,
+                run_id,
+                "tool.intended",
+                {"call_id": call_id, "tool": "run.request_clarification", "internal": False},
+            )
+            next_revision = int(row["revision"]) + 1
+            connection.execute(
+                "UPDATE runs SET state=?,lease_owner=NULL,lease_expires_at=NULL,updated_at=?,revision=? "
+                "WHERE id=? AND state=?",
+                (
+                    RunState.WAITING_FOR_APPROVAL.value,
+                    now,
+                    next_revision,
+                    run_id,
+                    source.value,
+                ),
+            )
+            self.record_event(
+                connection,
+                run_id,
+                "run.state_changed",
+                {
+                    "from": source.value,
+                    "to": RunState.WAITING_FOR_APPROVAL.value,
+                    "reason": "clarification_requested",
+                },
+            )
+            self.record_event(
+                connection,
+                run_id,
+                "run.clarification_requested",
+                {
+                    "request_id": request_id,
+                    "call_id": call_id,
+                    "question": question,
+                    "choices": choices,
+                    "execution_generation": next_revision,
+                },
+            )
+            self.record_event(connection, run_id, "run.lease_released", {"owner": token})
+            self._stop_specialists(connection, run_id, "parent_waiting_for_approval")
+            connection.execute(
+                "UPDATE docker_sessions SET state='stopping',updated_at=? WHERE run_id=? "
+                "AND state NOT IN ('closed','unknown','stopping')",
+                (now, run_id),
+            )
+        return {
+            "request_id": request_id,
+            "call_id": call_id,
+            "question": question,
+            "choices": choices,
+            "execution_generation": next_revision,
+        }
+
+    def pending_run_clarification(self, run_id: str) -> dict[str, Any] | None:
+        """Return the newest unanswered clarification request for a run."""
+        with self._connection() as connection:
+            request = connection.execute(
+                "SELECT payload FROM run_events WHERE run_id=? AND event_type='run.clarification_requested' "
+                "ORDER BY sequence DESC LIMIT 1",
+                (run_id,),
+            ).fetchone()
+            if request is None:
+                return None
+            payload = json.loads(request["payload"])
+            responded = connection.execute(
+                "SELECT 1 FROM run_events WHERE run_id=? AND event_type='run.clarification_responded' "
+                "AND json_extract(payload,'$.request_id')=? LIMIT 1",
+                (run_id, payload.get("request_id")),
+            ).fetchone()
+            if responded is not None:
+                return None
+            run = connection.execute(
+                "SELECT state,revision FROM runs WHERE id=?", (run_id,)
+            ).fetchone()
+        if run is None or run["state"] != RunState.WAITING_FOR_APPROVAL.value:
+            return None
+        return {
+            "request_id": payload["request_id"],
+            "kind": "clarification",
+            "question": payload["question"],
+            "choices": payload.get("choices", []),
+            "execution_generation": int(payload["execution_generation"]),
+        }
+
+    def respond_run_clarification(
+        self,
+        run_id: str,
+        *,
+        request_id: str,
+        execution_generation: int,
+        answer: str,
+    ) -> dict[str, Any]:
+        """Persist one owner answer and atomically queue the paused run for recovery."""
+        answer = answer.strip()
+        if not request_id or len(request_id) > 128 or not answer or len(answer) > 10_000:
+            raise ValueError("Clarification response is missing or exceeds its limit.")
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            run = connection.execute(
+                "SELECT state,revision FROM runs WHERE id=?", (run_id,)
+            ).fetchone()
+            if run is None:
+                raise KeyError(run_id)
+            if run["state"] != RunState.WAITING_FOR_APPROVAL.value:
+                raise InvalidTransition("Run is not waiting for clarification.")
+            request_row = connection.execute(
+                "SELECT payload FROM run_events WHERE run_id=? AND event_type='run.clarification_requested' "
+                "ORDER BY sequence DESC LIMIT 1",
+                (run_id,),
+            ).fetchone()
+            if request_row is None:
+                raise InvalidTransition("Run has no pending clarification request.")
+            request = json.loads(request_row["payload"])
+            if request.get("request_id") != request_id:
+                raise InvalidTransition("Clarification request is no longer pending.")
+            if request.get("execution_generation") != execution_generation:
+                raise InvalidTransition("Clarification response belongs to a stale run generation.")
+            choices = request.get("choices", [])
+            if choices and answer.casefold() not in {str(choice).casefold() for choice in choices}:
+                raise ValueError("Answer must match one of the offered clarification choices.")
+            if connection.execute(
+                "SELECT 1 FROM run_events WHERE run_id=? AND event_type='run.clarification_responded' "
+                "AND json_extract(payload,'$.request_id')=? LIMIT 1",
+                (run_id, request_id),
+            ).fetchone():
+                raise InvalidTransition("Clarification request has already been answered.")
+            call_id = str(request["call_id"])
+            result = {"status": "answered", "answer": answer}
+            changed = connection.execute(
+                "UPDATE tool_calls SET state='completed',result=?,updated_at=? "
+                "WHERE run_id=? AND provider_call_id=? AND tool_name='run.request_clarification' AND state='intended'",
+                (json.dumps(result, ensure_ascii=False), utc_now(), run_id, call_id),
+            ).rowcount
+            if changed != 1:
+                raise InvalidTransition("Clarification tool call is missing or already resolved.")
+            self.record_event(
+                connection, run_id, "tool.completed", {"call_id": call_id, "internal": False}
+            )
+            self.record_event(
+                connection,
+                run_id,
+                "run.clarification_responded",
+                {"request_id": request_id, "call_id": call_id},
+            )
+            now = utc_now()
+            changed = connection.execute(
+                "UPDATE runs SET state='queued',updated_at=?,revision=revision+1 "
+                "WHERE id=? AND state='waiting_for_approval' AND revision=?",
+                (now, run_id, run["revision"]),
+            ).rowcount
+            if changed != 1:
+                raise InvalidTransition("Run changed while applying clarification response.")
+            self.record_event(
+                connection,
+                run_id,
+                "run.state_changed",
+                {
+                    "from": RunState.WAITING_FOR_APPROVAL.value,
+                    "to": RunState.QUEUED.value,
+                    "reason": "clarification_answered",
+                },
+            )
+        record = self.get_run(run_id)
+        assert record is not None
+        return record
 
     def record_tool_result(
         self,

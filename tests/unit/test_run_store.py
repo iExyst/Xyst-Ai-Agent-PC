@@ -43,6 +43,45 @@ def test_run_start_time_uses_first_planning_event_not_queue_creation(workspace_t
     assert continued["started_at"] == planning_event["created_at"]
 
 
+def test_active_run_time_excludes_owner_clarification_wait(workspace_tmp_path) -> None:
+    store = RunStore(workspace_tmp_path / "active-run-time.sqlite3")
+    run = store.create_run(
+        objective="Wait for an owner answer without spending the run budget",
+        acceptance_criteria=[],
+        workspace=None,
+        mode="observe",
+        model="fixture/model",
+    )
+    store.transition(run["id"], RunState.PLANNING)
+    store.transition(run["id"], RunState.RUNNING)
+    store.transition(run["id"], RunState.WAITING_FOR_APPROVAL)
+    store.transition(run["id"], RunState.QUEUED)
+    store.transition(run["id"], RunState.PLANNING)
+
+    start = datetime.now(UTC) - timedelta(hours=2, seconds=20)
+    active_timestamps = [
+        start,
+        start + timedelta(seconds=10),
+        start + timedelta(seconds=20),
+        start + timedelta(hours=2),
+        start + timedelta(hours=2, seconds=10),
+    ]
+    with store.connection() as connection:
+        rows = connection.execute(
+            "SELECT sequence FROM run_events WHERE run_id=? AND event_type='run.state_changed' "
+            "ORDER BY sequence",
+            (run["id"],),
+        ).fetchall()
+        assert len(rows) == len(active_timestamps)
+        for row, changed_at in zip(rows, active_timestamps, strict=True):
+            connection.execute(
+                "UPDATE run_events SET created_at=? WHERE run_id=? AND sequence=?",
+                (changed_at.isoformat(), run["id"], row["sequence"]),
+            )
+
+    assert 20 <= store.active_run_seconds(run["id"]) < 120
+
+
 def test_run_state_and_events_survive_store_reopen(workspace_tmp_path) -> None:
     database = workspace_tmp_path / "runs.sqlite3"
     store = RunStore(database)

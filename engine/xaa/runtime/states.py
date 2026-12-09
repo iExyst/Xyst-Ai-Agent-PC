@@ -52,7 +52,7 @@ ALLOWED_TRANSITIONS: dict[RunState, frozenset[RunState]] = {
         }
     ),
     RunState.WAITING_FOR_APPROVAL: frozenset(
-        {RunState.RUNNING, RunState.PAUSED, RunState.CANCELLED}
+        {RunState.QUEUED, RunState.RUNNING, RunState.PAUSED, RunState.CANCELLED}
     ),
     RunState.PAUSED: frozenset({RunState.QUEUED, RunState.CANCELLED}),
     RunState.BLOCKED: frozenset({RunState.QUEUED, RunState.CANCELLED}),

@@ -3085,6 +3085,73 @@
         "title": "HermesJobRunRequest",
         "type": "object"
       },
+      "HermesRunClarifyRequest": {
+        "additionalProperties": false,
+        "description": "Owner response for one durable clarification request.",
+        "properties": {
+          "answer": {
+            "maxLength": 10000,
+            "minLength": 1,
+            "title": "Answer",
+            "type": "string"
+          },
+          "execution_generation": {
+            "minimum": 1.0,
+            "title": "Execution Generation",
+            "type": "integer"
+          },
+          "request_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "execution_generation",
+          "answer"
+        ],
+        "title": "HermesRunClarifyRequest",
+        "type": "object"
+      },
+      "HermesRunClarifyResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "accepted": {
+            "const": true,
+            "default": true,
+            "title": "Accepted",
+            "type": "boolean"
+          },
+          "object": {
+            "const": "hermes.run.clarification_response",
+            "default": "hermes.run.clarification_response",
+            "title": "Object",
+            "type": "string"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "status": {
+            "const": "queued",
+            "default": "queued",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "request_id"
+        ],
+        "title": "HermesRunClarifyResponse",
+        "type": "object"
+      },
       "HermesRunStatusResponse": {
         "additionalProperties": false,
         "properties": {
@@ -3130,6 +3197,14 @@
               }
             ],
             "title": "Output"
+          },
+          "pending_controls": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Pending Controls",
+            "type": "array"
           },
           "pending_steer": {
             "anyOf": [
@@ -25659,6 +25734,66 @@
           }
         ],
         "summary": "Get Compat Run"
+      }
+    },
+    "/v1/runs/{run_id}/clarify": {
+      "post": {
+        "operationId": "clarify_compat_run_v1_runs__run_id__clarify_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HermesRunClarifyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HermesRunClarifyResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Run not found."
+          },
+          "409": {
+            "description": "Clarification request is not pending or is stale."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Clarify Compat Run"
       }
     },
     "/v1/runs/{run_id}/events": {

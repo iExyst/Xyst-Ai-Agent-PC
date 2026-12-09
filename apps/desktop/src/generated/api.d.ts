@@ -3761,6 +3761,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/runs/{run_id}/clarify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Clarify Compat Run */
+        post: operations["clarify_compat_run_v1_runs__run_id__clarify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/runs/{run_id}/events": {
         parameters: {
             query?: never;
@@ -4911,6 +4928,43 @@ export interface components {
             /** Prompt */
             prompt?: string | null;
         };
+        /**
+         * HermesRunClarifyRequest
+         * @description Owner response for one durable clarification request.
+         */
+        HermesRunClarifyRequest: {
+            /** Answer */
+            answer: string;
+            /** Execution Generation */
+            execution_generation: number;
+            /** Request Id */
+            request_id: string;
+        };
+        /** HermesRunClarifyResponse */
+        HermesRunClarifyResponse: {
+            /**
+             * Accepted
+             * @default true
+             * @constant
+             */
+            accepted: true;
+            /**
+             * Object
+             * @default hermes.run.clarification_response
+             * @constant
+             */
+            object: "hermes.run.clarification_response";
+            /** Request Id */
+            request_id: string;
+            /** Run Id */
+            run_id: string;
+            /**
+             * Status
+             * @default queued
+             * @constant
+             */
+            status: "queued";
+        };
         /** HermesRunStatusResponse */
         HermesRunStatusResponse: {
             /** Created At */
@@ -4927,6 +4981,10 @@ export interface components {
             object: "hermes.run";
             /** Output */
             output?: string | null;
+            /** Pending Controls */
+            pending_controls?: {
+                [key: string]: unknown;
+            }[];
             /** Pending Steer */
             pending_steer?: string | null;
             /** Run Id */
@@ -16380,6 +16438,55 @@ export interface operations {
                         [key: string]: unknown;
                     };
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clarify_compat_run_v1_runs__run_id__clarify_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HermesRunClarifyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HermesRunClarifyResponse"];
+                };
+            };
+            /** @description Run not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Clarification request is not pending or is stale. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

@@ -1449,6 +1449,48 @@ class Coordinator:
     ) -> bool:
         if len(calls) > 8:
             raise ValueError("Model exceeded the per-turn tool-call limit.")
+        clarification_calls = [
+            call
+            for call in calls
+            if call.get("function", {}).get("name") == "request_clarification"
+        ]
+        if clarification_calls:
+            if len(calls) != 1:
+                raise ValueError("A clarification request must be the only call in its tool batch.")
+            call = clarification_calls[0]
+            raw_arguments_value: Any = json.loads(call["function"]["arguments"])
+            if not isinstance(raw_arguments_value, dict):
+                raise ValueError("Clarification arguments must be an object.")
+            raw_arguments = cast(dict[str, Any], raw_arguments_value)
+            if set(raw_arguments) - {"question", "choices"}:
+                raise ValueError("Clarification arguments must contain only question and choices.")
+            question_value = raw_arguments.get("question")
+            choices_value = raw_arguments.get("choices", [])
+            if (
+                not isinstance(question_value, str)
+                or not question_value.strip()
+                or len(question_value) > 4000
+                or not isinstance(choices_value, list)
+            ):
+                raise ValueError("Clarification question or choices are invalid.")
+            choices_raw = cast(list[Any], choices_value)
+            if len(choices_raw) not in {0, 2, 3, 4, 5, 6, 7, 8}:
+                raise ValueError("Clarification question or choices are invalid.")
+            normalized_choices: list[str] = []
+            for choice in choices_raw:
+                if not isinstance(choice, str) or not choice.strip() or len(choice) > 128:
+                    raise ValueError("Clarification question or choices are invalid.")
+                normalized_choices.append(choice.strip())
+            if len({choice.casefold() for choice in normalized_choices}) != len(normalized_choices):
+                raise ValueError("Clarification choices must be unique.")
+            self.store.request_run_clarification(
+                run_id,
+                token,
+                call_id=call["id"],
+                question=question_value.strip(),
+                choices=normalized_choices,
+            )
+            return False
         if self._has_malformed_plan_batch(calls):
             self.store.check_token_budget(run_id, token, before_inference=False)
             results = self._reject_plan_tool_batch(run_id, token, iteration, calls)
@@ -2217,6 +2259,27 @@ class Coordinator:
         )
         remaining_seconds = TaskStore(self.store).remaining_run_seconds(run_id)
         tools: list[dict[str, Any]] = [
+            {
+                "type": "function",
+                "function": {
+                    "name": "request_clarification",
+                    "description": "Ask the owner one necessary question when the objective cannot be completed safely or correctly from available information. This pauses the run until the owner responds. Do not use it for information you can discover with authorized tools, and do not batch it with other tools.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "question": {"type": "string", "minLength": 1, "maxLength": 4000},
+                            "choices": {
+                                "type": "array",
+                                "items": {"type": "string", "minLength": 1, "maxLength": 128},
+                                "minItems": 2,
+                                "maxItems": 8,
+                            },
+                        },
+                        "required": ["question"],
+                        "additionalProperties": False,
+                    },
+                },
+            },
             {
                 "type": "function",
                 "function": {
@@ -3064,15 +3127,7 @@ class Coordinator:
                 "Execution requires a queued run with a selected model or a saved command to reconcile."
             )
         max_iterations = min(max_iterations or 100, run["limits"]["max_iterations"])
-        starts = [
-            event["created_at"]
-            for event in self.store.list_events(run_id)
-            if event["event_type"] == "run.state_changed"
-            and event["payload"].get("to") == "planning"
-        ]
-        elapsed = (
-            (datetime.now(UTC) - datetime.fromisoformat(starts[0])).total_seconds() if starts else 0
-        )
+        elapsed = self.store.active_run_seconds(run_id)
         deadline = time.monotonic() + max(0, run["limits"]["max_seconds"] - elapsed)
         token = self.store.acquire_lease(run_id, str(uuid4()), seconds=180)
         if token is None:

@@ -2979,6 +2979,95 @@ def test_v1_run_steering_is_authenticated_bounded_and_active_only(workspace_tmp_
     assert store.conversation_messages(run_id) == [steering_message]
 
 
+def test_v1_run_clarification_exposes_pending_control_and_queues_owner_answer(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-run-clarification.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    run = store.create_run(
+        objective="Wait for owner clarification",
+        acceptance_criteria=[],
+        workspace=None,
+        mode="observe",
+        model=None,
+    )
+    run_id = str(run["id"])
+    lease = store.acquire_lease(run_id, "clarification-test", seconds=180)
+    assert lease is not None
+    store.transition(run_id, RunState.PLANNING, owner=lease)
+    store.transition(run_id, RunState.RUNNING, owner=lease)
+    request = store.request_run_clarification(
+        run_id,
+        lease,
+        call_id="clarification-call-1",
+        question="Choose an output format.",
+        choices=["Markdown", "Plain text"],
+    )
+
+    with TestClient(app) as client:
+        assert (
+            client.post(
+                f"/v1/runs/{run_id}/clarify",
+                json={
+                    "request_id": request["request_id"],
+                    "execution_generation": request["execution_generation"],
+                    "answer": "Markdown",
+                },
+            ).status_code
+            == 401
+        )
+        status_response = client.get(f"/v1/runs/{run_id}", headers=HEADERS)
+        assert status_response.status_code == 200
+        assert status_response.json()["pending_controls"] == [
+            {
+                "request_id": request["request_id"],
+                "kind": "clarification",
+                "question": "Choose an output format.",
+                "choices": ["Markdown", "Plain text"],
+                "execution_generation": request["execution_generation"],
+            }
+        ]
+        stale = client.post(
+            f"/v1/runs/{run_id}/clarify",
+            headers=HEADERS,
+            json={
+                "request_id": request["request_id"],
+                "execution_generation": request["execution_generation"] + 1,
+                "answer": "Markdown",
+            },
+        )
+        assert stale.status_code == 409
+        refused = client.post(
+            f"/v1/runs/{run_id}/clarify",
+            headers=HEADERS,
+            json={
+                "request_id": request["request_id"],
+                "execution_generation": request["execution_generation"],
+                "answer": "HTML",
+            },
+        )
+        assert refused.status_code == 409
+        response = client.post(
+            f"/v1/runs/{run_id}/clarify",
+            headers=HEADERS,
+            json={
+                "request_id": request["request_id"],
+                "execution_generation": request["execution_generation"],
+                "answer": "Markdown",
+            },
+        )
+        assert response.status_code == 200, response.text
+        assert response.json() == {
+            "object": "hermes.run.clarification_response",
+            "run_id": run_id,
+            "request_id": request["request_id"],
+            "accepted": True,
+            "status": "queued",
+        }
+        assert store.get_run(run_id)["state"] == RunState.QUEUED.value
+        assert store.pending_run_clarification(run_id) is None
+
+
 def test_v1_terminal_run_status_returns_unconsumed_steering(workspace_tmp_path: Path) -> None:
     store = RunStore(workspace_tmp_path / "api-server-pending-steering.sqlite3")
     app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)

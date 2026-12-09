@@ -413,6 +413,23 @@ class HermesRunSteerRequest(BaseModel):
         return selected.strip()
 
 
+class HermesRunClarifyRequest(BaseModel):
+    """Owner response for one durable clarification request."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    request_id: StrictStr = Field(min_length=1, max_length=128)
+    execution_generation: StrictInt = Field(ge=1)
+    answer: StrictStr = Field(min_length=1, max_length=10_000)
+
+    @field_validator("answer")
+    @classmethod
+    def validate_answer(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Clarification answer must contain text.")
+        return value.strip()
+
+
 class HermesSessionCreateRequest(BaseModel):
     """Supported empty-session subset of Hermes session creation."""
 
@@ -683,6 +700,9 @@ class HermesRunStatusResponse(BaseModel):
     usage: dict[str, int] = Field(default_factory=dict)
     error: str | None = None
     pending_steer: str | None = None
+    pending_controls: list[dict[str, Any]] = Field(
+        default_factory=lambda: cast(list[dict[str, Any]], [])
+    )
 
 
 class HermesRunSteerResponse(BaseModel):
@@ -691,6 +711,16 @@ class HermesRunSteerResponse(BaseModel):
     object: Literal["hermes.run.steer"] = "hermes.run.steer"
     run_id: str
     accepted: Literal[True] = True
+
+
+class HermesRunClarifyResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    object: Literal["hermes.run.clarification_response"] = "hermes.run.clarification_response"
+    run_id: str
+    request_id: str
+    accepted: Literal[True] = True
+    status: Literal["queued"] = "queued"
 
 
 class HermesSessionChatSubmitResponse(BaseModel):
@@ -12345,6 +12375,7 @@ def create_app(
                 "native_run_submission": True,
                 "native_run_submission_text_only": True,
                 "native_run_approval": False,
+                "native_run_clarification": True,
                 "native_run_steering": True,
                 "native_sessions": True,
                 "native_session_list": True,
@@ -12401,6 +12432,9 @@ def create_app(
                 "run_status": ApiCapabilityEndpoint(method="GET", path="/v1/runs/{run_id}"),
                 "run_cancel": ApiCapabilityEndpoint(method="DELETE", path="/v1/runs/{run_id}"),
                 "run_steer": ApiCapabilityEndpoint(method="POST", path="/v1/runs/{run_id}/steer"),
+                "run_clarify": ApiCapabilityEndpoint(
+                    method="POST", path="/v1/runs/{run_id}/clarify"
+                ),
                 "run_stop": ApiCapabilityEndpoint(method="POST", path="/v1/runs/{run_id}/stop"),
                 "run_events": ApiCapabilityEndpoint(method="GET", path="/v1/runs/{run_id}/events"),
                 "run_create": ApiCapabilityEndpoint(method="POST", path="/v1/runs"),
@@ -13118,6 +13152,9 @@ def create_app(
             pending_steer = run_store.pending_run_steer_text(run_id)
             if pending_steer is not None:
                 response["pending_steer"] = pending_steer
+        pending_clarification = run_store.pending_run_clarification(run_id)
+        if pending_clarification is not None:
+            response["pending_controls"] = [pending_clarification]
         if record["state"] == RunState.FAILED.value:
             reason: str | None = None
             events: list[dict[str, Any]] = run_store.list_events(run_id)
@@ -13163,6 +13200,42 @@ def create_app(
                 openai_error(str(exc), "run_not_accepting_steer", run_id=run_id), 409
             )
         return HermesRunSteerResponse(run_id=run_id, accepted=True)
+
+    @app.post(
+        "/v1/runs/{run_id}/clarify",
+        response_model=HermesRunClarifyResponse,
+        responses={
+            404: {"description": "Run not found."},
+            409: {"description": "Clarification request is not pending or is stale."},
+        },
+    )
+    async def clarify_compat_run(
+        run_id: str,
+        payload: HermesRunClarifyRequest,
+        _: None = Depends(authenticate),
+    ) -> HermesRunClarifyResponse | Response:
+        try:
+            record = await asyncio.to_thread(
+                run_store.respond_run_clarification,
+                run_id,
+                request_id=payload.request_id,
+                execution_generation=payload.execution_generation,
+                answer=payload.answer,
+            )
+        except KeyError:
+            return JSONResponse(openai_error("Run not found.", "run_not_found", run_id=run_id), 404)
+        except ValueError as exc:
+            return JSONResponse(
+                openai_error(str(exc), "clarification_not_pending", run_id=run_id), 409
+            )
+        if record["model"]:
+            supervisor.submit(run_id)
+        return HermesRunClarifyResponse(
+            run_id=run_id,
+            request_id=payload.request_id,
+            accepted=True,
+            status=cast(Literal["queued"], record["state"]),
+        )
 
     @app.delete("/v1/runs/{run_id}")
     async def cancel_compat_run(run_id: str, _: None = Depends(authenticate)) -> dict[str, Any]:

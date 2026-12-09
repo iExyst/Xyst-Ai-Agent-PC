@@ -81,6 +81,89 @@ class ScriptedProvider(LMStudioProvider):
         return {"choices": [{"message": {"role": "assistant", "content": "Candidate result"}}]}
 
 
+class ClarificationProvider(ScriptedProvider):
+    async def chat(self, *, model, messages, tools=None):
+        if messages[-1]["role"] == "user":
+            assert any(tool["function"]["name"] == "request_clarification" for tool in tools)
+            return {
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "tool_calls": [
+                                {
+                                    "id": "clarify-1",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "request_clarification",
+                                        "arguments": json.dumps(
+                                            {
+                                                "question": "Which output format should I use?",
+                                                "choices": ["Markdown", "Plain text"],
+                                            }
+                                        ),
+                                    },
+                                }
+                            ],
+                        }
+                    }
+                ]
+            }
+        assert messages[-1]["tool_call_id"] == "clarify-1"
+        assert json.loads(messages[-1]["content"]) == {
+            "status": "answered",
+            "answer": "Markdown",
+        }
+        return {"choices": [{"message": {"role": "assistant", "content": "I will use Markdown."}}]}
+
+
+async def test_run_clarification_pauses_durably_and_resumes_from_owner_answer(
+    workspace_tmp_path,
+):
+    store = RunStore(workspace_tmp_path / "run-clarification.sqlite3")
+    run = store.create_run(
+        objective="Prepare the requested output",
+        acceptance_criteria=[],
+        workspace=None,
+        mode="observe",
+        model="fixture/model",
+    )
+    provider = ClarificationProvider()
+    try:
+        await Coordinator(store, provider).execute(run["id"])
+        waiting = store.get_run(run["id"])
+        assert waiting["state"] == RunState.WAITING_FOR_APPROVAL.value
+        pending = store.pending_run_clarification(run["id"])
+        assert pending is not None
+        assert pending["question"] == "Which output format should I use?"
+        assert pending["choices"] == ["Markdown", "Plain text"]
+        assert waiting["lease_owner"] is None
+        assert [call["tool_name"] for call in store.unresolved_tool_calls(run["id"])] == [
+            "run.request_clarification"
+        ]
+
+        queued = store.respond_run_clarification(
+            run["id"],
+            request_id=pending["request_id"],
+            execution_generation=pending["execution_generation"],
+            answer="Markdown",
+        )
+        assert queued["state"] == RunState.QUEUED.value
+        assert store.pending_run_clarification(run["id"]) is None
+        assert store.unresolved_tool_calls(run["id"]) == []
+
+        await Coordinator(store, provider).execute(run["id"])
+        completed = store.get_run(run["id"])
+        assert completed["state"] == RunState.VERIFYING.value
+        assert any(
+            event["event_type"] == "model.message"
+            and event["payload"]["message"].get("content") == "I will use Markdown."
+            for event in store.list_events(run["id"])
+        )
+    finally:
+        await provider.close()
+
+
 class EditingProvider(ScriptedProvider):
     async def chat(self, *, model, messages, tools=None):
         if messages[-1]["role"] == "user":
