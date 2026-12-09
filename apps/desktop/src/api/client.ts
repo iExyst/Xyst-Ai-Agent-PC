@@ -11,7 +11,9 @@ function reconnectDelay(milliseconds: number, signal?: AbortSignal): Promise<voi
 }
 
 export type Run = components['schemas']['RunRecord'];
-export type PendingRunClarification = NonNullable<Run['pending_controls']>[number];
+export type PendingRunControl = NonNullable<Run['pending_controls']>[number];
+export type PendingRunClarification = Extract<PendingRunControl, {kind:'clarification'}>;
+export type PendingRunApproval = Extract<PendingRunControl, {kind:'approval'}>;
 export type RunEvent = components['schemas']['RunEvent'];
 export type RunWorkspaceChange = components['schemas']['RunWorkspaceChange'];
 export type RunWorkspaceChangesPage = components['schemas']['RunWorkspaceChangesPage'];
@@ -774,6 +776,14 @@ export class EngineClient {
         execution_generation: request.execution_generation,
         answer,
       }),
+    });
+    return this.getRun(id);
+  }
+
+  async answerApproval(id:string,request:PendingRunApproval,decision:'once'|'deny'):Promise<Run>{
+    await this.#request(`/v1/runs/${encodeURIComponent(id)}/approval`,{
+      method:'POST',
+      body:JSON.stringify({request_id:request.request_id,execution_generation:request.execution_generation,decision}),
     });
     return this.getRun(id);
   }

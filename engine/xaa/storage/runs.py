@@ -2633,6 +2633,16 @@ class RunStore:
             if len(web_grants) == 1
             else False
         )
+        with self._connection() as connection:
+            permission_grants = connection.execute(
+                "SELECT payload FROM run_events WHERE run_id=? AND event_type='run.permission_granted'",
+                (run_id,),
+            ).fetchall()
+        record["approved_web_search"] = record["approved_web_search"] or any(
+            (grant := json.loads(row[0])).get("scope") == "web.search"
+            and grant.get("actor") == "local_user"
+            for row in permission_grants
+        )
         record["approved_browser"] = (
             bool(json.loads(web_grants[0][0]).get("browser", False))
             if len(web_grants) == 1
@@ -3867,6 +3877,276 @@ class RunStore:
             "choices": payload.get("choices", []),
             "execution_generation": int(payload["execution_generation"]),
         }
+
+    def request_run_approval(
+        self,
+        run_id: str,
+        token: str,
+        *,
+        call_id: str,
+        scope: str,
+        action_summary: str,
+    ) -> dict[str, Any]:
+        """Persist a narrowly scoped owner approval and pause the run."""
+        if self.task_scope is not None or not self.owner_interaction_available(run_id):
+            raise PermissionError("This run has no interactive owner available to approve actions.")
+        if scope != "web.search":
+            raise ValueError("Only web.search approval is supported by this run-control slice.")
+        if not call_id or not action_summary.strip() or len(action_summary) > 1000:
+            raise ValueError("Approval requires a tool call ID and a bounded action summary.")
+        encoded_arguments = json.dumps(
+            {"scope": scope, "action_summary": action_summary.strip()},
+            sort_keys=True,
+            ensure_ascii=False,
+        )
+        request_id = str(uuid.uuid4())
+        tool_call_id = str(uuid.uuid4())
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            self.require_lease(connection, run_id, token)
+            row = connection.execute(
+                "SELECT state,revision FROM runs WHERE id=?", (run_id,)
+            ).fetchone()
+            if row is None:
+                raise KeyError(run_id)
+            source = RunState(row["state"])
+            if source not in {RunState.PLANNING, RunState.RUNNING, RunState.VERIFYING}:
+                raise InvalidTransition("Run is not active for approval.")
+            if connection.execute(
+                "SELECT 1 FROM tool_calls WHERE run_id=? AND provider_call_id=?",
+                (run_id, call_id),
+            ).fetchone():
+                raise ValueError("Approval tool call ID was already used.")
+            now = utc_now()
+            connection.execute(
+                "INSERT INTO tool_calls (id,task_id,run_id,tool_name,tool_version,arguments,idempotency_key,state,result,error,created_at,updated_at,provider_call_id) "
+                "VALUES (?,?,?,?,?,?,?,'intended',NULL,NULL,?,?,?)",
+                (
+                    tool_call_id,
+                    f"{run_id}:{self.task_scope.task_id}" if self.task_scope else None,
+                    run_id,
+                    "run.request_approval",
+                    "1",
+                    encoded_arguments,
+                    call_id,
+                    now,
+                    now,
+                    call_id,
+                ),
+            )
+            connection.execute(
+                "INSERT INTO approvals (id,run_id,tool_call_id,requested_scope,action_summary,decision,decided_at,expires_at,created_at) "
+                "VALUES (?,?,?,?,?,NULL,NULL,NULL,?)",
+                (request_id, run_id, tool_call_id, scope, action_summary.strip(), now),
+            )
+            self.record_event(
+                connection,
+                run_id,
+                "tool.intended",
+                {"call_id": call_id, "tool": "run.request_approval", "internal": False},
+            )
+            next_revision = int(row["revision"]) + 1
+            connection.execute(
+                "UPDATE runs SET state=?,lease_owner=NULL,lease_expires_at=NULL,updated_at=?,revision=? "
+                "WHERE id=? AND state=?",
+                (
+                    RunState.WAITING_FOR_APPROVAL.value,
+                    now,
+                    next_revision,
+                    run_id,
+                    source.value,
+                ),
+            )
+            self.record_event(
+                connection,
+                run_id,
+                "run.state_changed",
+                {
+                    "from": source.value,
+                    "to": RunState.WAITING_FOR_APPROVAL.value,
+                    "reason": "approval_requested",
+                },
+            )
+            self.record_event(
+                connection,
+                run_id,
+                "run.approval_requested",
+                {
+                    "request_id": request_id,
+                    "call_id": call_id,
+                    "scope": scope,
+                    "action_summary": action_summary.strip(),
+                    "execution_generation": next_revision,
+                },
+            )
+            self.record_event(connection, run_id, "run.lease_released", {"owner": token})
+            self._stop_specialists(connection, run_id, "parent_waiting_for_approval")
+            connection.execute(
+                "UPDATE docker_sessions SET state='stopping',updated_at=? WHERE run_id=? "
+                "AND state NOT IN ('closed','unknown','stopping')",
+                (now, run_id),
+            )
+        return {
+            "request_id": request_id,
+            "call_id": call_id,
+            "kind": "approval",
+            "scope": scope,
+            "action_summary": action_summary.strip(),
+            "execution_generation": next_revision,
+        }
+
+    def pending_run_approval(self, run_id: str) -> dict[str, Any] | None:
+        """Return the newest unanswered approval request for a run."""
+        with self._connection() as connection:
+            request = connection.execute(
+                "SELECT payload FROM run_events WHERE run_id=? AND event_type='run.approval_requested' "
+                "ORDER BY sequence DESC LIMIT 1",
+                (run_id,),
+            ).fetchone()
+            if request is None:
+                return None
+            payload = json.loads(request["payload"])
+            responded = connection.execute(
+                "SELECT 1 FROM run_events WHERE run_id=? AND event_type='run.approval_responded' "
+                "AND json_extract(payload,'$.request_id')=? LIMIT 1",
+                (run_id, payload.get("request_id")),
+            ).fetchone()
+            run = connection.execute(
+                "SELECT state,revision FROM runs WHERE id=?", (run_id,)
+            ).fetchone()
+        if (
+            responded is not None
+            or run is None
+            or run["state"] != RunState.WAITING_FOR_APPROVAL.value
+            or int(run["revision"]) != int(payload.get("execution_generation", -1))
+        ):
+            return None
+        return {
+            "request_id": payload["request_id"],
+            "kind": "approval",
+            "scope": payload["scope"],
+            "action_summary": payload["action_summary"],
+            "execution_generation": int(payload["execution_generation"]),
+        }
+
+    def run_approval_was_denied(self, run_id: str, scope: str) -> bool:
+        """Prevent a denied scope from prompting the owner again in the same run."""
+        with self._connection() as connection:
+            return (
+                connection.execute(
+                    "SELECT 1 FROM approvals WHERE run_id=? AND requested_scope=? AND decision='deny' LIMIT 1",
+                    (run_id, scope),
+                ).fetchone()
+                is not None
+            )
+
+    def respond_run_approval(
+        self,
+        run_id: str,
+        *,
+        request_id: str,
+        execution_generation: int,
+        decision: str,
+    ) -> dict[str, Any]:
+        """Atomically grant web search for this run or reject the pending request."""
+        if decision not in {"once", "deny"}:
+            raise ValueError("Approval decision must be once or deny.")
+        if not request_id or len(request_id) > 128:
+            raise ValueError("Approval request ID is missing or invalid.")
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            run = connection.execute(
+                "SELECT state,revision FROM runs WHERE id=?", (run_id,)
+            ).fetchone()
+            if run is None:
+                raise KeyError(run_id)
+            if not self.owner_interaction_available(run_id):
+                raise PermissionError(
+                    "This run has no interactive owner available to approve actions."
+                )
+            if run["state"] != RunState.WAITING_FOR_APPROVAL.value:
+                raise InvalidTransition("Run is not waiting for approval.")
+            if int(run["revision"]) != execution_generation:
+                raise InvalidTransition("Approval response belongs to a stale run generation.")
+            request_row = connection.execute(
+                "SELECT payload FROM run_events WHERE run_id=? AND event_type='run.approval_requested' "
+                "ORDER BY sequence DESC LIMIT 1",
+                (run_id,),
+            ).fetchone()
+            if request_row is None:
+                raise InvalidTransition("Run has no pending approval request.")
+            request = json.loads(request_row["payload"])
+            if (
+                request.get("request_id") != request_id
+                or request.get("execution_generation") != execution_generation
+            ):
+                raise InvalidTransition("Approval request is no longer pending.")
+            approval = connection.execute(
+                "SELECT tool_call_id,requested_scope FROM approvals WHERE id=? AND run_id=? "
+                "AND decision IS NULL",
+                (request_id, run_id),
+            ).fetchone()
+            if approval is None or approval["requested_scope"] != "web.search":
+                raise InvalidTransition("Approval request is missing or already resolved.")
+            if connection.execute(
+                "SELECT 1 FROM run_events WHERE run_id=? AND event_type='run.approval_responded' "
+                "AND json_extract(payload,'$.request_id')=? LIMIT 1",
+                (run_id, request_id),
+            ).fetchone():
+                raise InvalidTransition("Approval request has already been answered.")
+            now = utc_now()
+            changed = connection.execute(
+                "UPDATE approvals SET decision=?,decided_at=? WHERE id=? AND run_id=? AND decision IS NULL",
+                (decision, now, request_id, run_id),
+            ).rowcount
+            result = {
+                "status": "approved" if decision == "once" else "denied",
+                "scope": approval["requested_scope"],
+            }
+            tool_changed = connection.execute(
+                "UPDATE tool_calls SET state='completed',result=?,updated_at=? "
+                "WHERE id=? AND run_id=? AND tool_name='run.request_approval' AND state='intended'",
+                (json.dumps(result), now, approval["tool_call_id"], run_id),
+            ).rowcount
+            if changed != 1 or tool_changed != 1:
+                raise InvalidTransition("Approval could not be applied atomically.")
+            call_id = str(request["call_id"])
+            self.record_event(
+                connection, run_id, "tool.completed", {"call_id": call_id, "internal": False}
+            )
+            self.record_event(
+                connection,
+                run_id,
+                "run.approval_responded",
+                {"request_id": request_id, "call_id": call_id, "decision": decision},
+            )
+            if decision == "once":
+                self.record_event(
+                    connection,
+                    run_id,
+                    "run.permission_granted",
+                    {"request_id": request_id, "scope": "web.search", "actor": "local_user"},
+                )
+            changed = connection.execute(
+                "UPDATE runs SET state='queued',updated_at=?,revision=revision+1 "
+                "WHERE id=? AND state='waiting_for_approval' AND revision=?",
+                (now, run_id, execution_generation),
+            ).rowcount
+            if changed != 1:
+                raise InvalidTransition("Run changed while applying approval response.")
+            self.record_event(
+                connection,
+                run_id,
+                "run.state_changed",
+                {
+                    "from": RunState.WAITING_FOR_APPROVAL.value,
+                    "to": RunState.QUEUED.value,
+                    "reason": f"approval_{decision}",
+                },
+            )
+        record = self.get_run(run_id)
+        assert record is not None
+        return record
 
     def respond_run_clarification(
         self,

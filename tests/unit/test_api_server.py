@@ -3094,6 +3094,109 @@ def test_v1_run_clarification_exposes_pending_control_and_queues_owner_answer(
         assert store.pending_run_clarification(run_id) is None
 
 
+def test_v1_run_approval_is_scoped_to_the_interactive_run_and_decision(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-run-approval.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    runs: dict[str, dict[str, Any]] = {}
+    for label, owner_available in (("allow", True), ("deny", True), ("external", False)):
+        run = store.create_run(
+            objective=f"Approval {label}",
+            acceptance_criteria=[],
+            workspace=None,
+            mode="observe",
+            model=None,
+            owner_interaction_available=owner_available,
+        )
+        runs[label] = run
+    requests: dict[str, dict[str, Any]] = {}
+    for label in ("allow", "deny"):
+        run_id = str(runs[label]["id"])
+        lease = store.acquire_lease(run_id, f"approval-{label}", seconds=180)
+        assert lease is not None
+        store.transition(run_id, RunState.PLANNING, owner=lease)
+        store.transition(run_id, RunState.RUNNING, owner=lease)
+        requests[label] = store.request_run_approval(
+            run_id,
+            lease,
+            call_id=f"approval-{label}-call",
+            scope="web.search",
+            action_summary="Find current product documentation.",
+        )
+    external_id = str(runs["external"]["id"])
+    assert not store.owner_interaction_available(external_id)
+    with pytest.raises(PermissionError):
+        store.request_run_approval(
+            external_id,
+            "no-lease",
+            call_id="approval-external-call",
+            scope="web.search",
+            action_summary="Should not be available.",
+        )
+
+    with TestClient(app) as client:
+        run_id = str(runs["allow"]["id"])
+        pending = requests["allow"]
+        status_response = client.get(f"/runs/{run_id}", headers=HEADERS)
+        assert status_response.status_code == 200
+        expected_control = {
+            "request_id": pending["request_id"],
+            "kind": "approval",
+            "scope": "web.search",
+            "action_summary": "Find current product documentation.",
+            "execution_generation": pending["execution_generation"],
+        }
+        assert status_response.json()["pending_controls"] == [expected_control]
+        hermes_status = client.get(f"/v1/runs/{run_id}", headers=HEADERS)
+        assert hermes_status.status_code == 200
+        assert hermes_status.json()["pending_controls"] == [expected_control]
+        capabilities = client.get("/v1/capabilities", headers=HEADERS)
+        assert capabilities.status_code == 200
+        assert capabilities.json()["features"]["native_run_approval_web_search"] is True
+        assert "/v1/runs/{run_id}/approval" in {
+            endpoint["path"] for endpoint in capabilities.json()["endpoints"].values()
+        }
+        stale = client.post(
+            f"/v1/runs/{run_id}/approval",
+            headers=HEADERS,
+            json={
+                "request_id": pending["request_id"],
+                "execution_generation": pending["execution_generation"] + 1,
+                "decision": "once",
+            },
+        )
+        assert stale.status_code == 409
+        allowed = client.post(
+            f"/v1/runs/{run_id}/approval",
+            headers=HEADERS,
+            json={
+                "request_id": pending["request_id"],
+                "execution_generation": pending["execution_generation"],
+                "decision": "once",
+            },
+        )
+        assert allowed.status_code == 200, allowed.text
+        assert allowed.json()["decision"] == "once"
+        assert store.get_run(run_id)["approved_web_search"] is True
+        assert store.pending_run_approval(run_id) is None
+
+        denied_id = str(runs["deny"]["id"])
+        denied_request = requests["deny"]
+        denied = client.post(
+            f"/v1/runs/{denied_id}/approval",
+            headers=HEADERS,
+            json={
+                "request_id": denied_request["request_id"],
+                "execution_generation": denied_request["execution_generation"],
+                "decision": "deny",
+            },
+        )
+        assert denied.status_code == 200, denied.text
+        assert store.get_run(denied_id)["approved_web_search"] is False
+        assert store.unresolved_tool_calls(denied_id) == []
+
+
 def test_v1_terminal_run_status_returns_unconsumed_steering(workspace_tmp_path: Path) -> None:
     store = RunStore(workspace_tmp_path / "api-server-pending-steering.sqlite3")
     app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)

@@ -41,6 +41,46 @@ test('answer a durable clarification from the active run panel',async({page})=>{
   await expect(page.getByText('NEEDS YOUR INPUT',{exact:true})).toHaveCount(0);
 });
 
+test('deny a one-run web search approval from the active run panel',async({page})=>{
+  const control={request_id:'approval-1',kind:'approval',scope:'web.search',action_summary:'Find official product documentation.',execution_generation:2};
+  const run={id:'approval-run',objective:'Find current documentation',state:'waiting_for_approval',acceptance_criteria:[],revision:2,model:'fixture/model',workspace:'C:\\fixture',pending_controls:[control]};
+  let sentDecision:Record<string,unknown>|undefined;
+  await page.route('http://127.0.0.1:8765/**',async route=>{
+    const request=route.request();
+    const headers={'access-control-allow-origin':'http://127.0.0.1:5173','access-control-allow-headers':'authorization,content-type,last-event-id','access-control-allow-methods':'GET,POST,OPTIONS'};
+    if(request.method()==='OPTIONS')return route.fulfill({status:204,headers});
+    const path=new URL(request.url()).pathname;
+    if(path==='/runs'&&request.method()==='GET')return route.fulfill({json:{items:[],next_cursor:null},headers});
+    if(path.startsWith('/memory'))return route.fulfill({json:[],headers});
+    if(path==='/models')return route.fulfill({json:[{id:'fixture/model'}],headers});
+    if(path==='/runs'&&request.method()==='POST')return route.fulfill({json:run,headers});
+    if(path.endsWith('/approval')){
+      expect(request.method()).toBe('POST');
+      sentDecision=request.postDataJSON() as Record<string,unknown>;
+      run.state='queued';run.pending_controls=[];run.revision++;
+      return route.fulfill({json:{object:'hermes.run.approval_response',run_id:run.id,request_id:control.request_id,accepted:true,status:'queued',decision:'deny'},headers});
+    }
+    if(path.endsWith('/plan'))return route.fulfill({json:{tasks:[],ready:[],blocked:[]},headers});
+    if(path.endsWith('/events/stream'))return route.fulfill({headers,contentType:'text/event-stream',body:'event: done\ndata: {}\n\n'});
+    return route.fulfill({json:run,headers});
+  });
+  await page.goto('/');
+  await page.getByLabel('Engine token').fill('x'.repeat(32));
+  await page.getByRole('button',{name:'Connect',exact:true}).click();
+  await page.getByRole('navigation',{name:'Main sections'}).getByRole('link',{name:'Model setup'}).click();
+  await page.getByLabel('Local model').selectOption('fixture/model');
+  await page.getByRole('navigation',{name:'Main sections'}).getByRole('link',{name:'New objective'}).click();
+  await page.getByLabel('Workspace path').fill('C:\\fixture');
+  await page.getByLabel('Objective',{exact:true}).fill(run.objective);
+  await page.getByRole('button',{name:'Start objective'}).click();
+  const approval=page.getByRole('region',{name:'Allow web search for this run?'});
+  await expect(approval).toContainText('Search queries will be sent to your configured web search provider.');
+  await approval.getByRole('button',{name:'Deny',exact:true}).click();
+  await expect.poll(()=>sentDecision).toEqual({request_id:'approval-1',execution_generation:2,decision:'deny'});
+  await expect(page.getByRole('heading',{name:'Active run queued'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Allow web search for this run?'})).toHaveCount(0);
+});
+
 test('inspect evidence and explicitly accept a specialist candidate',async({page})=>{
   const run={id:'review-run',objective:'Inspect evidence',state:'verifying',acceptance_criteria:[],revision:3,model:'fixture/model'};
   const task={id:'review-run:inspect',local_id:'inspect',objective:'Inspect evidence',acceptance_criteria:['Reports actual file evidence'],input_artifacts:[],expected_outputs:['Concise findings'],dependencies:[],assigned_role:'researcher',model_route:'fixture/model',workspace:'C:\\fixture',permission_scope:['workspace.read'],budgets:{max_iterations:2,max_seconds:60},status:'verifying'};

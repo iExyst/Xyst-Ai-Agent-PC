@@ -1,7 +1,7 @@
 import {ResourceLimits, parseLimits, type LimitInputs} from './ResourceLimits.tsx';
 import { lazy, Suspense, useState, useRef, useEffect, useLayoutEffect, useCallback, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { createRoot } from 'react-dom/client';
-import { EngineClient, EngineRequestError, type PendingRunClarification, type Run, type RunEvent, type Artifact, type Plan, type ChatSession, type CreateRun } from './api/client.ts';
+import { EngineClient, EngineRequestError, type PendingRunApproval, type PendingRunClarification, type Run, type RunEvent, type Artifact, type Plan, type ChatSession, type CreateRun } from './api/client.ts';
 import './style.css';
 import { invoke } from '@tauri-apps/api/core';
 import { open, save } from '@tauri-apps/plugin-dialog';
@@ -612,6 +612,13 @@ function App() {
     catch(failure){setError(`Could not send the clarification answer: ${String(failure)}`);}
     finally{setBusy(false);}
   }
+  async function answerApproval(request:PendingRunApproval,decision:'once'|'deny') {
+    if(!client||!run)return;
+    setBusy(true);setError('');
+    try {const saved=await client.answerApproval(run.id,request,decision);setRun(saved);setHistoryRefresh(current=>current+1);void watch(saved);}
+    catch(failure){setError(`Could not save the approval decision: ${String(failure)}`);}
+    finally{setBusy(false);}
+  }
   async function emergencyStop(){
     if(!client||emergencyStopBusy)return;
     setEmergencyStopBusy(true);setEmergencyStopError('');
@@ -826,7 +833,7 @@ function App() {
       <details className="file-check-card"><summary>File check (optional)</summary><p>Compare a file with the exact contents you supply, including whitespace. A mismatch asks the agent to correct its work within the run budget.</p><label>File to verify<input value={checkPath} onChange={event => setCheckPath(event.target.value)} placeholder="config.txt" /></label><label htmlFor="expected-file-content">Expected file contents</label><textarea id="expected-file-content" value={expectedContent} onChange={event => setExpectedContent(event.target.value)} /></details>
       </div>
       <div className="page-runs" style={{display:page==='runs'?'contents':'none'}}>
-      {run && client && <div id="active-run" className="anchor-target"><Suspense fallback={<p role="status">Loading run activity…</p>}><ActiveRunPanel run={run} answer={answer} partial={partial} activity={activity} busy={busy} client={client} onControl={action=>void control(action)} onClarify={(request,value)=>void answerClarification(request,value)}/></Suspense></div>}
+      {run && client && <div id="active-run" className="anchor-target"><Suspense fallback={<p role="status">Loading run activity…</p>}><ActiveRunPanel run={run} answer={answer} partial={partial} activity={activity} busy={busy} client={client} onControl={action=>void control(action)} onClarify={(request,value)=>void answerClarification(request,value)} onApproval={(request,decision)=>void answerApproval(request,decision)}/></Suspense></div>}
       {run && <Suspense fallback={<p role="status">Loading run resources…</p>}><RunResources client={client} run={run} refresh={usageRefresh}/></Suspense>}
       {artifacts.length > 0 && <Suspense fallback={<p role="status">Loading run artifacts…</p>}><ArtifactPanel artifacts={artifacts} client={client} onError={setError}/></Suspense>}
       {run && plan && <Suspense fallback={<p role="status">Loading task plan…</p>}><PlanPanel key={run.id} plan={plan} client={client} runId={run.id} partials={specialistPartials} onReviewed={setPlan} onDispatch={()=>void dispatchPlan()} canDispatch={!busy&&run.state==='verifying'&&Boolean(run.model)} canCancelQueued={!busy&&run.state==='verifying'} hasSelectedModel={Boolean(run.model)} /></Suspense>}

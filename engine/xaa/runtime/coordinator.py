@@ -1449,6 +1449,42 @@ class Coordinator:
     ) -> bool:
         if len(calls) > 8:
             raise ValueError("Model exceeded the per-turn tool-call limit.")
+        approval_calls = [
+            call for call in calls if call.get("function", {}).get("name") == "request_approval"
+        ]
+        if approval_calls:
+            if len(calls) != 1:
+                raise ValueError("An approval request must be the only call in its tool batch.")
+            if self.store.task_scope is not None or not self.store.owner_interaction_available(
+                run_id
+            ):
+                raise PermissionError(
+                    "This run has no interactive owner available to approve actions."
+                )
+            call = approval_calls[0]
+            raw_arguments_value: Any = json.loads(call["function"]["arguments"])
+            if not isinstance(raw_arguments_value, dict):
+                raise ValueError("Approval arguments must be an object.")
+            raw_arguments = cast(dict[str, Any], raw_arguments_value)
+            if set(raw_arguments) != {"scope", "action_summary"}:
+                raise ValueError("Approval arguments must contain only scope and action_summary.")
+            scope = raw_arguments.get("scope")
+            summary = raw_arguments.get("action_summary")
+            if (
+                scope != "web.search"
+                or not isinstance(summary, str)
+                or not summary.strip()
+                or len(summary) > 1000
+            ):
+                raise ValueError("Approval scope or action summary is invalid.")
+            self.store.request_run_approval(
+                run_id,
+                token,
+                call_id=call["id"],
+                scope=scope,
+                action_summary=summary.strip(),
+            )
+            return False
         clarification_calls = [
             call
             for call in calls
@@ -2288,7 +2324,33 @@ class Coordinator:
                 },
             },
         ]
-        if self.store.owner_interaction_available(run_id):
+        if self.store.task_scope is None and self.store.owner_interaction_available(run_id):
+            if not run.get("approved_web_search") and not self.store.run_approval_was_denied(
+                run_id, "web.search"
+            ):
+                tools.insert(
+                    0,
+                    {
+                        "type": "function",
+                        "function": {
+                            "name": "request_approval",
+                            "description": "Request the owner's one-run approval for web.search. Explain the specific search purpose in action_summary. Search queries are sent to the configured web search provider. This pauses the run until the owner chooses Allow once or Deny. Do not batch this with other tools; never use it to imply approval for other web actions.",
+                            "parameters": {
+                                "type": "object",
+                                "properties": {
+                                    "scope": {"type": "string", "enum": ["web.search"]},
+                                    "action_summary": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 1000,
+                                    },
+                                },
+                                "required": ["scope", "action_summary"],
+                                "additionalProperties": False,
+                            },
+                        },
+                    },
+                )
             tools.insert(
                 0,
                 {
@@ -2561,7 +2623,7 @@ class Coordinator:
                 tool
                 for tool in tools
                 if tool["function"]["name"]
-                not in {"web_search", "web_fetch", "browser_run", "browser_submit_form"}
+                not in {"web_fetch", "browser_run", "browser_submit_form"}
             ]
         if self.mcp_manager is not None:
             tools.extend(self.mcp_manager.tools_for_run(set(run.get("approved_mcp_tools", []))))

@@ -117,6 +117,48 @@ class ClarificationProvider(ScriptedProvider):
         return {"choices": [{"message": {"role": "assistant", "content": "I will use Markdown."}}]}
 
 
+class ApprovalProvider(LMStudioProvider):
+    async def diagnose_tools(self, model, *, request=None):
+        return True
+
+    async def chat(self, *, model, messages, tools=None):
+        names = {tool["function"]["name"] for tool in (tools or [])}
+        if messages[-1]["role"] == "user":
+            assert "request_approval" in names
+            assert "web_search" not in names
+            return {
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "tool_calls": [
+                                {
+                                    "id": "approval-call-1",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "request_approval",
+                                        "arguments": json.dumps(
+                                            {
+                                                "scope": "web.search",
+                                                "action_summary": "Find current official documentation.",
+                                            }
+                                        ),
+                                    },
+                                }
+                            ],
+                        }
+                    }
+                ]
+            }
+        assert messages[-1]["tool_call_id"] == "approval-call-1"
+        assert json.loads(messages[-1]["content"]) == {
+            "status": "approved",
+            "scope": "web.search",
+        }
+        assert "web_search" in names
+        return {"choices": [{"message": {"role": "assistant", "content": "Search is approved."}}]}
+
+
 async def test_run_clarification_pauses_durably_and_resumes_from_owner_answer(
     workspace_tmp_path,
 ):
@@ -195,8 +237,85 @@ async def test_clarification_tool_is_limited_to_interactive_desktop_runs(workspa
         }
         assert "request_clarification" in desktop_names
         assert "request_clarification" not in external_names
+        assert "request_approval" in desktop_names
+        assert "request_approval" not in external_names
         assert store.owner_interaction_available(desktop_run["id"])
         assert not store.owner_interaction_available(external_run["id"])
+    finally:
+        await provider.close()
+
+
+async def test_one_run_web_search_approval_persists_and_resumes_with_the_granted_tool(
+    workspace_tmp_path,
+):
+    store = RunStore(workspace_tmp_path / "run-web-search-approval.sqlite3")
+    run = store.create_run(
+        objective="Find the current official documentation",
+        acceptance_criteria=[],
+        workspace=None,
+        mode="observe",
+        model="fixture/model",
+        owner_interaction_available=True,
+    )
+    provider = ApprovalProvider()
+    try:
+        await Coordinator(store, provider).execute(run["id"])
+        pending = store.pending_run_approval(run["id"])
+        assert pending is not None
+        assert pending["scope"] == "web.search"
+        assert store.get_run(run["id"])["approved_web_search"] is False
+        assert store.get_run(run["id"])["lease_owner"] is None
+        queued = store.respond_run_approval(
+            run["id"],
+            request_id=pending["request_id"],
+            execution_generation=pending["execution_generation"],
+            decision="once",
+        )
+        assert queued["state"] == RunState.QUEUED.value
+        assert queued["approved_web_search"] is True
+        assert store.pending_run_approval(run["id"]) is None
+        resumed = store.get_run(run["id"])
+        assert resumed is not None
+        assert "web_search" in {
+            tool["function"]["name"]
+            for tool in Coordinator(store, provider)._tools(run["id"], resumed)
+        }
+        await Coordinator(store, provider).execute(run["id"])
+        assert store.get_run(run["id"])["state"] == RunState.VERIFYING.value
+
+        denied_run = store.create_run(
+            objective="Do not search after a denial",
+            acceptance_criteria=[],
+            workspace=None,
+            mode="observe",
+            model="fixture/model",
+            owner_interaction_available=True,
+        )
+        denied_lease = store.acquire_lease(denied_run["id"], "denied-approval-test", seconds=180)
+        assert denied_lease is not None
+        store.transition(denied_run["id"], RunState.PLANNING, owner=denied_lease)
+        store.transition(denied_run["id"], RunState.RUNNING, owner=denied_lease)
+        denied_pending = store.request_run_approval(
+            denied_run["id"],
+            denied_lease,
+            call_id="denied-approval-call",
+            scope="web.search",
+            action_summary="Find current documentation.",
+        )
+        store.respond_run_approval(
+            denied_run["id"],
+            request_id=denied_pending["request_id"],
+            execution_generation=denied_pending["execution_generation"],
+            decision="deny",
+        )
+        denied_record = store.get_run(denied_run["id"])
+        assert denied_record is not None
+        denied_tools = {
+            tool["function"]["name"]
+            for tool in Coordinator(store, provider)._tools(denied_run["id"], denied_record)
+        }
+        assert "request_approval" not in denied_tools
+        assert "web_search" not in denied_tools
     finally:
         await provider.close()
 

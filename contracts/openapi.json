@@ -3090,6 +3090,84 @@
         "title": "HermesJobRunRequest",
         "type": "object"
       },
+      "HermesRunApprovalRequest": {
+        "additionalProperties": false,
+        "description": "Owner decision for a pending, narrowly scoped run approval.",
+        "properties": {
+          "decision": {
+            "enum": [
+              "once",
+              "deny"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "execution_generation": {
+            "minimum": 1.0,
+            "title": "Execution Generation",
+            "type": "integer"
+          },
+          "request_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "execution_generation",
+          "decision"
+        ],
+        "title": "HermesRunApprovalRequest",
+        "type": "object"
+      },
+      "HermesRunApprovalResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "accepted": {
+            "const": true,
+            "default": true,
+            "title": "Accepted",
+            "type": "boolean"
+          },
+          "decision": {
+            "enum": [
+              "once",
+              "deny"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "object": {
+            "const": "hermes.run.approval_response",
+            "default": "hermes.run.approval_response",
+            "title": "Object",
+            "type": "string"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "status": {
+            "const": "queued",
+            "default": "queued",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "request_id",
+          "decision"
+        ],
+        "title": "HermesRunApprovalResponse",
+        "type": "object"
+      },
       "HermesRunClarifyRequest": {
         "additionalProperties": false,
         "description": "Owner response for one durable clarification request.",
@@ -5877,6 +5955,47 @@
         "title": "NtfyUnknownDelivery",
         "type": "object"
       },
+      "PendingRunApproval": {
+        "additionalProperties": false,
+        "properties": {
+          "action_summary": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Action Summary",
+            "type": "string"
+          },
+          "execution_generation": {
+            "minimum": 1.0,
+            "title": "Execution Generation",
+            "type": "integer"
+          },
+          "kind": {
+            "const": "approval",
+            "title": "Kind",
+            "type": "string"
+          },
+          "request_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Request Id",
+            "type": "string"
+          },
+          "scope": {
+            "const": "web.search",
+            "title": "Scope",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "kind",
+          "scope",
+          "action_summary",
+          "execution_generation"
+        ],
+        "title": "PendingRunApproval",
+        "type": "object"
+      },
       "PendingRunClarification": {
         "additionalProperties": false,
         "properties": {
@@ -8027,7 +8146,14 @@
           },
           "pending_controls": {
             "items": {
-              "$ref": "#/components/schemas/PendingRunClarification"
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/PendingRunClarification"
+                },
+                {
+                  "$ref": "#/components/schemas/PendingRunApproval"
+                }
+              ]
             },
             "title": "Pending Controls",
             "type": "array"
@@ -25789,6 +25915,66 @@
           }
         ],
         "summary": "Get Compat Run"
+      }
+    },
+    "/v1/runs/{run_id}/approval": {
+      "post": {
+        "operationId": "approve_compat_run_v1_runs__run_id__approval_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HermesRunApprovalRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HermesRunApprovalResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Run not found."
+          },
+          "409": {
+            "description": "Approval request is not pending or is stale."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Approve Compat Run"
       }
     },
     "/v1/runs/{run_id}/clarify": {

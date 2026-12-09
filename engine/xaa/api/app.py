@@ -431,6 +431,16 @@ class HermesRunClarifyRequest(BaseModel):
         return value.strip()
 
 
+class HermesRunApprovalRequest(BaseModel):
+    """Owner decision for a pending, narrowly scoped run approval."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    request_id: StrictStr = Field(min_length=1, max_length=128)
+    execution_generation: StrictInt = Field(ge=1)
+    decision: Literal["once", "deny"]
+
+
 class HermesSessionCreateRequest(BaseModel):
     """Supported empty-session subset of Hermes session creation."""
 
@@ -722,6 +732,17 @@ class HermesRunClarifyResponse(BaseModel):
     request_id: str
     accepted: Literal[True] = True
     status: Literal["queued"] = "queued"
+
+
+class HermesRunApprovalResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    object: Literal["hermes.run.approval_response"] = "hermes.run.approval_response"
+    run_id: str
+    request_id: str
+    accepted: Literal[True] = True
+    status: Literal["queued"] = "queued"
+    decision: Literal["once", "deny"]
 
 
 class HermesSessionChatSubmitResponse(BaseModel):
@@ -8973,7 +8994,9 @@ def create_app(
         if record is None:
             raise HTTPException(status_code=404, detail="Run not found.")
         pending_clarification = run_store.pending_run_clarification(run_id)
-        record["pending_controls"] = [pending_clarification] if pending_clarification else []
+        pending_approval = run_store.pending_run_approval(run_id)
+        pending_control = pending_approval or pending_clarification
+        record["pending_controls"] = [pending_control] if pending_control else []
         return record
 
     @app.get(
@@ -12378,7 +12401,8 @@ def create_app(
                 "scheduled_jobs": True,
                 "native_run_submission": True,
                 "native_run_submission_text_only": True,
-                "native_run_approval": False,
+                "native_run_approval": True,
+                "native_run_approval_web_search": True,
                 "native_run_clarification": True,
                 "native_run_steering": True,
                 "native_sessions": True,
@@ -12438,6 +12462,9 @@ def create_app(
                 "run_steer": ApiCapabilityEndpoint(method="POST", path="/v1/runs/{run_id}/steer"),
                 "run_clarify": ApiCapabilityEndpoint(
                     method="POST", path="/v1/runs/{run_id}/clarify"
+                ),
+                "run_approval": ApiCapabilityEndpoint(
+                    method="POST", path="/v1/runs/{run_id}/approval"
                 ),
                 "run_stop": ApiCapabilityEndpoint(method="POST", path="/v1/runs/{run_id}/stop"),
                 "run_events": ApiCapabilityEndpoint(method="GET", path="/v1/runs/{run_id}/events"),
@@ -13157,8 +13184,10 @@ def create_app(
             if pending_steer is not None:
                 response["pending_steer"] = pending_steer
         pending_clarification = run_store.pending_run_clarification(run_id)
-        if pending_clarification is not None:
-            response["pending_controls"] = [pending_clarification]
+        pending_approval = run_store.pending_run_approval(run_id)
+        pending_control = pending_approval or pending_clarification
+        if pending_control is not None:
+            response["pending_controls"] = [pending_control]
         if record["state"] == RunState.FAILED.value:
             reason: str | None = None
             events: list[dict[str, Any]] = run_store.list_events(run_id)
@@ -13239,6 +13268,41 @@ def create_app(
             request_id=payload.request_id,
             accepted=True,
             status=cast(Literal["queued"], record["state"]),
+        )
+
+    @app.post(
+        "/v1/runs/{run_id}/approval",
+        response_model=HermesRunApprovalResponse,
+        responses={
+            404: {"description": "Run not found."},
+            409: {"description": "Approval request is not pending or is stale."},
+        },
+    )
+    async def approve_compat_run(
+        run_id: str,
+        payload: HermesRunApprovalRequest,
+        _: None = Depends(authenticate),
+    ) -> HermesRunApprovalResponse | Response:
+        try:
+            record = await asyncio.to_thread(
+                run_store.respond_run_approval,
+                run_id,
+                request_id=payload.request_id,
+                execution_generation=payload.execution_generation,
+                decision=payload.decision,
+            )
+        except KeyError:
+            return JSONResponse(openai_error("Run not found.", "run_not_found", run_id=run_id), 404)
+        except (PermissionError, ValueError) as exc:
+            return JSONResponse(openai_error(str(exc), "approval_not_pending", run_id=run_id), 409)
+        if record["model"]:
+            supervisor.submit(run_id)
+        return HermesRunApprovalResponse(
+            run_id=run_id,
+            request_id=payload.request_id,
+            accepted=True,
+            status=cast(Literal["queued"], record["state"]),
+            decision=payload.decision,
         )
 
     @app.delete("/v1/runs/{run_id}")

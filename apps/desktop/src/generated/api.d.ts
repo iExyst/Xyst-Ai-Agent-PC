@@ -3761,6 +3761,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/runs/{run_id}/approval": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve Compat Run */
+        post: operations["approve_compat_run_v1_runs__run_id__approval_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/runs/{run_id}/clarify": {
         parameters: {
             query?: never;
@@ -4934,6 +4951,51 @@ export interface components {
             prompt?: string | null;
         };
         /**
+         * HermesRunApprovalRequest
+         * @description Owner decision for a pending, narrowly scoped run approval.
+         */
+        HermesRunApprovalRequest: {
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "once" | "deny";
+            /** Execution Generation */
+            execution_generation: number;
+            /** Request Id */
+            request_id: string;
+        };
+        /** HermesRunApprovalResponse */
+        HermesRunApprovalResponse: {
+            /**
+             * Accepted
+             * @default true
+             * @constant
+             */
+            accepted: true;
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "once" | "deny";
+            /**
+             * Object
+             * @default hermes.run.approval_response
+             * @constant
+             */
+            object: "hermes.run.approval_response";
+            /** Request Id */
+            request_id: string;
+            /** Run Id */
+            run_id: string;
+            /**
+             * Status
+             * @default queued
+             * @constant
+             */
+            status: "queued";
+        };
+        /**
          * HermesRunClarifyRequest
          * @description Owner response for one durable clarification request.
          */
@@ -5858,6 +5920,25 @@ export interface components {
             /** Updated At */
             updated_at: string;
         };
+        /** PendingRunApproval */
+        PendingRunApproval: {
+            /** Action Summary */
+            action_summary: string;
+            /** Execution Generation */
+            execution_generation: number;
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "approval";
+            /** Request Id */
+            request_id: string;
+            /**
+             * Scope
+             * @constant
+             */
+            scope: "web.search";
+        };
         /** PendingRunClarification */
         PendingRunClarification: {
             /** Choices */
@@ -6544,7 +6625,7 @@ export interface components {
             /** Objective */
             objective: string;
             /** Pending Controls */
-            pending_controls?: components["schemas"]["PendingRunClarification"][];
+            pending_controls?: (components["schemas"]["PendingRunClarification"] | components["schemas"]["PendingRunApproval"])[];
             procedure_trial?: components["schemas"]["SkillTrialRecord"] | null;
             /** Revision */
             revision: number;
@@ -16461,6 +16542,55 @@ export interface operations {
                         [key: string]: unknown;
                     };
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approve_compat_run_v1_runs__run_id__approval_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HermesRunApprovalRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HermesRunApprovalResponse"];
+                };
+            };
+            /** @description Run not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Approval request is not pending or is stale. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
