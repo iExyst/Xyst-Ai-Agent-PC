@@ -2572,6 +2572,7 @@ def test_api_capabilities_reports_supported_and_deferred_routes(workspace_tmp_pa
         assert payload["features"]["local_files"] is True
         assert payload["features"]["native_run_submission"] is True
         assert payload["features"]["native_run_submission_text_only"] is True
+        assert payload["features"]["native_run_steering"] is True
         assert payload["features"]["native_sessions"] is True
         openapi_paths = client.get("/openapi.json").json()["paths"]
         for endpoint in payload["endpoints"].values():

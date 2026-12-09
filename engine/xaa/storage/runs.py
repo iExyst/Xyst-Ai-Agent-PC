@@ -3152,6 +3152,162 @@ class RunStore:
         assert result is not None
         return result
 
+    def append_run_steer(self, run_id: str, text: str) -> int:
+        """Persist user steering only while a live coordinator can consume it."""
+        if not text or len(text) > 10_000 or not text.strip():
+            raise ValueError("Steer text must contain 1–10,000 characters.")
+        now = datetime.now(UTC)
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT r.state,r.lease_expires_at,l.max_iterations "
+                "FROM runs AS r JOIN run_limits AS l ON l.run_id=r.id WHERE r.id=?",
+                (run_id,),
+            ).fetchone()
+            if row is None:
+                raise KeyError(run_id)
+            expiry: datetime | None = None
+            try:
+                expiry = datetime.fromisoformat(str(row["lease_expires_at"]))
+            except (TypeError, ValueError):
+                pass
+            if (
+                row["state"] != RunState.RUNNING.value
+                or expiry is None
+                or expiry <= now
+                or self.count_inference_attempts(connection, run_id) >= int(row["max_iterations"])
+            ):
+                raise ValueError("Run is not accepting steer input.")
+            sequence = int(
+                connection.execute(
+                    "SELECT COALESCE(MAX(sequence),0)+1 FROM run_events WHERE run_id=?",
+                    (run_id,),
+                ).fetchone()[0]
+            )
+            self.record_event(
+                connection,
+                run_id,
+                "run.steer_accepted",
+                {"message": {"role": "user", "content": text.strip()}, "accepted": True},
+            )
+            connection.commit()
+            return sequence
+
+    def apply_pending_run_steers(self, run_id: str, owner: str) -> list[dict[str, str]]:
+        """Append accepted steering to conversation history at a safe turn boundary."""
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            self.require_lease(connection, run_id, owner)
+            state = connection.execute("SELECT state FROM runs WHERE id=?", (run_id,)).fetchone()
+            if state is None:
+                raise KeyError(run_id)
+            if state["state"] != RunState.RUNNING.value:
+                raise InvalidTransition("Run is not active for steer delivery.")
+            rows = connection.execute(
+                "SELECT queued.sequence,queued.payload FROM run_events AS queued "
+                "WHERE queued.run_id=? AND queued.event_type='run.steer_accepted' "
+                "AND NOT EXISTS (SELECT 1 FROM run_events AS applied WHERE applied.run_id=queued.run_id "
+                "AND applied.event_type='run.steer_applied' "
+                "AND json_extract(applied.payload,'$.request_sequence')=queued.sequence) "
+                "ORDER BY queued.sequence",
+                (run_id,),
+            ).fetchall()
+            messages: list[dict[str, str]] = []
+            for row in rows:
+                try:
+                    payload = cast(dict[str, Any], json.loads(row["payload"]))
+                except (TypeError, json.JSONDecodeError):
+                    continue
+                message_value = payload.get("message")
+                if not isinstance(message_value, dict):
+                    continue
+                message = cast(dict[str, Any], message_value)
+                content = message.get("content")
+                if message.get("role") != "user" or not isinstance(content, str):
+                    continue
+                projected = {"role": "user", "content": content}
+                self.record_event(
+                    connection,
+                    run_id,
+                    "run.steer_applied",
+                    {"request_sequence": int(row["sequence"]), "message": projected},
+                )
+                messages.append(projected)
+            connection.commit()
+            return messages
+
+    def transition_to_verifying_or_deliver_steers(
+        self, run_id: str, owner: str
+    ) -> tuple[bool, list[dict[str, Any]]]:
+        """Atomically deliver late steering or seal the run's candidate for review."""
+        with self._connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            self.require_lease(connection, run_id, owner)
+            row = connection.execute("SELECT state FROM runs WHERE id=?", (run_id,)).fetchone()
+            if row is None:
+                raise KeyError(run_id)
+            if row["state"] != RunState.RUNNING.value:
+                raise InvalidTransition("Run stopped accepting steering before candidate review.")
+            pending_rows = connection.execute(
+                "SELECT queued.sequence,queued.payload FROM run_events AS queued "
+                "WHERE queued.run_id=? AND queued.event_type='run.steer_accepted' "
+                "AND NOT EXISTS (SELECT 1 FROM run_events AS applied WHERE applied.run_id=queued.run_id "
+                "AND applied.event_type='run.steer_applied' "
+                "AND json_extract(applied.payload,'$.request_sequence')=queued.sequence) "
+                "ORDER BY queued.sequence",
+                (run_id,),
+            ).fetchall()
+            pending: list[dict[str, Any]] = []
+            for pending_row in pending_rows:
+                try:
+                    payload = cast(dict[str, Any], json.loads(pending_row["payload"]))
+                except (TypeError, json.JSONDecodeError):
+                    continue
+                message_value = payload.get("message")
+                if not isinstance(message_value, dict):
+                    continue
+                message = cast(dict[str, Any], message_value)
+                content = message.get("content")
+                if message.get("role") == "user" and isinstance(content, str):
+                    projected = {"role": "user", "content": content}
+                    pending.append(projected)
+                    self.record_event(
+                        connection,
+                        run_id,
+                        "run.steer_applied",
+                        {
+                            "request_sequence": int(pending_row["sequence"]),
+                            "message": projected,
+                        },
+                    )
+            if pending:
+                connection.commit()
+                return False, pending
+            now = utc_now()
+            changed = connection.execute(
+                "UPDATE runs SET state=?,updated_at=?,revision=revision+1 WHERE id=? AND state=?",
+                (
+                    RunState.VERIFYING.value,
+                    now,
+                    run_id,
+                    RunState.RUNNING.value,
+                ),
+            ).rowcount
+            if changed != 1:
+                raise InvalidTransition("Run changed before candidate review.")
+            self.record_event(
+                connection,
+                run_id,
+                "run.state_changed",
+                {
+                    "from": RunState.RUNNING.value,
+                    "to": RunState.VERIFYING.value,
+                    "reason": "candidate_result_available",
+                },
+            )
+            connection.commit()
+        return True, []
+
     def require_lease(self, connection: sqlite3.Connection, run_id: str, owner: str) -> None:
         row = connection.execute(
             "SELECT lease_owner, lease_expires_at, state FROM runs WHERE id = ?", (run_id,)
@@ -4050,8 +4206,19 @@ class RunStore:
                     "execution.resume_feedback",
                     "model.answer_requested",
                     "model.response_requested",
+                    "run.steer_applied",
                 }:
-                    messages.append(event["payload"]["message"])
+                    payload = cast(dict[str, Any], event["payload"])
+                    message_value = payload.get("message")
+                    if not isinstance(message_value, dict):
+                        continue
+                    message = cast(dict[str, Any], message_value)
+                    content = message.get("content")
+                    if message.get("role") != "user" or not isinstance(content, str):
+                        continue
+                    if event["event_type"] == "run.steer_applied":
+                        message = {"role": "user", "content": content}
+                    messages.append(message)
                 elif event["event_type"] in {"tool.completed", "tool.failed"}:
                     call_id = event["payload"]["call_id"]
                     internal = event["payload"].get("internal")

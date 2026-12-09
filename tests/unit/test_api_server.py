@@ -28,6 +28,7 @@ from xaa.channels.api_server import (
 )
 from xaa.providers.lm_studio import LMStudioProvider, ModelCapabilities, ModelInfo
 from xaa.runtime import windows_speech
+from xaa.runtime.states import RunState
 from xaa.storage.cli_chat import CLIChatStore
 from xaa.storage.runs import RunStore
 
@@ -2921,6 +2922,61 @@ def test_v1_run_status_and_delete_cancellation_are_authenticated(workspace_tmp_p
         cancelled = client.delete(f"/v1/runs/{run_id}", headers=HEADERS)
         assert cancelled.status_code == 200
         assert cancelled.json()["status"] == "cancelled"
+
+
+def test_v1_run_steering_is_authenticated_bounded_and_active_only(workspace_tmp_path: Path) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-run-steering.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    run = store.create_run(
+        objective="Keep active for steering",
+        acceptance_criteria=[],
+        workspace=None,
+        mode="observe",
+        model="fixture/model",
+    )
+    run_id = str(run["id"])
+    with store.connection() as connection:
+        connection.execute("UPDATE runs SET state='running' WHERE id=?", (run_id,))
+    lease = store.acquire_lease(run_id, "steering-test", seconds=180)
+    assert lease is not None
+
+    with TestClient(app) as client:
+        assert client.post(f"/v1/runs/{run_id}/steer", json={"input": "go"}).status_code == 401
+        blank = client.post(f"/v1/runs/{run_id}/steer", headers=HEADERS, json={"input": "  "})
+        assert blank.status_code == 422
+        accepted = client.post(
+            f"/v1/runs/{run_id}/steer",
+            headers=HEADERS,
+            json={"message": "Please inspect the second option."},
+        )
+        assert accepted.status_code == 200, accepted.text
+        assert accepted.json() == {
+            "object": "hermes.run.steer",
+            "run_id": run_id,
+            "accepted": True,
+        }
+        steering_message = {
+            "role": "user",
+            "content": "Please inspect the second option.",
+        }
+        assert store.conversation_messages(run_id) == []
+        assert store.apply_pending_run_steers(run_id, lease) == [steering_message]
+        store.transition(run_id, RunState.VERIFYING, owner=lease)
+        refused = client.post(
+            f"/v1/runs/{run_id}/steer", headers=HEADERS, json={"text": "too late"}
+        )
+        assert refused.status_code == 409
+        assert refused.json()["error"]["code"] == "run_not_accepting_steer"
+
+    events = [
+        event for event in store.list_events(run_id) if event["event_type"] == "run.steer_accepted"
+    ]
+    assert len(events) == 1
+    assert events[0]["payload"]["message"] == {
+        "role": "user",
+        "content": "Please inspect the second option.",
+    }
+    assert store.conversation_messages(run_id) == [steering_message]
 
 
 def test_v1_run_status_exposes_hermes_token_usage_names_without_breaking_aliases(

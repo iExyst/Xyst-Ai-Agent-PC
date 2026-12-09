@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import hashlib
 import json
@@ -113,6 +114,25 @@ class EditingProvider(ScriptedProvider):
                 }
             ]
         }
+
+
+class LateSteerProvider(LMStudioProvider):
+    def __init__(self):
+        super().__init__()
+        self.entered = asyncio.Event()
+        self.release = asyncio.Event()
+        self.messages_seen: list[list[dict]] = []
+
+    async def diagnose_tools(self, model, *, request=None):
+        return True
+
+    async def chat(self, *, model, messages, tools=None):
+        self.messages_seen.append([dict(message) for message in messages])
+        if len(self.messages_seen) == 1:
+            self.entered.set()
+            await self.release.wait()
+            return {"choices": [{"message": {"role": "assistant", "content": "Old answer"}}]}
+        return {"choices": [{"message": {"role": "assistant", "content": "Steered answer"}}]}
 
 
 class UnknownMCPWriteProvider(ScriptedProvider):
@@ -288,6 +308,50 @@ async def test_workspace_coordinator_reads_then_edits_with_returned_hash(workspa
     )
     assert review["actor"] == "local-user"
     assert review["file_checks_passed"] == 1
+
+
+async def test_running_run_steering_is_durable_and_used_before_final_review(workspace_tmp_path):
+    store = RunStore(workspace_tmp_path / "run-steering.sqlite3")
+    run_id = store.create_run(
+        objective="Answer the user",
+        acceptance_criteria=[],
+        workspace=None,
+        mode="observe",
+        model="fixture",
+    )["id"]
+    provider = LateSteerProvider()
+    task = asyncio.create_task(Coordinator(store, provider).execute(run_id))
+    try:
+        await asyncio.wait_for(provider.entered.wait(), timeout=5)
+        assert store.get_run(run_id)["state"] == RunState.RUNNING
+        store.append_run_steer(run_id, "Include the user's latest direction.")
+        provider.release.set()
+        await asyncio.wait_for(task, timeout=10)
+    finally:
+        provider.release.set()
+        if not task.done():
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+        await provider.close()
+
+    assert len(provider.messages_seen) == 2
+    assert provider.messages_seen[1][-1] == {
+        "role": "user",
+        "content": "Include the user's latest direction.",
+    }
+    messages = store.conversation_messages(run_id)
+    assert [item["content"] for item in messages if item["role"] == "assistant"] == [
+        "Old answer",
+        "Steered answer",
+    ]
+    assert messages[-2] == {
+        "role": "user",
+        "content": "Include the user's latest direction.",
+    }
+    assert store.get_run(run_id)["state"] == RunState.VERIFYING
 
 
 async def test_fixture_edit_runs_project_validation_before_final_review(

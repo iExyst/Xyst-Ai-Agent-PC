@@ -2201,6 +2201,16 @@ class Coordinator:
         )
         return True
 
+    def _transition_candidate_or_apply_steering(
+        self, run_id: str, owner: str, messages: list[dict[str, Any]]
+    ) -> bool:
+        transitioned, pending_steers = self.store.transition_to_verifying_or_deliver_steers(
+            run_id, owner
+        )
+        if not transitioned:
+            messages.extend(pending_steers)
+        return transitioned
+
     def _tools(self, run_id: str, run: dict[str, Any]) -> list[dict[str, Any]]:
         remaining_iterations = max(
             0, run["limits"]["max_iterations"] - self.store.inference_attempts(run_id) - 1
@@ -2933,6 +2943,113 @@ class Coordinator:
                 messages.append(feedback)
                 retries += 1
 
+    async def _run_model_iterations(
+        self,
+        run_id: str,
+        token: str,
+        run: dict[str, Any],
+        messages: list[dict[str, Any]],
+        history: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        deadline: float,
+        max_iterations: int,
+    ) -> None:
+        prior_iterations = sum(message["role"] == "assistant" for message in history)
+        for iteration in range(prior_iterations, max_iterations):
+            messages.extend(self.store.apply_pending_run_steers(run_id, token))
+            consumed = self.store.inference_attempts(run_id)
+            if consumed >= max_iterations:
+                break
+            response, inference_id = await self._infer_with_stream_recovery(
+                run_id,
+                token,
+                run,
+                messages,
+                tools,
+                deadline=deadline,
+                max_iterations=max_iterations,
+            )
+            choice = validate_completion(response)
+            usage = (
+                TokenUsage.model_validate(response["usage"]).event_payload()
+                if response.get("usage") is not None
+                else None
+            )
+            message = choice.message.model_dump(exclude_none=True)
+            if choice.finish_reason in {"length", "content_filter"}:
+                self.store.append_worker_event(
+                    run_id,
+                    token,
+                    "model.incomplete",
+                    {
+                        "iteration": iteration,
+                        "reason": choice.finish_reason,
+                        "usage": usage,
+                        "inference_id": inference_id,
+                    },
+                )
+                self.store.transition(
+                    run_id,
+                    RunState.BLOCKED,
+                    reason=f"model_{choice.finish_reason}",
+                    owner=token,
+                )
+                return
+            self.store.append_worker_event(
+                run_id,
+                token,
+                "model.message",
+                {
+                    "iteration": iteration,
+                    "message": message,
+                    "usage": usage,
+                    "inference_id": inference_id,
+                },
+            )
+            self.store.check_token_budget(run_id, token, before_inference=False)
+            messages.append(message)
+            calls = message.get("tool_calls", [])
+            if calls and run.get("api_function_tools"):
+                self._stop_at_caller_function_handoff(
+                    run_id, token, cast(list[Any], calls), run["api_function_tools"]
+                )
+                return
+            if calls and run.get("api_text_only"):
+                self.store.transition(
+                    run_id,
+                    RunState.BLOCKED,
+                    reason="tool_call_not_allowed_for_text_api",
+                    owner=token,
+                )
+                return
+            if not calls:
+                if not message.get("content", "").strip():
+                    if run.get("api_stream"):
+                        self.store.transition(
+                            run_id,
+                            RunState.BLOCKED,
+                            reason="model_no_public_response",
+                            owner=token,
+                        )
+                        return
+                    if not self._request_model_response(run_id, token, messages):
+                        return
+                    continue
+                if not self._transition_candidate_or_apply_steering(run_id, token, messages):
+                    continue
+                if await self._check_candidate(
+                    run_id, token, run["file_checks"], messages, deadline
+                ):
+                    return
+                continue
+            if not await self._execute_tool_batch(
+                run_id, token, run, iteration, deadline, calls, tools, messages
+            ):
+                return
+        self.store.transition(
+            run_id, RunState.BLOCKED, reason="iteration_budget_exhausted", owner=token
+        )
+
     async def execute(self, run_id: str, *, max_iterations: int | None = None) -> None:
         if max_iterations is not None and not 1 <= max_iterations <= 100:
             raise ValueError("Iteration budget must be between 1 and 100.")
@@ -3046,107 +3163,14 @@ class Coordinator:
                         owner=token,
                     )
                     return
-                self.store.transition(
-                    run_id, RunState.VERIFYING, reason="restored_candidate_result", owner=token
-                )
-                if await self._check_candidate(
+                if self._transition_candidate_or_apply_steering(
+                    run_id, token, messages
+                ) and await self._check_candidate(
                     run_id, token, run["file_checks"], messages, deadline
                 ):
                     return
-            prior_iterations = sum(message["role"] == "assistant" for message in history)
-            for iteration in range(prior_iterations, max_iterations):
-                consumed = self.store.inference_attempts(run_id)
-                if consumed >= max_iterations:
-                    break
-                response, inference_id = await self._infer_with_stream_recovery(
-                    run_id,
-                    token,
-                    run,
-                    messages,
-                    tools,
-                    deadline=deadline,
-                    max_iterations=max_iterations,
-                )
-                choice = validate_completion(response)
-                usage = (
-                    TokenUsage.model_validate(response["usage"]).event_payload()
-                    if response.get("usage") is not None
-                    else None
-                )
-                message = choice.message.model_dump(exclude_none=True)
-                if choice.finish_reason in {"length", "content_filter"}:
-                    self.store.append_worker_event(
-                        run_id,
-                        token,
-                        "model.incomplete",
-                        {
-                            "iteration": iteration,
-                            "reason": choice.finish_reason,
-                            "usage": usage,
-                            "inference_id": inference_id,
-                        },
-                    )
-                    self.store.transition(
-                        run_id,
-                        RunState.BLOCKED,
-                        reason=f"model_{choice.finish_reason}",
-                        owner=token,
-                    )
-                    return
-                self.store.append_worker_event(
-                    run_id,
-                    token,
-                    "model.message",
-                    {
-                        "iteration": iteration,
-                        "message": message,
-                        "usage": usage,
-                        "inference_id": inference_id,
-                    },
-                )
-                self.store.check_token_budget(run_id, token, before_inference=False)
-                messages.append(message)
-                calls = message.get("tool_calls", [])
-                if calls and run.get("api_function_tools"):
-                    self._stop_at_caller_function_handoff(
-                        run_id, token, cast(list[Any], calls), run["api_function_tools"]
-                    )
-                    return
-                if calls and run.get("api_text_only"):
-                    self.store.transition(
-                        run_id,
-                        RunState.BLOCKED,
-                        reason="tool_call_not_allowed_for_text_api",
-                        owner=token,
-                    )
-                    return
-                if not calls:
-                    if not message.get("content", "").strip():
-                        if run.get("api_stream"):
-                            self.store.transition(
-                                run_id,
-                                RunState.BLOCKED,
-                                reason="model_no_public_response",
-                                owner=token,
-                            )
-                            return
-                        if not self._request_model_response(run_id, token, messages):
-                            return
-                        continue
-                    self.store.transition(
-                        run_id, RunState.VERIFYING, reason="candidate_result_available", owner=token
-                    )
-                    if await self._check_candidate(
-                        run_id, token, run["file_checks"], messages, deadline
-                    ):
-                        return
-                    continue
-                if not await self._execute_tool_batch(
-                    run_id, token, run, iteration, deadline, calls, tools, messages
-                ):
-                    return
-            self.store.transition(
-                run_id, RunState.BLOCKED, reason="iteration_budget_exhausted", owner=token
+            await self._run_model_iterations(
+                run_id, token, run, messages, history, tools, deadline, max_iterations
             )
         except (FilesystemWorkerError, FilesystemWorkerTimeout):
             try:

@@ -3172,6 +3172,76 @@
         "title": "HermesRunStatusResponse",
         "type": "object"
       },
+      "HermesRunSteerRequest": {
+        "additionalProperties": false,
+        "description": "Text-only steering accepted while a durable run is executing.",
+        "properties": {
+          "input": {
+            "anyOf": [
+              {
+                "maxLength": 10000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "maxLength": 10000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "maxLength": 10000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "title": "HermesRunSteerRequest",
+        "type": "object"
+      },
+      "HermesRunSteerResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "accepted": {
+            "const": true,
+            "default": true,
+            "title": "Accepted",
+            "type": "boolean"
+          },
+          "object": {
+            "const": "hermes.run.steer",
+            "default": "hermes.run.steer",
+            "title": "Object",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id"
+        ],
+        "title": "HermesRunSteerResponse",
+        "type": "object"
+      },
       "HermesRunSubmitRequest": {
         "additionalProperties": false,
         "description": "Supported text-only subset of the pinned Hermes native run request.",
@@ -25648,6 +25718,66 @@
           }
         ],
         "summary": "Stream Run Events"
+      }
+    },
+    "/v1/runs/{run_id}/steer": {
+      "post": {
+        "operationId": "steer_compat_run_v1_runs__run_id__steer_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HermesRunSteerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HermesRunSteerResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Run not found."
+          },
+          "409": {
+            "description": "Run is not accepting steer input."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Steer Compat Run"
       }
     },
     "/v1/runs/{run_id}/stop": {

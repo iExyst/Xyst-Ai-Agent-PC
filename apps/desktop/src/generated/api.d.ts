@@ -3778,6 +3778,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/runs/{run_id}/steer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Steer Compat Run */
+        post: operations["steer_compat_run_v1_runs__run_id__steer_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/runs/{run_id}/stop": {
         parameters: {
             query?: never;
@@ -4922,6 +4939,35 @@ export interface components {
             usage?: {
                 [key: string]: number;
             };
+        };
+        /**
+         * HermesRunSteerRequest
+         * @description Text-only steering accepted while a durable run is executing.
+         */
+        HermesRunSteerRequest: {
+            /** Input */
+            input?: string | null;
+            /** Message */
+            message?: string | null;
+            /** Text */
+            text?: string | null;
+        };
+        /** HermesRunSteerResponse */
+        HermesRunSteerResponse: {
+            /**
+             * Accepted
+             * @default true
+             * @constant
+             */
+            accepted: true;
+            /**
+             * Object
+             * @default hermes.run.steer
+             * @constant
+             */
+            object: "hermes.run.steer";
+            /** Run Id */
+            run_id: string;
         };
         /**
          * HermesRunSubmitRequest
@@ -16367,6 +16413,55 @@ export interface operations {
                 content: {
                     "text/event-stream": string;
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    steer_compat_run_v1_runs__run_id__steer_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HermesRunSteerRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HermesRunSteerResponse"];
+                };
+            };
+            /** @description Run not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Run is not accepting steer input. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

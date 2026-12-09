@@ -390,6 +390,29 @@ class HermesRunSubmitRequest(BaseModel):
     session_id: StrictStr | None = Field(default=None, min_length=1, max_length=64)
 
 
+class HermesRunSteerRequest(BaseModel):
+    """Text-only steering accepted while a durable run is executing."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    input: StrictStr | None = Field(default=None, max_length=10_000)
+    message: StrictStr | None = Field(default=None, max_length=10_000)
+    text: StrictStr | None = Field(default=None, max_length=10_000)
+
+    @model_validator(mode="after")
+    def validate_steer_text(self) -> HermesRunSteerRequest:
+        selected = self.input or self.message or self.text
+        if selected is None or not selected.strip():
+            raise ValueError("Provide non-empty steer text in input, message, or text.")
+        return self
+
+    @property
+    def steer_text(self) -> str:
+        selected = self.input or self.message or self.text
+        assert selected is not None
+        return selected.strip()
+
+
 class HermesSessionCreateRequest(BaseModel):
     """Supported empty-session subset of Hermes session creation."""
 
@@ -659,6 +682,14 @@ class HermesRunStatusResponse(BaseModel):
     output: str | None = None
     usage: dict[str, int] = Field(default_factory=dict)
     error: str | None = None
+
+
+class HermesRunSteerResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    object: Literal["hermes.run.steer"] = "hermes.run.steer"
+    run_id: str
+    accepted: Literal[True] = True
 
 
 class HermesSessionChatSubmitResponse(BaseModel):
@@ -12292,7 +12323,7 @@ def create_app(
                 "native_run_submission": True,
                 "native_run_submission_text_only": True,
                 "native_run_approval": False,
-                "native_run_steering": False,
+                "native_run_steering": True,
                 "native_sessions": True,
                 "native_session_list": True,
                 "native_session_search": True,
@@ -12347,6 +12378,7 @@ def create_app(
                 ),
                 "run_status": ApiCapabilityEndpoint(method="GET", path="/v1/runs/{run_id}"),
                 "run_cancel": ApiCapabilityEndpoint(method="DELETE", path="/v1/runs/{run_id}"),
+                "run_steer": ApiCapabilityEndpoint(method="POST", path="/v1/runs/{run_id}/steer"),
                 "run_stop": ApiCapabilityEndpoint(method="POST", path="/v1/runs/{run_id}/stop"),
                 "run_events": ApiCapabilityEndpoint(method="GET", path="/v1/runs/{run_id}/events"),
                 "run_create": ApiCapabilityEndpoint(method="POST", path="/v1/runs"),
@@ -13078,6 +13110,29 @@ def create_app(
             )
             response["error"] = f"Run failed ({category})." if category else "Run failed."
         return HermesRunStatusResponse(**response)
+
+    @app.post(
+        "/v1/runs/{run_id}/steer",
+        response_model=HermesRunSteerResponse,
+        responses={
+            404: {"description": "Run not found."},
+            409: {"description": "Run is not accepting steer input."},
+        },
+    )
+    def steer_compat_run(
+        run_id: str,
+        payload: HermesRunSteerRequest,
+        _: None = Depends(authenticate),
+    ) -> HermesRunSteerResponse | Response:
+        try:
+            run_store.append_run_steer(run_id, payload.steer_text)
+        except KeyError:
+            return JSONResponse(openai_error("Run not found.", "run_not_found", run_id=run_id), 404)
+        except ValueError as exc:
+            return JSONResponse(
+                openai_error(str(exc), "run_not_accepting_steer", run_id=run_id), 409
+            )
+        return HermesRunSteerResponse(run_id=run_id, accepted=True)
 
     @app.delete("/v1/runs/{run_id}")
     async def cancel_compat_run(run_id: str, _: None = Depends(authenticate)) -> dict[str, Any]:
