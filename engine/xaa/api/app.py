@@ -24,7 +24,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Annotated, Any, Literal, cast
 from urllib.parse import quote, urlsplit
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -32,7 +32,7 @@ from zoneinfo import ZoneInfo
 import httpx
 import python_multipart
 from croniter import croniter
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
+from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query, Request, status
 from fastapi import Path as PathParameter
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -660,6 +660,16 @@ class HermesSessionMetadataUpdateRequest(BaseModel):
             if field_name in self.model_fields_set and getattr(self, field_name) is None:
                 raise ValueError(f"Session {field_name} cannot be null.")
         return self
+
+
+class HermesSessionDeleteRequest(BaseModel):
+    """Optional revision fence for replay-safe local Hermes session deletion."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    request_id: StrictStr = Field(min_length=1, max_length=128)
+    expected_revision: StrictInt = Field(ge=0)
+    expected_generation: StrictStr | None = Field(default=None, min_length=1, max_length=64)
 
 
 class HermesSessionChatRequest(BaseModel):
@@ -12687,6 +12697,7 @@ def create_app(
                 "native_session_latest_descendant": True,
                 "native_session_get": True,
                 "native_session_delete": True,
+                "native_session_delete_idempotency": True,
                 "native_session_create": True,
                 "native_session_fork": True,
                 "native_session_model_lock": True,
@@ -13420,16 +13431,42 @@ def create_app(
 
     @app.delete("/api/sessions/{session_id}", response_model=dict[str, Any])
     async def delete_hermes_session(
-        session_id: str, _: None = Depends(authenticate)
+        session_id: str,
+        payload: Annotated[HermesSessionDeleteRequest | None, Body()] = None,
+        _: None = Depends(authenticate),
     ) -> dict[str, Any]:
         try:
-            deleted = cli_chat_store.delete(session_id)
+            if payload is None:
+                deleted = cli_chat_store.delete(session_id)
+                replayed = None
+                result_revision = None
+            else:
+                mutation = cli_chat_store.delete_hermes_session_fenced(
+                    session_id,
+                    request_id=payload.request_id,
+                    expected_revision=payload.expected_revision,
+                    expected_generation=payload.expected_generation,
+                )
+                if mutation is None:
+                    raise HTTPException(status_code=404, detail="Session not found.")
+                result_revision, replayed = mutation
+                deleted = True
         except ChatSessionActiveError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ChatSessionMutationConflictError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         if not deleted:
             raise HTTPException(status_code=404, detail="Session not found.")
+        if replayed is not None:
+            return {
+                "id": session_id,
+                "object": "hermes.session",
+                "deleted": True,
+                "revision": result_revision,
+                "replayed": replayed,
+            }
         return {"id": session_id, "object": "hermes.session", "deleted": True}
 
     @app.get(

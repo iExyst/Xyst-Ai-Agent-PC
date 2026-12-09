@@ -3571,8 +3571,13 @@ def test_hermes_session_list_get_and_delete_are_authenticated(workspace_tmp_path
         assert capabilities["features"]["native_session_title_update"] is True
         assert capabilities["features"]["native_session_update"] is True
         assert capabilities["features"]["native_session_update_idempotency"] is True
+        assert capabilities["features"]["native_session_delete_idempotency"] is True
         assert capabilities["endpoints"]["session_update"] == {
             "method": "PATCH",
+            "path": "/api/sessions/{session_id}",
+        }
+        assert capabilities["endpoints"]["session_delete"] == {
+            "method": "DELETE",
             "path": "/api/sessions/{session_id}",
         }
         created = client.post(
@@ -5527,6 +5532,97 @@ def test_hermes_session_metadata_updates_are_revision_fenced_and_idempotent(
             client.get("/api/sessions/fenced-session", headers=HEADERS).json()["session"]["title"]
             == "Fresh"
         )
+
+
+def test_hermes_session_delete_can_be_revision_fenced_and_replayed(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "session-delete-receipts.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    with TestClient(app) as client:
+        created = client.post(
+            "/api/sessions",
+            headers=HEADERS,
+            json={"id": "fenced-delete", "model": "fixture/model", "title": "Before"},
+        )
+        assert created.status_code == 201
+        snapshot_path = "/api/sessions/fenced-delete/mutation-snapshot"
+        initial = client.get(snapshot_path, headers=HEADERS).json()
+        updated = client.patch(
+            "/api/sessions/fenced-delete",
+            headers=HEADERS,
+            json={
+                "request_id": "prepare-delete",
+                "expected_revision": initial["runtime_revision"],
+                "expected_generation": initial["runtime_generation"],
+                "title": "Updated",
+            },
+        )
+        assert updated.status_code == 200
+        assert updated.json()["revision"] == 1
+
+        stale = client.request(
+            "DELETE",
+            "/api/sessions/fenced-delete",
+            headers=HEADERS,
+            json={
+                "request_id": "stale-delete",
+                "expected_revision": initial["runtime_revision"],
+                "expected_generation": initial["runtime_generation"],
+            },
+        )
+        assert stale.status_code == 409
+        assert stale.json()["detail"] == "session_revision_conflict"
+        assert client.get("/api/sessions/fenced-delete", headers=HEADERS).status_code == 200
+
+        current = client.get(snapshot_path, headers=HEADERS).json()
+        identity = {
+            "request_id": "delete-once",
+            "expected_revision": current["runtime_revision"],
+            "expected_generation": current["runtime_generation"],
+        }
+        first = client.request(
+            "DELETE", "/api/sessions/fenced-delete", headers=HEADERS, json=identity
+        )
+        assert first.status_code == 200
+        assert first.json() == {
+            "id": "fenced-delete",
+            "object": "hermes.session",
+            "deleted": True,
+            "revision": 1,
+            "replayed": False,
+        }
+        retry = client.request(
+            "DELETE", "/api/sessions/fenced-delete", headers=HEADERS, json=identity
+        )
+        assert retry.status_code == 200
+        assert retry.json()["replayed"] is True
+        assert retry.json()["revision"] == 1
+        assert client.get("/api/sessions/fenced-delete", headers=HEADERS).status_code == 404
+
+        recreated = client.post(
+            "/api/sessions",
+            headers=HEADERS,
+            json={"id": "fenced-delete", "model": "fixture/model", "title": "Fresh"},
+        )
+        assert recreated.status_code == 201
+        replay_after_recreation = client.request(
+            "DELETE", "/api/sessions/fenced-delete", headers=HEADERS, json=identity
+        )
+        assert replay_after_recreation.status_code == 200
+        assert replay_after_recreation.json()["replayed"] is True
+        assert (
+            client.get("/api/sessions/fenced-delete", headers=HEADERS).json()["session"]["title"]
+            == "Fresh"
+        )
+        reused_id = client.request(
+            "DELETE",
+            "/api/sessions/fenced-delete",
+            headers=HEADERS,
+            json={**identity, "expected_generation": "different-generation"},
+        )
+        assert reused_id.status_code == 409
+        assert reused_id.json()["detail"] == "mutation_idempotency_conflict"
 
 
 def test_hermes_owner_backfill_is_scoped_and_idempotent(workspace_tmp_path: Path) -> None:

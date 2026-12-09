@@ -6950,6 +6950,10 @@ At the user's request, one local physical-microphone retest recorded for **2 sec
 
 The one newly authorized native desktop retry enumerated the selected physical device and observed its live audio track, but all 34 level windows measured zero RMS. The app rejected silence, retained no WAV or audio samples, stopped the capture tracks, and sent nothing to transcription or model inference. This does not verify speech capture; no additional retry is authorized. Evidence: [`.acceptance/physical-microphone-4f1c3904-cf62-4c8f-bc66-c0c43607e619/report.json`](../.acceptance/physical-microphone-4f1c3904-cf62-4c8f-bc66-c0c43607e619/report.json). Overall project progress remains approximately **74%**.
 
+## Fence Hermes local session deletion (2026-12-09)
+
+`DELETE /api/sessions/{session_id}` retains its existing no-body behavior and now accepts an optional Hermes-style request ID, expected revision, and generation fence. The session existence/revision check, active-run guard, deletion, and metadata-only retry receipt commit in one SQLite transaction. Exact retries remain safe after deletion or recreation of the same session ID; mismatched request IDs/fences return HTTP 409, stale revisions cannot delete a changed session, and active sessions remain protected. Schema 68's receipt table already supports this without a migration. The API/server, migration, and CLI chat suites pass (**208 tests**); the focused metadata/delete regressions pass (**2 tests**). Ruff/format, strict Pyright, OpenAPI audit (**281 operations, 242 schemas**), generated API types, desktop typecheck, **22 client tests**, and diff checks pass. Exact-head hosted acceptance is pending. Overall completion remains approximately **74%**; cross-profile/channel deletion and broader `CHANNEL-API_SERVER` behavior remain partial.
+
 Overall project progress remains approximately **74%**; the current pending-control slice passed exact-head release acceptance, while other approval scopes and broader `CHANNEL-API_SERVER` parity remain open.
 
 ## Match Hermes run pending-control shapes (2026-12-09)

@@ -2084,6 +2084,92 @@ class CLIChatStore:
                 == 1
             )
 
+    def delete_hermes_session_fenced(
+        self,
+        session_id: str,
+        *,
+        request_id: str,
+        expected_revision: int,
+        expected_generation: str | None = None,
+    ) -> tuple[int, bool] | None:
+        """Delete an idle local Hermes session with a durable replay receipt."""
+        self.validate_id(session_id)
+        if not request_id or len(request_id) > 128:
+            raise ValueError("Session mutation request_id must contain 1–128 characters.")
+        if type(expected_revision) is not int or expected_revision < 0:
+            raise ValueError("Session mutation expected_revision must be a non-negative integer.")
+        if expected_generation is not None and (
+            not expected_generation or len(expected_generation) > 64
+        ):
+            raise ValueError("Session mutation expected_generation must contain 1–64 characters.")
+        payload_digest = hashlib.sha256(
+            json.dumps(
+                {
+                    "operation": "delete",
+                    "session_id": session_id,
+                    "expected_revision": expected_revision,
+                    "expected_generation": expected_generation,
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+        now = utc_now()
+        with self.runs.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            receipt = connection.execute(
+                "SELECT session_id,payload_digest,result_revision "
+                "FROM session_mutation_receipts WHERE request_id=?",
+                (request_id,),
+            ).fetchone()
+            if receipt is not None:
+                if (
+                    receipt["session_id"] != session_id
+                    or receipt["payload_digest"] != payload_digest
+                ):
+                    raise ChatSessionMutationConflictError("mutation_idempotency_conflict")
+                return int(receipt["result_revision"]), True
+            session = connection.execute(
+                "SELECT runtime_revision,runtime_generation FROM sessions AS s "
+                "WHERE s.id=? AND s.channel='cli' AND s.account_id='local-user' "
+                "AND EXISTS (SELECT 1 FROM cli_chat_config AS c WHERE c.session_id=s.id)",
+                (session_id,),
+            ).fetchone()
+            if session is None:
+                return None
+            if int(session["runtime_revision"]) != expected_revision:
+                raise ChatSessionMutationConflictError("session_revision_conflict")
+            if (
+                expected_generation is not None
+                and str(session["runtime_generation"]) != expected_generation
+            ):
+                raise ChatSessionMutationConflictError("session_generation_conflict")
+            active = connection.execute(
+                "SELECT 1 FROM runs AS r JOIN run_events AS e ON e.run_id=r.id "
+                "WHERE e.event_type='run.queued' "
+                "AND (json_extract(e.payload,'$.hermes_session_id')=? "
+                "OR json_extract(e.payload,'$.owner_session_id')=?) "
+                "AND r.state NOT IN ('completed','failed','cancelled','blocked','paused') "
+                "LIMIT 1",
+                (session_id, session_id),
+            ).fetchone()
+            if active is not None:
+                raise ChatSessionActiveError("Cannot delete a session while its run is active.")
+            deleted = connection.execute(
+                "DELETE FROM sessions WHERE id=? AND channel='cli' AND account_id='local-user' "
+                "AND EXISTS (SELECT 1 FROM cli_chat_config AS c WHERE c.session_id=sessions.id)",
+                (session_id,),
+            ).rowcount
+            if deleted != 1:
+                return None
+            connection.execute(
+                "INSERT INTO session_mutation_receipts "
+                "(request_id,session_id,payload_digest,result_revision,created_at) "
+                "VALUES(?,?,?,?,?)",
+                (request_id, session_id, payload_digest, expected_revision, now),
+            )
+            return expected_revision, False
+
     def delete_many(self, session_ids: list[str]) -> tuple[int, list[str]]:
         """Delete selected owned local sessions in one transaction, skipping active runs."""
         if len(session_ids) > 500:

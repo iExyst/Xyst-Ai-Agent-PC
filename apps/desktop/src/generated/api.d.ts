@@ -5353,6 +5353,18 @@ export interface components {
             title?: string | null;
         };
         /**
+         * HermesSessionDeleteRequest
+         * @description Optional revision fence for replay-safe local Hermes session deletion.
+         */
+        HermesSessionDeleteRequest: {
+            /** Expected Generation */
+            expected_generation?: string | null;
+            /** Expected Revision */
+            expected_revision: number;
+            /** Request Id */
+            request_id: string;
+        };
+        /**
          * HermesSessionForkRequest
          * @description Supported session-ID and title subset of Hermes session forking.
          */
@@ -9208,7 +9220,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["HermesSessionDeleteRequest"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

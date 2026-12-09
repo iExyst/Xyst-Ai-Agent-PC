@@ -4004,6 +4004,42 @@
         "title": "HermesSessionCreateRequest",
         "type": "object"
       },
+      "HermesSessionDeleteRequest": {
+        "additionalProperties": false,
+        "description": "Optional revision fence for replay-safe local Hermes session deletion.",
+        "properties": {
+          "expected_generation": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Generation"
+          },
+          "expected_revision": {
+            "minimum": 0.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          },
+          "request_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "expected_revision"
+        ],
+        "title": "HermesSessionDeleteRequest",
+        "type": "object"
+      },
       "HermesSessionForkRequest": {
         "additionalProperties": false,
         "description": "Supported session-ID and title subset of Hermes session forking.",
@@ -14279,6 +14315,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/HermesSessionDeleteRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
