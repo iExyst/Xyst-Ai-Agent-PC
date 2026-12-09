@@ -651,6 +651,7 @@ class HermesRunStatusResponse(BaseModel):
 
     object: Literal["hermes.run"] = "hermes.run"
     run_id: str
+    session_id: str | None = None
     status: str
     model: str | None
     created_at: str
@@ -13051,6 +13052,9 @@ def create_app(
             "output": output,
             "usage": usage,
         }
+        session_id = run_store.hermes_session_id_for_run(run_id)
+        if session_id is not None:
+            response["session_id"] = session_id
         if record["state"] == RunState.FAILED.value:
             reason: str | None = None
             events: list[dict[str, Any]] = run_store.list_events(run_id)

@@ -2847,6 +2847,17 @@ class RunStore:
             ).fetchall()
         return [str(row["id"]) for row in rows]
 
+    def hermes_session_id_for_run(self, run_id: str) -> str | None:
+        """Return the external Hermes session ID supplied with a native run, if any."""
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT json_extract(payload,'$.hermes_session_id') FROM run_events "
+                "WHERE run_id=? AND event_type='run.queued' ORDER BY sequence LIMIT 1",
+                (run_id,),
+            ).fetchone()
+        value = row[0] if row is not None else None
+        return value if isinstance(value, str) else None
+
     def hermes_session_has_active_run(self, session_id: str) -> bool:
         """Prevent two asynchronous runs from reading and extending one session at once."""
         with self._connection() as connection:

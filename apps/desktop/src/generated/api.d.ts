@@ -4912,6 +4912,8 @@ export interface components {
             output?: string | null;
             /** Run Id */
             run_id: string;
+            /** Session Id */
+            session_id?: string | null;
             /** Status */
             status: string;
             /** Updated At */

@@ -2589,7 +2589,12 @@ def test_hermes_native_run_submission_is_durable_text_only_and_idempotent(worksp
         first = client.post(
             "/v1/runs",
             headers=headers,
-            json={"input": "Inspect this", "model": "fixture/model", "instructions": "Be concise"},
+            json={
+                "input": "Inspect this",
+                "model": "fixture/model",
+                "instructions": "Be concise",
+                "session_id": "poll-session-1",
+            },
         )
         assert first.status_code == 202
         assert first.json()["status"] in {"queued", "running", "failed"}
@@ -2598,6 +2603,7 @@ def test_hermes_native_run_submission_is_durable_text_only_and_idempotent(worksp
         assert polled.status_code == 200
         assert polled.json()["object"] == "hermes.run"
         assert polled.json()["run_id"] == first.json()["run_id"]
+        assert polled.json()["session_id"] == "poll-session-1"
         assert polled.json()["model"] == "fixture/model"
         assert polled.json()["status"] in {
             "queued",
@@ -2620,7 +2626,12 @@ def test_hermes_native_run_submission_is_durable_text_only_and_idempotent(worksp
         replay = client.post(
             "/v1/runs",
             headers=headers,
-            json={"input": "Inspect this", "model": "fixture/model", "instructions": "Be concise"},
+            json={
+                "input": "Inspect this",
+                "model": "fixture/model",
+                "instructions": "Be concise",
+                "session_id": "poll-session-1",
+            },
         )
         assert replay.status_code == 202
         assert replay.json()["run_id"] == first.json()["run_id"]
@@ -2804,6 +2815,7 @@ def test_hermes_run_status_exposes_completed_output_and_usage(workspace_tmp_path
         status = client.get(f"/v1/runs/{run_id}", headers=headers)
         assert status.status_code == 200
         assert status.json()["status"] == "completed"
+        assert "session_id" not in status.json()
         assert status.json()["output"] == "Verified fixture answer"
         assert "error" not in status.json()
         assert status.json()["usage"] == {
