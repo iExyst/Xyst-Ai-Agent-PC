@@ -371,9 +371,10 @@ def create_schedule(
     store: RunStore,
     *,
     start_at: str,
-    frequency: Literal["once", "daily", "weekly"] = "once",
+    frequency: Literal["once", "daily", "weekly", "interval"] = "once",
     policy: Literal["skip", "run_once"] = "skip",
     grace_minutes: int | None = None,
+    interval_minutes: int | None = None,
 ) -> dict[str, Any]:
     return ScheduleStore(store).create(
         objective="Inspect the workspace",
@@ -382,6 +383,7 @@ def create_schedule(
         model="fixture/model",
         start_at=parse_local_time(start_at),
         frequency=frequency,
+        interval_minutes=interval_minutes,
         timezone="UTC",
         missed_run_policy=policy,
         grace_minutes=grace_minutes,
@@ -406,6 +408,32 @@ def test_schedule_grace_minutes_override_controls_late_skip(workspace_tmp_path: 
     assert saved is not None
     assert saved["executions"][0]["state"] == "queued"
     assert saved["recurrence"]["grace_minutes"] == 5
+    assert submitted == run_ids
+
+
+@pytest.mark.parametrize(
+    ("frequency", "interval_minutes"),
+    [("daily", None), ("interval", 20)],
+)
+def test_default_schedule_grace_scales_with_cadence(
+    workspace_tmp_path: Path,
+    frequency: Literal["daily", "interval"],
+    interval_minutes: int | None,
+) -> None:
+    store = RunStore(workspace_tmp_path / f"default-grace-{frequency}.sqlite3")
+    schedule = create_schedule(
+        store,
+        start_at="2025-01-01T12:00",
+        frequency=frequency,
+        interval_minutes=interval_minutes,
+    )
+    submitted: list[str] = []
+    run_ids = ScheduleService(store, submitted.append).tick(datetime(2025, 1, 1, 12, 5, tzinfo=UTC))
+    assert len(run_ids) == 1
+    saved = ScheduleStore(store).get(schedule["id"])
+    assert saved is not None
+    assert saved["executions"][0]["state"] == "queued"
+    assert "grace_minutes" not in saved["recurrence"]
     assert submitted == run_ids
 
 

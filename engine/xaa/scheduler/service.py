@@ -23,9 +23,54 @@ from xaa.storage.schedules import (
 )
 
 logger = logging.getLogger(__name__)
-MISSED_GRACE = timedelta(seconds=60)
-ONESHOT_MISSED_GRACE = timedelta(seconds=120)
+MIN_MISSED_GRACE_SECONDS = 120
+MAX_MISSED_GRACE_SECONDS = 7200
 MAX_DST_CATCHUP_LOOKBACK = 8
+
+
+def missed_run_grace(
+    frequency: str,
+    recurrence: dict[str, Any],
+    *,
+    occurrence: datetime,
+) -> timedelta:
+    """Return Hermes' explicit or cadence-derived missed-run window."""
+    grace_minutes = recurrence.get("grace_minutes")
+    if (
+        isinstance(grace_minutes, int)
+        and not isinstance(grace_minutes, bool)
+        and 0 <= grace_minutes <= 1440
+    ):
+        return timedelta(seconds=max(MIN_MISSED_GRACE_SECONDS, grace_minutes * 60))
+
+    period_seconds: float | None = None
+    if frequency == "daily":
+        period_seconds = 24 * 60 * 60
+    elif frequency == "weekly":
+        period_seconds = 7 * 24 * 60 * 60
+    elif frequency == "interval":
+        interval_minutes = recurrence.get("interval_minutes")
+        if isinstance(interval_minutes, int) and not isinstance(interval_minutes, bool):
+            period_seconds = interval_minutes * 60
+    elif frequency == "cron":
+        expression = recurrence.get("cron_expression")
+        if isinstance(expression, str):
+            try:
+                next_occurrence = croniter(
+                    expression, occurrence, max_years_between_matches=50
+                ).get_next(datetime)
+            except (TypeError, ValueError, OverflowError):
+                next_occurrence = occurrence
+            period_seconds = (next_occurrence - occurrence).total_seconds()
+
+    if period_seconds is None or period_seconds <= 0:
+        return timedelta(seconds=MIN_MISSED_GRACE_SECONDS)
+    return timedelta(
+        seconds=max(
+            MIN_MISSED_GRACE_SECONDS,
+            min(int(period_seconds) // 2, MAX_MISSED_GRACE_SECONDS),
+        )
+    )
 
 
 def _occurrence_at(start: datetime, frequency: str, index: int) -> datetime:
@@ -206,21 +251,11 @@ class ScheduleService:
                         outcome = "run"
                 else:
                     late_by = current - instant
-                    grace_minutes = recurrence.get("grace_minutes")
-                    if (
-                        isinstance(grace_minutes, int)
-                        and not isinstance(grace_minutes, bool)
-                        and 0 <= grace_minutes <= 1440
-                    ):
-                        # Hermes keeps a 120-second scheduler-tick tolerance even when an
-                        # explicit zero-minute override asks to skip missed work.
-                        grace = timedelta(seconds=max(120, grace_minutes * 60))
-                    else:
-                        grace = (
-                            ONESHOT_MISSED_GRACE
-                            if frequency in {"once", "once_utc"}
-                            else MISSED_GRACE
-                        )
+                    grace = missed_run_grace(
+                        frequency,
+                        recurrence,
+                        occurrence=occurrence,
+                    )
                     outcome = (
                         "missed" if policy == "skip" and (late_by > grace or count > 1) else "run"
                     )
