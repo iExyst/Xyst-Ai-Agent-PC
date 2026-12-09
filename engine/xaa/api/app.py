@@ -710,6 +710,23 @@ class HermesRunSubmitResponse(BaseModel):
     replayed: bool
 
 
+class HermesRunApprovalEvent(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    event: Literal["approval.request"]
+    run_id: str
+    timestamp: float
+    scope: str
+    pattern_key: str
+    description: str
+    allow_session: bool
+    allow_permanent: bool
+    smart_denied: bool
+    choices: list[Literal["once", "session", "always", "deny"]]
+    request_id: str
+    execution_generation: int
+
+
 class HermesRunStatusResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -724,7 +741,7 @@ class HermesRunStatusResponse(BaseModel):
     usage: dict[str, int] = Field(default_factory=dict)
     error: str | None = None
     pending_steer: str | None = None
-    approval: dict[str, Any] | None = None
+    approval: HermesRunApprovalEvent | None = None
     pending_controls: list[dict[str, Any]] = Field(
         default_factory=lambda: cast(list[dict[str, Any]], [])
     )
@@ -766,13 +783,13 @@ def hermes_approval_request_event(
     *,
     timestamp: str | None = None,
     allow_session: bool,
-) -> dict[str, Any]:
+) -> HermesRunApprovalEvent:
     """Project the durable local grant request into Hermes' run approval event shape."""
     try:
         event_timestamp = datetime.fromisoformat(timestamp or "").timestamp()
     except (TypeError, ValueError, OverflowError):
         event_timestamp = time.time()
-    choices: list[str] = ["once"]
+    choices: list[Literal["once", "session", "always", "deny"]] = ["once"]
     if allow_session:
         choices.append("session")
     choices.extend(("always", "deny"))
@@ -780,20 +797,20 @@ def hermes_approval_request_event(
     description = approval.get("action_summary")
     if not isinstance(description, str) or not description.strip():
         description = "An action requires your approval."
-    return {
-        "event": "approval.request",
-        "run_id": run_id,
-        "timestamp": event_timestamp,
-        "scope": scope,
-        "pattern_key": scope,
-        "description": description,
-        "allow_session": allow_session,
-        "allow_permanent": True,
-        "smart_denied": False,
-        "choices": choices,
-        "request_id": approval.get("request_id"),
-        "execution_generation": approval.get("execution_generation"),
-    }
+    return HermesRunApprovalEvent(
+        event="approval.request",
+        run_id=run_id,
+        timestamp=event_timestamp,
+        scope=scope,
+        pattern_key=scope,
+        description=description,
+        allow_session=allow_session,
+        allow_permanent=True,
+        smart_denied=False,
+        choices=choices,
+        request_id=str(approval.get("request_id", "")),
+        execution_generation=int(approval.get("execution_generation", 1)),
+    )
 
 
 class HermesSessionChatSubmitResponse(BaseModel):
@@ -10157,7 +10174,7 @@ def create_app(
                             )
                             yield (
                                 f"id: {sequence}\nevent: approval.request\n"
-                                f"data: {json.dumps(approval_event)}\n\n"
+                                f"data: {json.dumps(approval_event.model_dump(mode='json'))}\n\n"
                             )
                             continue
                     if hermes_run_stream and event.get("event_type") == "run.approval_responded":

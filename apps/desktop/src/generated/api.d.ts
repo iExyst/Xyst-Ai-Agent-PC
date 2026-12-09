@@ -5003,16 +5003,45 @@ export interface components {
             /** Prompt */
             prompt?: string | null;
         };
+        /** HermesRunApprovalEvent */
+        HermesRunApprovalEvent: {
+            /** Allow Permanent */
+            allow_permanent: boolean;
+            /** Allow Session */
+            allow_session: boolean;
+            /** Choices */
+            choices: ("once" | "session" | "always" | "deny")[];
+            /** Description */
+            description: string;
+            /**
+             * Event
+             * @constant
+             */
+            event: "approval.request";
+            /** Execution Generation */
+            execution_generation: number;
+            /** Pattern Key */
+            pattern_key: string;
+            /** Request Id */
+            request_id: string;
+            /** Run Id */
+            run_id: string;
+            /** Scope */
+            scope: string;
+            /** Smart Denied */
+            smart_denied: boolean;
+            /** Timestamp */
+            timestamp: number;
+        };
         /**
          * HermesRunApprovalRequest
          * @description Owner decision for a pending, narrowly scoped run approval.
          */
         HermesRunApprovalRequest: {
-            /**
-             * Decision
-             * @enum {string}
-             */
-            decision: "once" | "session" | "always" | "deny";
+            /** Choice */
+            choice?: ("once" | "session" | "always" | "deny") | null;
+            /** Decision */
+            decision?: ("once" | "session" | "always" | "deny") | null;
             /** Execution Generation */
             execution_generation: number;
             /** Request Id */
@@ -5026,6 +5055,11 @@ export interface components {
              * @constant
              */
             accepted: true;
+            /**
+             * Choice
+             * @enum {string}
+             */
+            choice: "once" | "session" | "always" | "deny";
             /**
              * Decision
              * @enum {string}
@@ -5087,6 +5121,7 @@ export interface components {
         };
         /** HermesRunStatusResponse */
         HermesRunStatusResponse: {
+            approval?: components["schemas"]["HermesRunApprovalEvent"] | null;
             /** Created At */
             created_at: string;
             /** Error */

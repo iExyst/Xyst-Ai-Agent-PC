@@ -3104,19 +3104,122 @@
         "title": "HermesJobRunRequest",
         "type": "object"
       },
+      "HermesRunApprovalEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "allow_permanent": {
+            "title": "Allow Permanent",
+            "type": "boolean"
+          },
+          "allow_session": {
+            "title": "Allow Session",
+            "type": "boolean"
+          },
+          "choices": {
+            "items": {
+              "enum": [
+                "once",
+                "session",
+                "always",
+                "deny"
+              ],
+              "type": "string"
+            },
+            "title": "Choices",
+            "type": "array"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "event": {
+            "const": "approval.request",
+            "title": "Event",
+            "type": "string"
+          },
+          "execution_generation": {
+            "title": "Execution Generation",
+            "type": "integer"
+          },
+          "pattern_key": {
+            "title": "Pattern Key",
+            "type": "string"
+          },
+          "request_id": {
+            "title": "Request Id",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          },
+          "smart_denied": {
+            "title": "Smart Denied",
+            "type": "boolean"
+          },
+          "timestamp": {
+            "title": "Timestamp",
+            "type": "number"
+          }
+        },
+        "required": [
+          "event",
+          "run_id",
+          "timestamp",
+          "scope",
+          "pattern_key",
+          "description",
+          "allow_session",
+          "allow_permanent",
+          "smart_denied",
+          "choices",
+          "request_id",
+          "execution_generation"
+        ],
+        "title": "HermesRunApprovalEvent",
+        "type": "object"
+      },
       "HermesRunApprovalRequest": {
         "additionalProperties": false,
         "description": "Owner decision for a pending, narrowly scoped run approval.",
         "properties": {
-          "decision": {
-            "enum": [
-              "once",
-              "session",
-              "always",
-              "deny"
+          "choice": {
+            "anyOf": [
+              {
+                "enum": [
+                  "once",
+                  "session",
+                  "always",
+                  "deny"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
             ],
-            "title": "Decision",
-            "type": "string"
+            "title": "Choice"
+          },
+          "decision": {
+            "anyOf": [
+              {
+                "enum": [
+                  "once",
+                  "session",
+                  "always",
+                  "deny"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision"
           },
           "execution_generation": {
             "minimum": 1.0,
@@ -3132,8 +3235,7 @@
         },
         "required": [
           "request_id",
-          "execution_generation",
-          "decision"
+          "execution_generation"
         ],
         "title": "HermesRunApprovalRequest",
         "type": "object"
@@ -3146,6 +3248,16 @@
             "default": true,
             "title": "Accepted",
             "type": "boolean"
+          },
+          "choice": {
+            "enum": [
+              "once",
+              "session",
+              "always",
+              "deny"
+            ],
+            "title": "Choice",
+            "type": "string"
           },
           "decision": {
             "enum": [
@@ -3181,6 +3293,7 @@
         "required": [
           "run_id",
           "request_id",
+          "choice",
           "decision"
         ],
         "title": "HermesRunApprovalResponse",
@@ -3256,6 +3369,16 @@
       "HermesRunStatusResponse": {
         "additionalProperties": false,
         "properties": {
+          "approval": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HermesRunApprovalEvent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "created_at": {
             "title": "Created At",
             "type": "string"
