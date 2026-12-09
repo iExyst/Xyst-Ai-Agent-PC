@@ -3183,9 +3183,38 @@ def test_v1_run_approval_is_scoped_to_the_interactive_run_and_decision(
         hermes_status = client.get(f"/v1/runs/{run_id}", headers=HEADERS)
         assert hermes_status.status_code == 200
         assert hermes_status.json()["pending_controls"] == [expected_control]
+        approval_status = hermes_status.json()["approval"]
+        assert approval_status["event"] == "approval.request"
+        assert approval_status["run_id"] == run_id
+        assert approval_status["scope"] == "web.search"
+        assert approval_status["choices"] == ["once", "always", "deny"]
+        assert approval_status["request_id"] == pending["request_id"]
+        assert approval_status["execution_generation"] == pending["execution_generation"]
+        assert isinstance(approval_status["timestamp"], (int, float))
+        session_status = client.get(
+            f"/v1/runs/{runs['session']['id']}", headers=HEADERS
+        ).json()
+        assert session_status["approval"]["choices"] == ["once", "session", "always", "deny"]
+        with client.stream("GET", f"/v1/runs/{run_id}/events", headers=HEADERS) as stream:
+            event_name: str | None = None
+            event_data: dict[str, Any] | None = None
+            for line in stream.iter_lines():
+                if line.startswith("event: "):
+                    event_name = line.removeprefix("event: ")
+                elif line.startswith("data: "):
+                    candidate = json.loads(line.removeprefix("data: "))
+                    if event_name == "approval.request":
+                        event_data = candidate
+                        break
+            assert event_data is not None
+            assert event_name == "approval.request"
+            assert event_data["request_id"] == pending["request_id"]
+            assert event_data["execution_generation"] == pending["execution_generation"]
         capabilities = client.get("/v1/capabilities", headers=HEADERS)
         assert capabilities.status_code == 200
         assert capabilities.json()["features"]["native_run_approval_web_search"] is True
+        assert capabilities.json()["features"]["approval_events"] is True
+        assert capabilities.json()["features"]["run_approval_response"] is True
         assert "/v1/runs/{run_id}/approval" in {
             endpoint["path"] for endpoint in capabilities.json()["endpoints"].values()
         }
@@ -3195,7 +3224,7 @@ def test_v1_run_approval_is_scoped_to_the_interactive_run_and_decision(
             json={
                 "request_id": pending["request_id"],
                 "execution_generation": pending["execution_generation"] + 1,
-                "decision": "once",
+                "choice": "once",
             },
         )
         assert stale.status_code == 409
@@ -3209,9 +3238,26 @@ def test_v1_run_approval_is_scoped_to_the_interactive_run_and_decision(
             },
         )
         assert allowed.status_code == 200, allowed.text
+        assert allowed.json()["choice"] == "once"
         assert allowed.json()["decision"] == "once"
         assert store.get_run(run_id)["approved_web_search"] is True
         assert store.pending_run_approval(run_id) is None
+        with client.stream("GET", f"/v1/runs/{run_id}/events", headers=HEADERS) as stream:
+            response_event: dict[str, Any] | None = None
+            event_name = None
+            for line in stream.iter_lines():
+                if line.startswith("event: "):
+                    event_name = line.removeprefix("event: ")
+                elif line.startswith("data: "):
+                    candidate = json.loads(line.removeprefix("data: "))
+                    if event_name == "approval.responded":
+                        response_event = candidate
+                        break
+            assert response_event is not None
+            assert response_event["event"] == "approval.responded"
+            assert response_event["run_id"] == run_id
+            assert response_event["request_id"] == pending["request_id"]
+            assert response_event["choice"] == "once"
 
         denied_id = str(runs["deny"]["id"])
         denied_request = requests["deny"]

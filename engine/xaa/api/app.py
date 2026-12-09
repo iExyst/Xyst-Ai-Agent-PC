@@ -442,7 +442,16 @@ class HermesRunApprovalRequest(BaseModel):
 
     request_id: StrictStr = Field(min_length=1, max_length=128)
     execution_generation: StrictInt = Field(ge=1)
-    decision: Literal["once", "session", "always", "deny"]
+    choice: Literal["once", "session", "always", "deny"] | None = None
+    decision: Literal["once", "session", "always", "deny"] | None = None
+
+    @model_validator(mode="after")
+    def validate_choice(self) -> HermesRunApprovalRequest:
+        if self.choice is None and self.decision is None:
+            raise ValueError("Approval requires a choice.")
+        if self.choice is not None and self.decision is not None and self.choice != self.decision:
+            raise ValueError("Approval choice and decision must match when both are supplied.")
+        return self
 
 
 class HermesSessionCreateRequest(BaseModel):
@@ -715,6 +724,7 @@ class HermesRunStatusResponse(BaseModel):
     usage: dict[str, int] = Field(default_factory=dict)
     error: str | None = None
     pending_steer: str | None = None
+    approval: dict[str, Any] | None = None
     pending_controls: list[dict[str, Any]] = Field(
         default_factory=lambda: cast(list[dict[str, Any]], [])
     )
@@ -746,7 +756,44 @@ class HermesRunApprovalResponse(BaseModel):
     request_id: str
     accepted: Literal[True] = True
     status: Literal["queued"] = "queued"
+    choice: Literal["once", "session", "always", "deny"]
     decision: Literal["once", "session", "always", "deny"]
+
+
+def hermes_approval_request_event(
+    run_id: str,
+    approval: dict[str, Any],
+    *,
+    timestamp: str | None = None,
+    allow_session: bool,
+) -> dict[str, Any]:
+    """Project the durable local grant request into Hermes' run approval event shape."""
+    try:
+        event_timestamp = datetime.fromisoformat(timestamp or "").timestamp()
+    except (TypeError, ValueError, OverflowError):
+        event_timestamp = time.time()
+    choices: list[str] = ["once"]
+    if allow_session:
+        choices.append("session")
+    choices.extend(("always", "deny"))
+    scope = str(approval.get("scope", ""))
+    description = approval.get("action_summary")
+    if not isinstance(description, str) or not description.strip():
+        description = "An action requires your approval."
+    return {
+        "event": "approval.request",
+        "run_id": run_id,
+        "timestamp": event_timestamp,
+        "scope": scope,
+        "pattern_key": scope,
+        "description": description,
+        "allow_session": allow_session,
+        "allow_permanent": True,
+        "smart_denied": False,
+        "choices": choices,
+        "request_id": approval.get("request_id"),
+        "execution_generation": approval.get("execution_generation"),
+    }
 
 
 class HermesSessionChatSubmitResponse(BaseModel):
@@ -10068,6 +10115,7 @@ def create_app(
             raise HTTPException(
                 status_code=400, detail="Last-Event-ID must be a sequence number."
             ) from exc
+        hermes_run_stream = request.url.path.startswith("/v1/runs/")
 
         async def events() -> AsyncIterator[str]:
             sequence = cursor
@@ -10095,6 +10143,50 @@ def create_app(
                                 **payload_data,
                                 "pending_steer": pending_steer,
                             }
+                    if hermes_run_stream and event.get("event_type") == "run.approval_requested":
+                        approval_value = event.get("payload")
+                        if isinstance(approval_value, dict):
+                            approval_data = cast(dict[str, Any], approval_value)
+                            owner_session = run.get("owner_session_id") if run else None
+                            approval_event = hermes_approval_request_event(
+                                run_id,
+                                approval_data,
+                                timestamp=event.get("created_at"),
+                                allow_session=isinstance(owner_session, str) and bool(owner_session),
+                            )
+                            yield (
+                                f"id: {sequence}\nevent: approval.request\n"
+                                f"data: {json.dumps(approval_event)}\n\n"
+                            )
+                            continue
+                    if hermes_run_stream and event.get("event_type") == "run.approval_responded":
+                        approval_value = event.get("payload")
+                        if isinstance(approval_value, dict):
+                            approval_data = cast(dict[str, Any], approval_value)
+                            try:
+                                event_timestamp = datetime.fromisoformat(
+                                    str(event.get("created_at", ""))
+                                ).timestamp()
+                            except (TypeError, ValueError, OverflowError):
+                                event_timestamp = time.time()
+                            choice_value = approval_data.get("decision")
+                            choice = choice_value if isinstance(choice_value, str) else None
+                            request_id_value = approval_data.get("request_id")
+                            response_request_id = (
+                                request_id_value if isinstance(request_id_value, str) else None
+                            )
+                            approval_response = {
+                                "event": "approval.responded",
+                                "run_id": run_id,
+                                "timestamp": event_timestamp,
+                                "request_id": response_request_id,
+                                "choice": choice,
+                            }
+                            yield (
+                                f"id: {sequence}\nevent: approval.responded\n"
+                                f"data: {json.dumps(approval_response)}\n\n"
+                            )
+                            continue
                     yield f"id: {sequence}\nevent: run_event\ndata: {json.dumps(event)}\n\n"
                 if run is None or run["state"] in terminal_states:
                     terminal_payload: dict[str, Any] = {"sequence": sequence}
@@ -12408,6 +12500,8 @@ def create_app(
                 "native_run_submission_text_only": True,
                 "native_run_approval": True,
                 "native_run_approval_web_search": True,
+                "approval_events": True,
+                "run_approval_response": True,
                 "native_run_clarification": True,
                 "native_run_steering": True,
                 "native_sessions": True,
@@ -13193,6 +13287,13 @@ def create_app(
         pending_control = pending_approval or pending_clarification
         if pending_control is not None:
             response["pending_controls"] = [pending_control]
+        if pending_approval is not None:
+            response["approval"] = hermes_approval_request_event(
+                run_id,
+                pending_approval,
+                timestamp=record.get("updated_at"),
+                allow_session=bool(record.get("owner_session_id")),
+            )
         if record["state"] == RunState.FAILED.value:
             reason: str | None = None
             events: list[dict[str, Any]] = run_store.list_events(run_id)
@@ -13289,12 +13390,15 @@ def create_app(
         _: None = Depends(authenticate),
     ) -> HermesRunApprovalResponse | Response:
         try:
+            decision = payload.choice or payload.decision
+            if decision is None:
+                raise ValueError("Approval requires a choice.")
             record = await asyncio.to_thread(
                 run_store.respond_run_approval,
                 run_id,
                 request_id=payload.request_id,
                 execution_generation=payload.execution_generation,
-                decision=payload.decision,
+                decision=decision,
             )
         except KeyError:
             return JSONResponse(openai_error("Run not found.", "run_not_found", run_id=run_id), 404)
@@ -13307,7 +13411,8 @@ def create_app(
             request_id=payload.request_id,
             accepted=True,
             status=cast(Literal["queued"], record["state"]),
-            decision=payload.decision,
+            choice=decision,
+            decision=decision,
         )
 
     @app.get("/permissions/grants", response_model=list[PermissionGrant])
