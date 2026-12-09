@@ -142,7 +142,7 @@ export class EngineClient {
   }
 
   createRun(input: CreateRun, signal?: AbortSignal): Promise<Run> {
-    return this.#request('/runs', { method: 'POST', body: JSON.stringify(input), ...(signal ? { signal } : {}) });
+    return this.#request('/runs', { method: 'POST', body: JSON.stringify({ ...input, owner_interaction_available: true }), ...(signal ? { signal } : {}) });
   }
 
   chatSessions(): Promise<ChatSessionSummary[]> { return this.#request('/chat/sessions'); }

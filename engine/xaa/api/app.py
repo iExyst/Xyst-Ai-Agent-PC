@@ -313,6 +313,7 @@ class CreateRunRequest(BaseModel):
     workspace: str | None = Field(default=None, max_length=2_048)
     mode: Literal["observe", "workspace"] = "observe"
     model: str | None = Field(default=None, max_length=256)
+    owner_interaction_available: StrictBool = False
     max_iterations: int = Field(default=8, ge=1, le=100)
     max_seconds: int = Field(default=900, ge=1, le=86400)
     max_total_tokens: int | None = Field(default=None, ge=1, le=100_000_000, strict=True)
@@ -8869,6 +8870,7 @@ def create_app(
                 workspace=payload.workspace,
                 mode=payload.mode,
                 model=payload.model,
+                owner_interaction_available=payload.owner_interaction_available,
                 max_iterations=payload.max_iterations,
                 max_seconds=payload.max_seconds,
                 max_total_tokens=payload.max_total_tokens,

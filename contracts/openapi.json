@@ -1755,6 +1755,11 @@
             "title": "Objective",
             "type": "string"
           },
+          "owner_interaction_available": {
+            "default": false,
+            "title": "Owner Interaction Available",
+            "type": "boolean"
+          },
           "pre_inference_token_reservations": {
             "default": false,
             "description": "Require exact prompt counting and a durable token hold before each inference.",

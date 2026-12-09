@@ -152,6 +152,7 @@ test('client sends bearer token and objective only to the loopback engine', asyn
   assert.equal(request.url, 'http://127.0.0.1:8765/runs');
   assert.equal(request.init.headers.get('Authorization'), `Bearer ${'x'.repeat(32)}`);
   assert.equal(JSON.parse(request.init.body).objective, 'Inspect source');
+  assert.equal(JSON.parse(request.init.body).owner_interaction_available, true);
   assert.equal(request.init.redirect, 'error');
 });
 

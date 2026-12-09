@@ -127,6 +127,7 @@ async def test_run_clarification_pauses_durably_and_resumes_from_owner_answer(
         workspace=None,
         mode="observe",
         model="fixture/model",
+        owner_interaction_available=True,
     )
     provider = ClarificationProvider()
     try:
@@ -160,6 +161,42 @@ async def test_run_clarification_pauses_durably_and_resumes_from_owner_answer(
             and event["payload"]["message"].get("content") == "I will use Markdown."
             for event in store.list_events(run["id"])
         )
+    finally:
+        await provider.close()
+
+
+async def test_clarification_tool_is_limited_to_interactive_desktop_runs(workspace_tmp_path):
+    store = RunStore(workspace_tmp_path / "run-clarification-owner-scope.sqlite3")
+    desktop_run = store.create_run(
+        objective="A desktop owner can answer",
+        acceptance_criteria=[],
+        workspace=None,
+        mode="observe",
+        model="fixture/model",
+        owner_interaction_available=True,
+    )
+    external_run = store.create_run(
+        objective="An external caller cannot receive desktop prompts",
+        acceptance_criteria=[],
+        workspace=None,
+        mode="observe",
+        model="fixture/model",
+        memory_scope=None,
+    )
+    provider = LMStudioProvider()
+    coordinator = Coordinator(store, provider)
+    try:
+        desktop_names = {
+            item["function"]["name"] for item in coordinator._tools(desktop_run["id"], desktop_run)
+        }
+        external_names = {
+            item["function"]["name"]
+            for item in coordinator._tools(external_run["id"], external_run)
+        }
+        assert "request_clarification" in desktop_names
+        assert "request_clarification" not in external_names
+        assert store.owner_interaction_available(desktop_run["id"])
+        assert not store.owner_interaction_available(external_run["id"])
     finally:
         await provider.close()
 

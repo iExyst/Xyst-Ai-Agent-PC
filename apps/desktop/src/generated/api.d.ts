@@ -4514,6 +4514,11 @@ export interface components {
             /** Objective */
             objective: string;
             /**
+             * Owner Interaction Available
+             * @default false
+             */
+            owner_interaction_available: boolean;
+            /**
              * Pre Inference Token Reservations
              * @description Require exact prompt counting and a durable token hold before each inference.
              * @default false

@@ -1571,6 +1571,7 @@ class RunStore:
         allow_procedure_resource_revision: bool = False,
         allow_procedure_resource_removal: bool = False,
         memory_scope: str | None = "local-user",
+        owner_interaction_available: bool = False,
         image_bytes: bytes | None = None,
         image_media_type: str | None = None,
         image_source_bytes: bytes | None = None,
@@ -2117,6 +2118,7 @@ class RunStore:
                     "api_function_tools": api_function_tools,
                     "pre_inference_token_reservations": pre_inference_token_reservations,
                     "memory_scope": memory_scope,
+                    "owner_interaction_available": owner_interaction_available,
                     **(
                         {
                             "hermes_session_id": hermes_session_id,
@@ -3420,6 +3422,25 @@ class RunStore:
         with self._connection() as connection:
             return self.memory_scope_from_connection(connection, run_id)
 
+    def owner_interaction_available(self, run_id: str) -> bool:
+        """Return whether the creating client can display and answer owner prompts."""
+        with self._connection() as connection:
+            row = connection.execute(
+                "SELECT payload FROM run_events WHERE run_id=? AND event_type='run.queued' "
+                "ORDER BY sequence LIMIT 1",
+                (run_id,),
+            ).fetchone()
+        if row is None:
+            return False
+        try:
+            payload: Any = json.loads(row["payload"])
+        except (TypeError, json.JSONDecodeError):
+            return False
+        return (
+            isinstance(payload, dict)
+            and cast(dict[str, Any], payload).get("owner_interaction_available") is True
+        )
+
     def list_events(self, run_id: str, after_sequence: int = 0) -> list[dict[str, Any]]:
         with self._connection() as connection:
             rows = connection.execute(
@@ -3716,6 +3737,8 @@ class RunStore:
         choices: list[str],
     ) -> dict[str, Any]:
         """Atomically pause a run at an owner clarification request."""
+        if not self.owner_interaction_available(run_id):
+            raise PermissionError("This run has no interactive owner available to answer.")
         if not call_id or not question.strip() or len(question) > 4000:
             raise ValueError("Clarification requires a tool call ID and a bounded question.")
         if len(choices) not in {0, 2, 3, 4, 5, 6, 7, 8} or any(

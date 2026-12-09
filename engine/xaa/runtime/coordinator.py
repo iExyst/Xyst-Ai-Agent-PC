@@ -1457,6 +1457,8 @@ class Coordinator:
         if clarification_calls:
             if len(calls) != 1:
                 raise ValueError("A clarification request must be the only call in its tool batch.")
+            if not self.store.owner_interaction_available(run_id):
+                raise PermissionError("This run has no interactive owner available to answer.")
             call = clarification_calls[0]
             raw_arguments_value: Any = json.loads(call["function"]["arguments"])
             if not isinstance(raw_arguments_value, dict):
@@ -2262,27 +2264,6 @@ class Coordinator:
             {
                 "type": "function",
                 "function": {
-                    "name": "request_clarification",
-                    "description": "Ask the owner one necessary question when the objective cannot be completed safely or correctly from available information. This pauses the run until the owner responds. Do not use it for information you can discover with authorized tools, and do not batch it with other tools.",
-                    "parameters": {
-                        "type": "object",
-                        "properties": {
-                            "question": {"type": "string", "minLength": 1, "maxLength": 4000},
-                            "choices": {
-                                "type": "array",
-                                "items": {"type": "string", "minLength": 1, "maxLength": 128},
-                                "minItems": 2,
-                                "maxItems": 8,
-                            },
-                        },
-                        "required": ["question"],
-                        "additionalProperties": False,
-                    },
-                },
-            },
-            {
-                "type": "function",
-                "function": {
                     "name": "plan_save",
                     "description": f"Save a bounded hierarchy and dependency graph for a multi-step objective. Each task has an id, optional parent_id, objective, role, dependencies, acceptance_criteria, optional input_artifacts (up to 8 existing plain-text or PNG/JPEG/GIF/WebP image artifact IDs; GIF/WebP are first-frame PNG-normalized; images require a vision-capable model and are unavailable with exact text-token admission), at least one expected_outputs description, permissions, max_iterations and max_seconds. A parent task waits until every direct child is completed through owner review; a failed or cancelled child blocks the parent. Delegation depth is at most 16. Children cannot broaden parent permissions or task budgets. Omitted child token/output caps inherit the nearest parent's cap; all effective allowances and iteration/time reservations must fit the shared run limits, with {remaining_iterations} parent iterations and {remaining_seconds} seconds remaining now. Permissions may include workspace.read{' and workspace.write' if workspace_write_authorized(run) else ''}{' and web.search' if run.get('approved_web_search') else ''}{' and web.read for exact run-approved hosts' if run.get('approved_web_hosts') else ''}{' and web.browser.read for the exact run-approved hosts' if run.get('approved_browser') and run.get('approved_web_hosts') else ''}. Tasks with workspace.write use private working trees. Only when this run has a saved command grant may a private read/write task additionally receive workspace.command to validate its private files. This saves the plan; it does not execute specialists. A saved plan cannot be replaced.",
                     "parameters": PLAN_TOOL_CONTRACT["input_schema"],
@@ -2307,6 +2288,39 @@ class Coordinator:
                 },
             },
         ]
+        if self.store.owner_interaction_available(run_id):
+            tools.insert(
+                0,
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "request_clarification",
+                        "description": "Ask the owner one necessary question when the objective cannot be completed safely or correctly from available information. This pauses the run until the owner responds. Do not use it for information you can discover with authorized tools, and do not batch it with other tools.",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {
+                                "question": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 4000,
+                                },
+                                "choices": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 128,
+                                    },
+                                    "minItems": 2,
+                                    "maxItems": 8,
+                                },
+                            },
+                            "required": ["question"],
+                            "additionalProperties": False,
+                        },
+                    },
+                },
+            )
         trial = self.store.procedure_trial(run_id)
         if trial is not None:
             tools.append(

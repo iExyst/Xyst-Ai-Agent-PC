@@ -2979,6 +2979,28 @@ def test_v1_run_steering_is_authenticated_bounded_and_active_only(workspace_tmp_
     assert store.conversation_messages(run_id) == [steering_message]
 
 
+def test_native_run_creation_records_owner_interaction_capability(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "api-server-owner-interaction.sqlite3")
+    app = create_app(FixtureProvider(), SecretStr(TOKEN), store=store)
+    with TestClient(app) as client:
+        desktop = client.post(
+            "/runs",
+            headers=HEADERS,
+            json={"objective": "A desktop owner can answer", "owner_interaction_available": True},
+        )
+        external = client.post(
+            "/runs",
+            headers=HEADERS,
+            json={"objective": "An external caller cannot answer"},
+        )
+    assert desktop.status_code == 201, desktop.text
+    assert external.status_code == 201, external.text
+    assert store.owner_interaction_available(desktop.json()["id"])
+    assert not store.owner_interaction_available(external.json()["id"])
+
+
 def test_v1_run_clarification_exposes_pending_control_and_queues_owner_answer(
     workspace_tmp_path: Path,
 ) -> None:
@@ -2990,6 +3012,7 @@ def test_v1_run_clarification_exposes_pending_control_and_queues_owner_answer(
         workspace=None,
         mode="observe",
         model=None,
+        owner_interaction_available=True,
     )
     run_id = str(run["id"])
     lease = store.acquire_lease(run_id, "clarification-test", seconds=180)
