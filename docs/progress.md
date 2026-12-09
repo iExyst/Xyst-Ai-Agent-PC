@@ -1,5 +1,7 @@
 ## Expose Hermes token names in native run status (2026-12-09)
 
+The exact-head all-platform acceptance on `1b0451d24258506cfbb0a1679b7c33c9674a2292` completed with Docker, WSL, database migration, and installer jobs passing; the Windows source job failed only two API tests whose exact usage dictionaries had not yet been updated for the intentional Hermes `input_tokens`/`output_tokens` aliases (2,217 passed, 51 skipped). Updated both assertions and verified the two focused regressions locally. A fresh exact-head acceptance is required before release verification.
+
 `GET /v1/runs/{run_id}` now includes Hermes-compatible `input_tokens` and `output_tokens` in its usage object. X.A.A.'s existing `prompt_tokens` and `completion_tokens` keys remain as aliases for existing clients. Regression coverage checks the mapped values and preserved aliases. This is a local API parity improvement only; native run approval and steering remain unsupported, and the project stays approximately 74% complete. The API-server regression and static/API contract checks pass locally; exact-head release acceptance is still required before calling it release-verified.
 
 ## Verify Hermes empty-string failure-delivery reset on exact head (2026-12-09)

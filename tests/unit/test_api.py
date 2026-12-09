@@ -2612,6 +2612,8 @@ def test_hermes_native_run_submission_is_durable_text_only_and_idempotent(worksp
         assert set(polled.json()["usage"]) == {
             "prompt_tokens",
             "completion_tokens",
+            "input_tokens",
+            "output_tokens",
             "total_tokens",
             "unmeasured_calls",
         }
@@ -2806,6 +2808,8 @@ def test_hermes_run_status_exposes_completed_output_and_usage(workspace_tmp_path
         assert status.json()["usage"] == {
             "prompt_tokens": 12,
             "completion_tokens": 4,
+            "input_tokens": 12,
+            "output_tokens": 4,
             "total_tokens": 16,
             "unmeasured_calls": 0,
         }

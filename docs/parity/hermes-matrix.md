@@ -1,5 +1,7 @@
 ## Add Hermes token names to native run status (2026-12-09)
 
+The exact-head all-platform run on `1b0451d24258506cfbb0a1679b7c33c9674a2292` passed Docker, WSL, database migration, and installer jobs. Its Windows source job reached 2,217 passed and 51 skipped, then failed two exact usage-dictionary assertions because the existing expectations did not include the newly added token aliases. Both expectations are corrected and the two focused regressions pass locally; rerun all-platform acceptance before marking this release-verified.
+
 The pinned Hermes run adapter publishes usage with `input_tokens`, `output_tokens`, and `total_tokens` ([source](https://github.com/NousResearch/hermes-agent/blob/1e208b280deb18f01d015b0acdf3ef3552d08039/gateway/platforms/api_server_runs.py)). X.A.A.'s `GET /v1/runs/{run_id}` now exposes those two canonical token names alongside its established `prompt_tokens` and `completion_tokens` aliases. A deterministic API regression verifies both pairs. This does not implement pending approval or clarification projections, or promote `CHANNEL-API_SERVER` beyond partial parity. Local verification passes; exact-head release acceptance remains pending.
 
 ## Select configured providers for Hermes cron jobs (2026-12-09)
