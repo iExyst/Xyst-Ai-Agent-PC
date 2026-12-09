@@ -3104,6 +3104,55 @@
         "title": "HermesJobRunRequest",
         "type": "object"
       },
+      "HermesRunApprovalControl": {
+        "additionalProperties": false,
+        "properties": {
+          "choices": {
+            "items": {
+              "enum": [
+                "once",
+                "session",
+                "always",
+                "deny"
+              ],
+              "type": "string"
+            },
+            "title": "Choices",
+            "type": "array"
+          },
+          "command": {
+            "title": "Command",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "execution_generation": {
+            "title": "Execution Generation",
+            "type": "integer"
+          },
+          "kind": {
+            "const": "approval",
+            "title": "Kind",
+            "type": "string"
+          },
+          "prompt_id": {
+            "title": "Prompt Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "prompt_id",
+          "execution_generation",
+          "command",
+          "description",
+          "choices"
+        ],
+        "title": "HermesRunApprovalControl",
+        "type": "object"
+      },
       "HermesRunApprovalEvent": {
         "additionalProperties": false,
         "properties": {
@@ -3299,6 +3348,50 @@
         "title": "HermesRunApprovalResponse",
         "type": "object"
       },
+      "HermesRunClarificationControl": {
+        "additionalProperties": false,
+        "properties": {
+          "choices": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Choices",
+            "type": "array"
+          },
+          "execution_generation": {
+            "title": "Execution Generation",
+            "type": "integer"
+          },
+          "kind": {
+            "const": "clarify",
+            "title": "Kind",
+            "type": "string"
+          },
+          "multi_select": {
+            "const": false,
+            "default": false,
+            "title": "Multi Select",
+            "type": "boolean"
+          },
+          "prompt_id": {
+            "title": "Prompt Id",
+            "type": "string"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "prompt_id",
+          "execution_generation",
+          "question",
+          "choices"
+        ],
+        "title": "HermesRunClarificationControl",
+        "type": "object"
+      },
       "HermesRunClarificationEvent": {
         "additionalProperties": false,
         "properties": {
@@ -3488,8 +3581,14 @@
           },
           "pending_controls": {
             "items": {
-              "additionalProperties": true,
-              "type": "object"
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/HermesRunApprovalControl"
+                },
+                {
+                  "$ref": "#/components/schemas/HermesRunClarificationControl"
+                }
+              ]
             },
             "title": "Pending Controls",
             "type": "array"

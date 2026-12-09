@@ -3039,7 +3039,7 @@ def test_v1_run_clarification_exposes_pending_control_and_queues_owner_answer(
             ).status_code
             == 401
         )
-        status_response = client.get(f"/v1/runs/{run_id}", headers=HEADERS)
+        status_response = client.get(f"/runs/{run_id}", headers=HEADERS)
         assert status_response.status_code == 200
         pending_control = {
             "request_id": request["request_id"],
@@ -3052,7 +3052,15 @@ def test_v1_run_clarification_exposes_pending_control_and_queues_owner_answer(
         hermes_status = client.get(f"/v1/runs/{run_id}", headers=HEADERS)
         assert hermes_status.status_code == 200
         assert hermes_status.json()["status"] == "running"
-        assert hermes_status.json()["pending_controls"] == [pending_control]
+        hermes_control = {
+            "kind": "clarify",
+            "prompt_id": request["request_id"],
+            "execution_generation": request["execution_generation"],
+            "question": "Choose an output format.",
+            "choices": ["Markdown", "Plain text"],
+            "multi_select": False,
+        }
+        assert hermes_status.json()["pending_controls"] == [hermes_control]
         clarification_status = hermes_status.json()["clarification"]
         assert clarification_status["event"] == "clarify.request"
         assert clarification_status["run_id"] == run_id
@@ -3229,7 +3237,15 @@ def test_v1_run_approval_is_scoped_to_the_interactive_run_and_decision(
         assert status_response.json()["pending_controls"] == [expected_control]
         hermes_status = client.get(f"/v1/runs/{run_id}", headers=HEADERS)
         assert hermes_status.status_code == 200
-        assert hermes_status.json()["pending_controls"] == [expected_control]
+        hermes_control = {
+            "kind": "approval",
+            "prompt_id": pending["request_id"],
+            "execution_generation": pending["execution_generation"],
+            "command": "web.search",
+            "description": "Find current product documentation.",
+            "choices": ["once", "deny", "always"],
+        }
+        assert hermes_status.json()["pending_controls"] == [hermes_control]
         approval_status = hermes_status.json()["approval"]
         assert approval_status["event"] == "approval.request"
         assert approval_status["run_id"] == run_id
@@ -3240,6 +3256,12 @@ def test_v1_run_approval_is_scoped_to_the_interactive_run_and_decision(
         assert isinstance(approval_status["timestamp"], (int, float))
         session_status = client.get(f"/v1/runs/{runs['session']['id']}", headers=HEADERS).json()
         assert session_status["approval"]["choices"] == ["once", "session", "always", "deny"]
+        assert session_status["pending_controls"][0]["choices"] == [
+            "once",
+            "deny",
+            "session",
+            "always",
+        ]
         with client.stream("GET", f"/v1/runs/{run_id}/events", headers=HEADERS) as stream:
             event_name: str | None = None
             event_data: dict[str, Any] | None = None

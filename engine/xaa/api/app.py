@@ -740,6 +740,28 @@ class HermesRunClarificationEvent(BaseModel):
     multi_select: Literal[False] = False
 
 
+class HermesRunApprovalControl(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    kind: Literal["approval"]
+    prompt_id: str
+    execution_generation: int
+    command: str
+    description: str
+    choices: list[Literal["once", "session", "always", "deny"]]
+
+
+class HermesRunClarificationControl(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    kind: Literal["clarify"]
+    prompt_id: str
+    execution_generation: int
+    question: str
+    choices: list[str]
+    multi_select: Literal[False] = False
+
+
 class HermesRunStatusResponse(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -756,8 +778,10 @@ class HermesRunStatusResponse(BaseModel):
     pending_steer: str | None = None
     approval: HermesRunApprovalEvent | None = None
     clarification: HermesRunClarificationEvent | None = None
-    pending_controls: list[dict[str, Any]] = Field(
-        default_factory=lambda: cast(list[dict[str, Any]], [])
+    pending_controls: list[HermesRunApprovalControl | HermesRunClarificationControl] = Field(
+        default_factory=lambda: cast(
+            list[HermesRunApprovalControl | HermesRunClarificationControl], []
+        )
     )
 
 
@@ -848,6 +872,48 @@ def hermes_clarification_request_event(
         execution_generation=int(clarification.get("execution_generation", 1)),
         question=str(clarification.get("question", "")),
         choices=[str(choice) for choice in choice_values],
+        multi_select=False,
+    )
+
+
+def hermes_approval_pending_control(
+    run_id: str,
+    approval: dict[str, Any],
+    *,
+    allow_session: bool,
+) -> HermesRunApprovalControl:
+    """Project an active approval into Hermes' pending-control prompt shape."""
+    choices: list[Literal["once", "session", "always", "deny"]] = ["once", "deny"]
+    if allow_session:
+        choices.append("session")
+    choices.append("always")
+    event = hermes_approval_request_event(
+        run_id,
+        approval,
+        allow_session=allow_session,
+    )
+    return HermesRunApprovalControl(
+        kind="approval",
+        prompt_id=event.request_id,
+        execution_generation=event.execution_generation,
+        command=event.scope,
+        description=event.description,
+        choices=choices,
+    )
+
+
+def hermes_clarification_pending_control(
+    run_id: str,
+    clarification: dict[str, Any],
+) -> HermesRunClarificationControl:
+    """Project an active clarification into Hermes' pending-control prompt shape."""
+    event = hermes_clarification_request_event(run_id, clarification)
+    return HermesRunClarificationControl(
+        kind="clarify",
+        prompt_id=event.prompt_id,
+        execution_generation=event.execution_generation,
+        question=event.question,
+        choices=event.choices,
         multi_select=False,
     )
 
@@ -13385,18 +13451,26 @@ def create_app(
                 response["pending_steer"] = pending_steer
         pending_clarification = run_store.pending_run_clarification(run_id)
         pending_approval = run_store.pending_run_approval(run_id)
-        pending_control = pending_approval or pending_clarification
-        if pending_control is not None:
-            response["pending_controls"] = [pending_control]
         if pending_approval is not None:
+            allow_session = bool(record.get("owner_session_id"))
+            response["pending_controls"] = [
+                hermes_approval_pending_control(
+                    run_id,
+                    pending_approval,
+                    allow_session=allow_session,
+                )
+            ]
             response["approval"] = hermes_approval_request_event(
                 run_id,
                 pending_approval,
                 timestamp=record.get("updated_at"),
-                allow_session=bool(record.get("owner_session_id")),
+                allow_session=allow_session,
             )
         if pending_clarification is not None:
             response["status"] = "running"
+            response["pending_controls"] = [
+                hermes_clarification_pending_control(run_id, pending_clarification)
+            ]
             response["clarification"] = hermes_clarification_request_event(
                 run_id,
                 pending_clarification,

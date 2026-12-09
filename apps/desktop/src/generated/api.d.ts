@@ -5003,6 +5003,24 @@ export interface components {
             /** Prompt */
             prompt?: string | null;
         };
+        /** HermesRunApprovalControl */
+        HermesRunApprovalControl: {
+            /** Choices */
+            choices: ("once" | "session" | "always" | "deny")[];
+            /** Command */
+            command: string;
+            /** Description */
+            description: string;
+            /** Execution Generation */
+            execution_generation: number;
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "approval";
+            /** Prompt Id */
+            prompt_id: string;
+        };
         /** HermesRunApprovalEvent */
         HermesRunApprovalEvent: {
             /** Allow Permanent */
@@ -5081,6 +5099,28 @@ export interface components {
              * @constant
              */
             status: "queued";
+        };
+        /** HermesRunClarificationControl */
+        HermesRunClarificationControl: {
+            /** Choices */
+            choices: string[];
+            /** Execution Generation */
+            execution_generation: number;
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "clarify";
+            /**
+             * Multi Select
+             * @default false
+             * @constant
+             */
+            multi_select: false;
+            /** Prompt Id */
+            prompt_id: string;
+            /** Question */
+            question: string;
         };
         /** HermesRunClarificationEvent */
         HermesRunClarificationEvent: {
@@ -5164,9 +5204,7 @@ export interface components {
             /** Output */
             output?: string | null;
             /** Pending Controls */
-            pending_controls?: {
-                [key: string]: unknown;
-            }[];
+            pending_controls?: (components["schemas"]["HermesRunApprovalControl"] | components["schemas"]["HermesRunClarificationControl"])[];
             /** Pending Steer */
             pending_steer?: string | null;
             /** Run Id */
