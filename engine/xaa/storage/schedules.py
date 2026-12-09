@@ -669,6 +669,7 @@ class ScheduleStore:
             "enabled",
             "paused_reason",
             "repeat",
+            "missed_run_policy",
             "model",
             "procedure_trial",
             "procedure_trials",
@@ -708,6 +709,12 @@ class ScheduleStore:
                 recurrence["model"] = model.strip()
                 assignments.append("recurrence=?")
                 values.append(json.dumps(recurrence))
+            if "missed_run_policy" in updates:
+                missed_run_policy = updates["missed_run_policy"]
+                if missed_run_policy not in {"skip", "run_once"}:
+                    raise ValueError("Job missed-run policy must be skip or run_once.")
+                assignments.append("missed_run_policy=?")
+                values.append(missed_run_policy)
             if "procedure_trial" in updates:
                 procedure_trial = updates["procedure_trial"]
                 recurrence.pop("procedure_trials", None)

@@ -2808,6 +2808,17 @@
       },
       "HermesJobPatchRequest": {
         "properties": {
+          "catch_up": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catch Up"
+          },
           "deliver": {
             "anyOf": [
               {

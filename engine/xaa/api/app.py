@@ -1593,6 +1593,7 @@ class HermesJobPatchRequest(BaseModel):
     timezone: str | None = Field(default=None, min_length=1, max_length=128)
     deliver: str | None = Field(default=None, min_length=1, max_length=200)
     repeat: StrictInt | StrictStr | None = None
+    catch_up: StrictBool | None = None
     skills: list[str] | None = Field(default=None, max_length=50)
     skill: str | None = Field(default=None, max_length=200)
     enabled: bool | None = None
@@ -7035,6 +7036,7 @@ def create_app(
             "paused_at": recurrence.get("paused_at"),
             "paused_reason": recurrence.get("paused_reason"),
             "repeat": {"times": repeat.get("times"), "completed": int(repeat.get("completed", 0))},
+            "catch_up": schedule["missed_run_policy"] == "run_once",
             "skill": selected_skills[0] if len(selected_skills) == 1 else None,
             "skills": selected_skills,
             "created_at": schedule["created_at"],
@@ -7450,6 +7452,9 @@ def create_app(
                 updates["repeat"] = parse_hermes_repeat_limit(payload.repeat)
             except ValueError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if "catch_up" in fields:
+            updates.pop("catch_up")
+            updates["missed_run_policy"] = "run_once" if payload.catch_up is True else "skip"
         if "deliver" in fields:
             updates.pop("deliver", None)
             if payload.deliver is None:

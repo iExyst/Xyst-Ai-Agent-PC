@@ -4848,6 +4848,8 @@ export interface components {
         };
         /** HermesJobPatchRequest */
         HermesJobPatchRequest: {
+            /** Catch Up */
+            catch_up?: boolean | null;
             /** Deliver */
             deliver?: string | null;
             /** Enabled */

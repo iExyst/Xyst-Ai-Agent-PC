@@ -1805,6 +1805,23 @@ def test_pinned_cron_job_route_subset_uses_durable_local_jobs(
         assert created.status_code == 200, created.text
         job = created.json()["job"]
         job_id = job["id"]
+        for value, expected in ((True, "run_once"), (False, "skip"), (None, "skip")):
+            updated_catch_up = client.put(
+                f"/api/cron/jobs/{job_id}",
+                headers=HEADERS,
+                json={"updates": {"catch_up": value}},
+            )
+            assert updated_catch_up.status_code == 200, updated_catch_up.text
+            assert updated_catch_up.json()["job"]["catch_up"] is (value is True)
+            saved_schedule = ScheduleStore(store).get_by_job_id(job_id)
+            assert saved_schedule is not None
+            assert saved_schedule["missed_run_policy"] == expected
+        invalid_catch_up_update = client.put(
+            f"/api/cron/jobs/{job_id}",
+            headers=HEADERS,
+            json={"updates": {"catch_up": "yes"}},
+        )
+        assert invalid_catch_up_update.status_code == 422
         catch_up_job_ids: list[str] = []
         for value, expected in ((True, "run_once"), (False, "skip"), (None, "skip")):
             catch_up_payload: dict[str, str | bool] = {
