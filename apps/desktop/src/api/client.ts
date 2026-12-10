@@ -165,21 +165,44 @@ export class EngineClient {
     });
     return this.#request(`/api/sessions/${encodeURIComponent(sessionId)}/messages?${query}`);
   }
-  renameChatSession(sessionId: string, title: string): Promise<ChatSession> {
-    return this.#request(`/chat/sessions/${encodeURIComponent(sessionId)}?include_compacted=true`, {method:'PATCH',body:JSON.stringify({title})});
-  }
-  async resetChatSession(sessionId: string): Promise<string> {
-    const encodedId = encodeURIComponent(sessionId);
+  async #sessionMutationIdentity(encodedId: string): Promise<{
+    runtime_revision: number;
+    runtime_generation: string | null;
+  }> {
     const snapshot = await this.#request<{
       exists: boolean;
       runtime_revision: number;
       runtime_generation: string | null;
     }>(`/api/sessions/${encodedId}/mutation-snapshot`);
     if (!snapshot.exists) throw new EngineRequestError(404, 'That conversation no longer exists. Refresh the list and try again.');
+    return snapshot;
+  }
+  renameChatSession(sessionId: string, title: string): Promise<ChatSession> {
+    return this.#request(`/chat/sessions/${encodeURIComponent(sessionId)}?include_compacted=true`, {method:'PATCH',body:JSON.stringify({title})});
+  }
+  async resetChatSession(sessionId: string): Promise<string> {
+    const encodedId = encodeURIComponent(sessionId);
+    const snapshot = await this.#sessionMutationIdentity(encodedId);
     const result = await this.#request<{
       session: { session_id: string };
       replayed: boolean;
     }>(`/api/sessions/${encodedId}/reset`, {
+      method:'POST',
+      body:JSON.stringify({
+        request_id:crypto.randomUUID(),
+        expected_revision:snapshot.runtime_revision,
+        ...(snapshot.runtime_generation ? {expected_generation:snapshot.runtime_generation} : {}),
+      }),
+    });
+    return result.session.session_id;
+  }
+  async forkChatSession(sessionId: string): Promise<string> {
+    const encodedId = encodeURIComponent(sessionId);
+    const snapshot = await this.#sessionMutationIdentity(encodedId);
+    const result = await this.#request<{
+      session: { session_id: string };
+      replayed?: boolean;
+    }>(`/api/sessions/${encodedId}/fork`, {
       method:'POST',
       body:JSON.stringify({
         request_id:crypto.randomUUID(),
