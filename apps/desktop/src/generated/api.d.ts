@@ -9037,10 +9037,14 @@ export interface operations {
                     sessions: (({
                         id: string;
                         messages?: ({
-                            content: string;
+                            content?: string | null;
                             /** @enum {string} */
-                            role: "user" | "assistant";
+                            role: "user" | "assistant" | "tool";
                             timestamp?: string;
+                            tool_call_id?: string;
+                            tool_calls?: {
+                                [key: string]: unknown;
+                            }[];
                         } & {
                             [key: string]: unknown;
                         })[];
@@ -9052,10 +9056,14 @@ export interface operations {
                     }) | ({
                         id?: string;
                         messages?: ({
-                            content: string;
+                            content?: string | null;
                             /** @enum {string} */
-                            role: "user" | "assistant";
+                            role: "user" | "assistant" | "tool";
                             timestamp?: string;
+                            tool_call_id?: string;
+                            tool_calls?: {
+                                [key: string]: unknown;
+                            }[];
                         } & {
                             [key: string]: unknown;
                         })[];

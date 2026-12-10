@@ -14009,23 +14009,39 @@
                                 "properties": {
                                   "content": {
                                     "maxLength": 65536,
-                                    "type": "string"
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
                                   },
                                   "role": {
                                     "enum": [
                                       "user",
-                                      "assistant"
+                                      "assistant",
+                                      "tool"
                                     ],
                                     "type": "string"
                                   },
                                   "timestamp": {
                                     "maxLength": 64,
                                     "type": "string"
+                                  },
+                                  "tool_call_id": {
+                                    "maxLength": 256,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "tool_calls": {
+                                    "items": {
+                                      "additionalProperties": true,
+                                      "type": "object"
+                                    },
+                                    "maxItems": 128,
+                                    "type": "array"
                                   }
                                 },
                                 "required": [
-                                  "role",
-                                  "content"
+                                  "role"
                                 ],
                                 "type": "object"
                               },
@@ -14067,23 +14083,39 @@
                                 "properties": {
                                   "content": {
                                     "maxLength": 65536,
-                                    "type": "string"
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
                                   },
                                   "role": {
                                     "enum": [
                                       "user",
-                                      "assistant"
+                                      "assistant",
+                                      "tool"
                                     ],
                                     "type": "string"
                                   },
                                   "timestamp": {
                                     "maxLength": 64,
                                     "type": "string"
+                                  },
+                                  "tool_call_id": {
+                                    "maxLength": 256,
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "tool_calls": {
+                                    "items": {
+                                      "additionalProperties": true,
+                                      "type": "object"
+                                    },
+                                    "maxItems": 128,
+                                    "type": "array"
                                   }
                                 },
                                 "required": [
-                                  "role",
-                                  "content"
+                                  "role"
                                 ],
                                 "type": "object"
                               },
