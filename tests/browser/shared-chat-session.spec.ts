@@ -21,6 +21,7 @@ test('desktop resumes a terminal chat session through coordinator runs and saves
   let sessionTitle='Project conversation';
   let renameRequestWasFenced=false;
   let deleteRequestWasFenced=false;
+  let failProtocolHistory=false;
   let sessionReads=0;
   let markSecondSessionReadStarted:()=>void=()=>{};
   const secondSessionReadStarted=new Promise<void>(resolve=>{markSecondSessionReadStarted=resolve;});
@@ -80,7 +81,7 @@ test('desktop resumes a terminal chat session through coordinator runs and saves
       resetChildId='terminal-chat-reset';
       return route.fulfill({status:201,json:{object:'hermes.session',session:{session_id:resetChildId},replayed:false},headers});
     }
-    if(path==='/api/sessions/terminal-chat/messages')return route.fulfill({json:{object:'list',session_id:'terminal-chat',data:[{id:1,session_id:'terminal-chat',role:'user',content:'Old compacted question',run_id:'terminal-run-old',timestamp:stamp,attachments:[],compacted:true},{id:2,session_id:'terminal-chat',role:'assistant',content:'Earlier reply',run_id:'terminal-run-1',timestamp:stamp,attachments:[],protocol_messages:[{role:'assistant',tool_calls:[{id:'call-fixture',type:'function',function:{name:'workspace.list',arguments:'{"path":"."}'}}]},{role:'tool',tool_call_id:'call-fixture',content:'{"files":["readme.txt"]}'}]}],pagination:{limit:100,offset:0,order:'latest',returned:2}},headers});
+    if(path==='/api/sessions/terminal-chat/messages'){if(failProtocolHistory)return route.fulfill({status:503,json:{detail:'fixture unavailable'},headers});return route.fulfill({json:{object:'list',session_id:'terminal-chat',data:[{id:1,session_id:'terminal-chat',role:'user',content:'Old compacted question',run_id:'terminal-run-old',timestamp:stamp,attachments:[],compacted:true},{id:2,session_id:'terminal-chat',role:'assistant',content:'Earlier reply',run_id:'terminal-run-1',timestamp:stamp,attachments:[],protocol_messages:[{role:'assistant',tool_calls:[{id:'call-fixture',type:'function',function:{name:'workspace.list',arguments:'{"path":"."}'}}]},{role:'tool',tool_call_id:'call-fixture',content:'{"files":["readme.txt"]}'}]}],pagination:{limit:100,offset:0,order:'latest',returned:2}},headers});}
     if(path==='/artifacts/terminal-image'||path==='/artifacts/chat-image')return route.fulfill({status:200,headers:{...headers,'content-type':'image/png'},body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/hQAAAABJRU5ErkJggg==','base64')});
     if(path==='/artifacts/chat-document')return route.fulfill({status:200,headers:{...headers,'content-type':'application/pdf'},body:Buffer.from('%PDF-1.4 fixture')});
     if(path==='/artifacts/chat-csv')return route.fulfill({status:200,headers:{...headers,'content-type':'text/csv'},body:Buffer.from('name,quantity\nbolts,4\n')});
@@ -149,8 +150,11 @@ test('desktop resumes a terminal chat session through coordinator runs and saves
   await expect(page.getByLabel('Objective',{exact:true})).toHaveValue('');
   await page.locator('details.saved-conversations > summary').click();
   await page.getByRole('button',{name:'Load shared conversations'}).click();
+  failProtocolHistory=true;
   await page.getByLabel('Saved terminal and desktop sessions').selectOption('terminal-chat');
   await expect(page.getByRole('list',{name:'Conversation messages'}).getByText('Earlier reply',{exact:true})).toBeVisible();
+  await expect(page.getByRole('status').getByText('Saved tool history could not be loaded. Reopen this conversation to try again.')).toBeVisible();
+  failProtocolHistory=false;
   await page.evaluate(()=>window.scrollTo(0,0));
   await page.screenshot({path:testInfo.outputPath('dark-conversation.png')});
   await page.getByLabel('Conversation title').fill('Research notes');
