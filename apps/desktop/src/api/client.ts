@@ -636,6 +636,10 @@ export class EngineClient {
     return this.#request('/channels/irc/credential',{method:'DELETE'});
   }
 
+  reconcileIrcDelivery(messageId:string,resolution:'delivered'|'retry'): Promise<IrcChannelStatus> {
+    return this.#request(`/channels/irc/deliveries/${encodeURIComponent(messageId)}/reconcile`,{method:'POST',body:JSON.stringify({resolution,confirmed_destination_checked:true})});
+  }
+
   reconcileNtfyDelivery(messageId:string,resolution:'delivered'|'retry'): Promise<NtfyChannelStatus> {
     return this.#request(`/channels/ntfy/deliveries/${encodeURIComponent(messageId)}/reconcile`,{method:'POST',body:JSON.stringify({resolution,confirmed_destination_checked:true})});
   }

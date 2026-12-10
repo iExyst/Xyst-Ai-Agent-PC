@@ -20,6 +20,7 @@ export function ChannelsPanel({client}:{client:EngineClient}) {
   const [email,setEmail]=useState<EmailChannelStatus>();
   const [ntfy,setNtfy]=useState<NtfyChannelStatus>();
   const [irc,setIrc]=useState<IrcChannelStatus>();
+  const [ircReconcileChoice,setIrcReconcileChoice]=useState<{messageId:string;resolution:'delivered'|'retry'}>();
   const [ircServer,setIrcServer]=useState('irc.libera.chat');
   const [ircPort,setIrcPort]=useState('6697');
   const [ircNickname,setIrcNickname]=useState('');
@@ -211,6 +212,14 @@ export function ChannelsPanel({client}:{client:EngineClient}) {
     setBusy(true);setError('');
     try {setIrc(await client.clearIrcAccount());setIrcSaslPassword('');setIrcNickname('');setIrcSaslAccount('');setIrcChannels('');setIrcAllowedAccounts('');}
     catch(failure) {setError(failure instanceof Error?failure.message:'Could not clear IRC settings.');}
+    finally {setBusy(false);}
+  }
+
+  async function reconcileIrcDelivery() {
+    if(!ircReconcileChoice)return;
+    setBusy(true);setError('');
+    try {setIrc(await client.reconcileIrcDelivery(ircReconcileChoice.messageId,ircReconcileChoice.resolution));setIrcReconcileChoice(undefined);}
+    catch(failure) {setError(failure instanceof Error?failure.message:'Could not reconcile the IRC reply.');}
     finally {setBusy(false);}
   }
 
@@ -578,7 +587,7 @@ export function ChannelsPanel({client}:{client:EngineClient}) {
       <label htmlFor="irc-allowed-accounts">Allowed human SASL account names (comma-separated)</label><input id="irc-allowed-accounts" value={ircAllowedAccounts} maxLength={6500} placeholder="your-registered-account" onChange={event=>setIrcAllowedAccounts(event.target.value)} disabled={busy}/>
       <div className="controls"><button type="button" onClick={()=>void saveIrc()} disabled={busy||!ircServer||!ircNickname||!ircSaslAccount||!ircSaslPassword||!ircChannels||!ircAllowedAccounts}>Save IRC settings</button>{irc?.configured&&<button type="button" onClick={()=>void clearIrc()} disabled={busy}>Disable IRC</button>}</div>
       {irc&&<p role="status">{irc.configured?`IRC ${irc.connected?'connected':'reconnecting'} to ${irc.server}:${irc.port} as ${irc.nickname}; joined ${irc.channels.length} channel(s); allowlisted ${irc.allowed_accounts.length} account(s).`:'IRC is not configured.'}{Object.keys(irc.deliveries??{}).length>0?` · Replies: ${Object.entries(irc.deliveries??{}).map(([state,count])=>`${state}: ${count}`).join(' · ')}`:''}</p>}
-      {(irc?.unknown_deliveries??[]).length>0&&<p role="alert">{irc?.unknown_deliveries.length} IRC reply/replies have an unknown delivery outcome. Check the destination before taking any manual action; X.A.A. will not replay them automatically.</p>}
+      {(irc?.unknown_deliveries??[]).length>0&&<section aria-label="IRC replies needing review"><h4>Unconfirmed IRC replies</h4><p>Check the channel or direct message before choosing. X.A.A. never retries an unclear send automatically. Retrying may create a duplicate if the first reply arrived.</p><ul>{(irc?.unknown_deliveries??[]).map(delivery=><li key={delivery.message_id}><span>Message {delivery.message_id} · run {delivery.run_id??'unavailable'} · {new Date(delivery.updated_at).toLocaleString()}</span><div className="controls"><button type="button" onClick={()=>setIrcReconcileChoice({messageId:delivery.message_id,resolution:'delivered'})} disabled={busy}>I checked; mark delivered</button><button type="button" onClick={()=>setIrcReconcileChoice({messageId:delivery.message_id,resolution:'retry'})} disabled={busy}>I checked; retry reply</button></div><InlineConfirmation id={`irc-delivery-confirmation-${delivery.message_id}`} open={ircReconcileChoice?.messageId===delivery.message_id} label="Confirm IRC delivery reconciliation"><p>{ircReconcileChoice?.resolution==='retry'?'Retrying may send a duplicate if the first reply arrived.':'This records your confirmation that the reply reached its destination.'} Confirm that you checked the channel or direct message.</p><button type="button" onClick={()=>void reconcileIrcDelivery()} disabled={busy}>Confirm {ircReconcileChoice?.resolution==='retry'?'retry':'delivered'}</button><button type="button" onClick={()=>setIrcReconcileChoice(undefined)} disabled={busy}>Cancel</button></InlineConfirmation></li>)}</ul></section>}
     </section>
     <section aria-label="ntfy channel settings">
       <h3>ntfy (protected shared topic)</h3>

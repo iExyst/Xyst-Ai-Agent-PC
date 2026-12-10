@@ -466,6 +466,59 @@ class IrcStore:
                 )
                 connection.execute("UPDATE sessions SET updated_at=? WHERE id=?", (now, session_id))
 
+    def reconcile_delivery(self, account_id: str, message_id: str, resolution: str) -> bool:
+        """Apply an explicit owner decision to an ambiguous send, once."""
+        if resolution not in {"delivered", "retry"}:
+            raise ValueError("Invalid IRC delivery reconciliation.")
+        state = "sent" if resolution == "delivered" else "pending"
+        now = utc_now()
+        with self.runs.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute(
+                "SELECT session_id,run_id,reply_body FROM irc_messages "
+                "WHERE account_id=? AND message_id=? AND delivery_state='unknown'",
+                (account_id, message_id),
+            ).fetchone()
+            if row is None:
+                return False
+            changed = connection.execute(
+                "UPDATE irc_messages SET delivery_state=?,updated_at=? "
+                "WHERE account_id=? AND message_id=? AND delivery_state='unknown'",
+                (state, now, account_id, message_id),
+            ).rowcount
+            if changed != 1:
+                return False
+            RunStore.record_event(
+                connection,
+                str(row["run_id"]),
+                "channel.delivery_reconciled",
+                {"channel": "irc", "message_id": message_id, "resolution": resolution},
+            )
+            if (
+                resolution == "delivered"
+                and row["session_id"] is not None
+                and row["reply_body"] is not None
+            ):
+                session_id = str(row["session_id"])
+                sequence = connection.execute(
+                    "SELECT COALESCE(MAX(sequence),0)+1 FROM messages WHERE session_id=?",
+                    (session_id,),
+                ).fetchone()[0]
+                connection.execute(
+                    "INSERT INTO messages(id,session_id,run_id,sequence,role,content,created_at) "
+                    "VALUES(?,?,?,?,'assistant',?,?)",
+                    (
+                        str(uuid4()),
+                        session_id,
+                        row["run_id"],
+                        sequence,
+                        str(row["reply_body"]),
+                        now,
+                    ),
+                )
+                connection.execute("UPDATE sessions SET updated_at=? WHERE id=?", (now, session_id))
+        return True
+
     def delivery_status(self, account_id: str) -> dict[str, int]:
         with self.runs.connection() as connection:
             rows = connection.execute(

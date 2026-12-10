@@ -231,6 +231,56 @@ def test_irc_process_restart_marks_an_inflight_reply_unknown_and_preserves_dedup
         assert connection.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 1
 
 
+def test_irc_owner_reconciliation_is_one_shot_and_only_retries_after_confirmation(
+    workspace_tmp_path: Path,
+) -> None:
+    runs = RunStore(workspace_tmp_path / "irc-reconcile.sqlite3")
+    store = IrcStore(runs)
+    account_id = store.account_id(_config())
+    message = IrcMessage("id-reconcile", "alice", "Alice", "#xaa", "hello")
+    run_id = store.accept_message(_config(), message, "fixture/model")
+    assert run_id is not None
+    with runs.connection() as connection:
+        connection.execute(
+            "UPDATE runs SET state='completed',updated_at=? WHERE id=?", (utc_now(), run_id)
+        )
+        runs.record_event(
+            connection,
+            run_id,
+            "model.message",
+            {"message": {"role": "assistant", "content": "Saved reply."}},
+        )
+    assert store.claim_delivery(account_id) is not None
+    store.finish_delivery(account_id, message.msgid, sent=False)
+    assert store.reconcile_delivery(account_id, message.msgid, "retry")
+    assert not store.reconcile_delivery(account_id, message.msgid, "delivered")
+    assert store.claim_delivery(account_id) == {
+        "message_id": message.msgid,
+        "target": "#xaa",
+        "body": "Saved reply.",
+    }
+    store.finish_delivery(account_id, message.msgid, sent=False)
+    assert store.reconcile_delivery(account_id, message.msgid, "delivered")
+    assert not store.reconcile_delivery(account_id, message.msgid, "retry")
+    assert store.claim_delivery(account_id) is None
+    with runs.connection() as connection:
+        state = connection.execute(
+            "SELECT delivery_state FROM irc_messages WHERE account_id=? AND message_id=?",
+            (account_id, message.msgid),
+        ).fetchone()[0]
+        assistant_rows = connection.execute(
+            "SELECT role,content FROM messages WHERE session_id=(SELECT session_id FROM irc_messages WHERE account_id=? AND message_id=?) AND role='assistant'",
+            (account_id, message.msgid),
+        ).fetchall()
+        resolutions = connection.execute(
+            "SELECT payload FROM run_events WHERE run_id=? AND event_type='channel.delivery_reconciled'",
+            (run_id,),
+        ).fetchall()
+    assert state == "sent"
+    assert [tuple(row) for row in assistant_rows] == [("assistant", "Saved reply.")]
+    assert len(resolutions) == 2
+
+
 @pytest.mark.asyncio
 async def test_irc_tls_sasl_account_tag_inbound_and_reconnect_boundary(
     workspace_tmp_path: Path,

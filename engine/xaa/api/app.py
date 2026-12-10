@@ -2235,6 +2235,12 @@ class NtfyDeliveryReconciliation(BaseModel):
     confirmed_destination_checked: Literal[True]
 
 
+class IrcDeliveryReconciliation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    resolution: Literal["delivered", "retry"]
+    confirmed_destination_checked: Literal[True]
+
+
 class EmailDeliveryReconciliation(BaseModel):
     model_config = ConfigDict(extra="forbid")
     resolution: Literal["delivered", "retry"]
@@ -7412,6 +7418,29 @@ def create_app(
                 except (KeyringError, OSError, RuntimeError, ValueError):
                     logger.error("Could not roll back IRC channel credentials")
             raise HTTPException(status_code=503, detail="Could not stop the IRC channel.") from exc
+        return current_irc_status()
+
+    @app.post("/channels/irc/deliveries/{message_id}/reconcile", response_model=IrcCredentialStatus)
+    def reconcile_irc_delivery(
+        message_id: str,
+        payload: IrcDeliveryReconciliation,
+        _: None = Depends(authenticate),
+    ) -> dict[str, Any]:
+        current = current_irc_status()
+        if not current["configured"]:
+            raise HTTPException(status_code=409, detail="Configure IRC before reconciling replies.")
+        stored = (
+            credential_store.get("irc-channel-config") if credential_store is not None else None
+        )
+        if stored is None:
+            raise HTTPException(status_code=409, detail="Configure IRC before reconciling replies.")
+        config = IrcConfig.from_secret(stored)
+        if not IrcStore(run_store).reconcile_delivery(
+            IrcStore.account_id(config), message_id, payload.resolution
+        ):
+            raise HTTPException(
+                status_code=409, detail="This IRC reply is no longer awaiting reconciliation."
+            )
         return current_irc_status()
 
     @app.get("/channels/ntfy", response_model=NtfyCredentialStatus)

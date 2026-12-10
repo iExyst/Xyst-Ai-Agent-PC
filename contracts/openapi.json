@@ -5501,6 +5501,30 @@
         "title": "IrcCredentialStatus",
         "type": "object"
       },
+      "IrcDeliveryReconciliation": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmed_destination_checked": {
+            "const": true,
+            "title": "Confirmed Destination Checked",
+            "type": "boolean"
+          },
+          "resolution": {
+            "enum": [
+              "delivered",
+              "retry"
+            ],
+            "title": "Resolution",
+            "type": "string"
+          }
+        },
+        "required": [
+          "resolution",
+          "confirmed_destination_checked"
+        ],
+        "title": "IrcDeliveryReconciliation",
+        "type": "object"
+      },
       "IrcUnknownDelivery": {
         "additionalProperties": false,
         "properties": {
@@ -17040,6 +17064,60 @@
           }
         ],
         "summary": "Set Irc Credential"
+      }
+    },
+    "/channels/irc/deliveries/{message_id}/reconcile": {
+      "post": {
+        "operationId": "reconcile_irc_delivery_channels_irc_deliveries__message_id__reconcile_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "message_id",
+            "required": true,
+            "schema": {
+              "title": "Message Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IrcDeliveryReconciliation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IrcCredentialStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reconcile Irc Delivery"
       }
     },
     "/channels/ntfy": {

@@ -146,6 +146,10 @@ test('save Telegram token securely, pair an account and clear the credential',as
       ircStatus={configured:false,connected:false,server:null,port:null,nickname:null,sasl_account:null,channels:[],allowed_accounts:[],deliveries:{},unknown_deliveries:[]};
       return route.fulfill({json:ircStatus,headers});
     }
+    if(path==='/channels/irc/deliveries/irc-msg-1/reconcile'&&request.method()==='POST'){
+      expect(request.postDataJSON()).toEqual({resolution:'delivered',confirmed_destination_checked:true});
+      ircStatus={...ircStatus,deliveries:{sent:1},unknown_deliveries:[]};return route.fulfill({json:ircStatus,headers});
+    }
     if(path==='/channels/webhook'&&request.method()==='GET')return route.fulfill({json:webhookStatus,headers});
     if(path==='/channels/webhook/routes'&&request.method()==='GET')return route.fulfill({json:webhookRoutes,headers});
     if(path==='/channels/webhook/routes'&&request.method()==='POST'){
@@ -401,7 +405,12 @@ test('save Telegram token securely, pair an account and clear the credential',as
   await panel.getByRole('button',{name:'Save IRC settings'}).click();
   await expect(panel.getByLabel('Bot SASL password')).toHaveValue('');
   await expect(panel.getByText(/IRC reconnecting to irc.example.test:6697/)).toBeVisible();
-  await expect(panel.getByText(/unknown delivery outcome/)).toBeVisible();
+  await expect(panel.getByRole('region',{name:'IRC replies needing review'})).toBeVisible();
+  await panel.getByRole('button',{name:'I checked; mark delivered'}).click();
+  const ircConfirmation=panel.getByRole('group',{name:'Confirm IRC delivery reconciliation'});
+  await expect(ircConfirmation).toContainText('checked the channel or direct message');
+  await ircConfirmation.getByRole('button',{name:'Confirm delivered'}).click();
+  await expect(panel.getByRole('region',{name:'IRC replies needing review'})).toHaveCount(0);
   await panel.getByRole('button',{name:'Disable IRC'}).click();
   await expect(panel.getByText('IRC is not configured.')).toBeVisible();
   expect(requests).toHaveLength(4);
