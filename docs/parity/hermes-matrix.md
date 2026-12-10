@@ -1,3 +1,10 @@
+## IRC messaging channel implementation (2026-12-10)
+
+X.A.A. implements a bounded local IRC slice with TLS certificate validation, SASL PLAIN, server-authenticated account tags and allowlisting, stable message-ID deduplication, isolated account/channel sessions, Observe-mode runs, safe reply splitting, and no automatic replay after ambiguous delivery. Local TLS/SASL fixture coverage and the desktop configuration flow are verified. `CHANNEL-IRC` remains `implemented_partial`: no live network interoperability or broad IRCv3 feature parity has been verified.
+
+## Run the authorized native two-second microphone retest (2026-12-10)
+
+One user-authorized native capture enumerated and selected the physical microphone, held a live track for 2,000 ms, measured zero RMS, rejected the silent input, created no WAV, and stopped its tracks. No audio was retained or sent to transcription/model inference. Physical speech remains unverified; voice parity remains partial until the final gate. Evidence: [report](../../.acceptance/physical-microphone-e8fdfe3d-2354-4d4b-a18f-b405ae8dbfe3/report.json).
 ## Record the shared-chat source-run timeout and retry (2026-12-10)
 
 Exact-head source run [48534334890](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/48534334890) failed at the shared-chat browser test's 60-second test-wide timeout while clicking Retry saved tool history; the Python suite and subsequent A2A/recovery steps were skipped. After increasing the timeout to 120 seconds, exact-head Windows source run [48535957141](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/48535957141) passed on `a1230db519f4e3bec8eb3c4054b64f27703eca7c`: **2,239 passed, 51 skipped in 1,006.77 seconds**, including the shared-chat flow, A2A SDK, and recovery checks. The timeout change verifies the harness allowance; it does not expand Hermes feature parity.

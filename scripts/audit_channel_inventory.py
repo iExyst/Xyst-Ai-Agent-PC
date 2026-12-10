@@ -34,6 +34,18 @@ XAA_CHANNEL_SLICES: dict[str, XaaChannelSlice] = {
         "status": "implemented_partial",
         "scope": "Allowlisted plain-text and bounded HTML-to-text ingress, plus one supported PDF/DOCX/XLSX/UTF-8 text/Markdown/CSV document up to 4 MiB as a retained untrusted run artifact; threaded text replies and durable ambiguous-send reconciliation. HTML is never rendered; multiple, unsupported, invalid, or oversized attachments are ignored. Polling uses UIDVALIDITY-scoped cursors; transient FETCH gaps stop processing before later UIDs so the failed message is retried, while oversized UIDs receive a durable rejected record before the cursor advances. Live mailbox interoperability and broader email parity remain open.",
     },
+    "irc": {
+        "module": "TLS/SASL IRC text client and durable run/reply channel",
+        "modules": [
+            "engine/xaa/channels/irc.py",
+            "engine/xaa/storage/runs.py",
+            "engine/xaa/api/app.py",
+            "apps/desktop/src/ChannelsPanel.tsx",
+            "apps/desktop/src/api/client.ts",
+        ],
+        "status": "implemented_partial",
+        "scope": "Configured IRC TLS with normal certificate validation and SASL PLAIN; requires server-provided `account-tag`, `message-tags`, stable `msgid`, and an explicit allowlist of authenticated account names. Channel messages and DMs use isolated durable sessions; duplicate message IDs are ignored. Replies are bounded and split to the IRC 512-byte wire limit; interrupted sends become unknown and are never automatically retried. Desktop settings store bot credentials in the OS credential manager. Local TLS/SASL fixture acceptance verifies fragmented capability listing, server identity, allowlist enforcement, inbound Observe-mode runs, and channel routing. Live IRC network interoperability, self-echo suppression on servers that rewrite the authenticated sender nickname, and other IRCv3 features remain open.",
+    },
     "webhook": {
         "module": "engine/xaa/channels/webhook.py plus authenticated API ingress",
         "modules": ["engine/xaa/channels/webhook.py", "engine/xaa/api/app.py"],

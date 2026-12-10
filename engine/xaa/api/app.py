@@ -125,6 +125,7 @@ from xaa.channels.api_server import (
     validate_caller_function_calls,
 )
 from xaa.channels.email import EmailConfig, EmailService, EmailStore
+from xaa.channels.irc import IrcConfig, IrcService, IrcStore
 from xaa.channels.ntfy import NtfyConfig, NtfyService, NtfyStore
 from xaa.channels.telegram import TelegramApiError, TelegramBotApi, TelegramService, TelegramStore
 from xaa.channels.webhook import (
@@ -2196,6 +2197,38 @@ class NtfyCredentialStatus(BaseModel):
     unknown_deliveries: list[NtfyUnknownDelivery]
 
 
+class IrcCredentialRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    server: str = Field(min_length=1, max_length=253)
+    port: int = Field(ge=1, le=65535)
+    nickname: str = Field(min_length=1, max_length=30)
+    sasl_account: str = Field(min_length=1, max_length=64)
+    sasl_password: SecretStr = Field(min_length=1, max_length=256)
+    channels: list[str] = Field(min_length=1, max_length=20)
+    allowed_accounts: list[str] = Field(min_length=1, max_length=100)
+
+
+class IrcUnknownDelivery(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    message_id: str
+    run_id: str | None
+    updated_at: str
+
+
+class IrcCredentialStatus(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    configured: bool
+    connected: bool
+    server: str | None
+    port: int | None
+    nickname: str | None
+    sasl_account: str | None
+    channels: list[str]
+    allowed_accounts: list[str]
+    deliveries: dict[str, int]
+    unknown_deliveries: list[IrcUnknownDelivery]
+
+
 class NtfyDeliveryReconciliation(BaseModel):
     model_config = ConfigDict(extra="forbid")
     resolution: Literal["delivered", "retry"]
@@ -2408,6 +2441,11 @@ def create_app(
         if credential_store is not None
         else None
     )
+    irc_service = (
+        IrcService(run_store, credential_store, supervisor.submit)
+        if credential_store is not None
+        else None
+    )
 
     with run_store.connection() as connection:
         profile = connection.execute(
@@ -2514,6 +2552,8 @@ def create_app(
             email_service.start()
         if ntfy_service is not None:
             ntfy_service.start()
+        if irc_service is not None:
+            irc_service.start()
         yield
         if telegram_service is not None:
             await telegram_service.close()
@@ -2521,6 +2561,8 @@ def create_app(
             await email_service.close()
         if ntfy_service is not None:
             await ntfy_service.close()
+        if irc_service is not None:
+            await irc_service.close()
         await a2a_push_service.close()
         await a2a_listener.close()
         await schedule_service.close()
@@ -7250,6 +7292,127 @@ def create_app(
         if ntfy_service is not None:
             await ntfy_service.close()
             ntfy_service.start()
+
+    def current_irc_status() -> dict[str, Any]:
+        if credential_store is None:
+            raise HTTPException(status_code=503, detail="OS credential storage is unavailable.")
+        try:
+            stored = credential_store.get("irc-channel-config")
+            if stored is None:
+                return {
+                    "configured": False,
+                    "connected": False,
+                    "server": None,
+                    "port": None,
+                    "nickname": None,
+                    "sasl_account": None,
+                    "channels": [],
+                    "allowed_accounts": [],
+                    "deliveries": {},
+                    "unknown_deliveries": [],
+                }
+            config = IrcConfig.from_secret(stored)
+        except (KeyringError, OSError, RuntimeError, TypeError, ValueError) as exc:
+            raise HTTPException(
+                status_code=409, detail="Stored IRC settings are unavailable or invalid."
+            ) from exc
+        store = IrcStore(run_store)
+        account_id = store.account_id(config)
+        return {
+            "configured": True,
+            "connected": bool(irc_service and irc_service.connected),
+            "server": config.server,
+            "port": config.port,
+            "nickname": config.nickname,
+            "sasl_account": config.sasl_account,
+            "channels": list(config.channels),
+            "allowed_accounts": sorted(config.allowed_accounts),
+            "deliveries": store.delivery_status(account_id),
+            "unknown_deliveries": store.unknown_deliveries(account_id),
+        }
+
+    async def restart_irc_service() -> None:
+        if irc_service is not None:
+            await irc_service.close()
+            irc_service.start()
+
+    @app.get("/channels/irc", response_model=IrcCredentialStatus)
+    def irc_status(_: None = Depends(authenticate)) -> dict[str, Any]:
+        return current_irc_status()
+
+    @app.put("/channels/irc/credential", response_model=IrcCredentialStatus)
+    async def set_irc_credential(
+        payload: IrcCredentialRequest, _: None = Depends(authenticate)
+    ) -> dict[str, Any]:
+        if credential_store is None:
+            raise HTTPException(status_code=503, detail="OS credential storage is unavailable.")
+        try:
+            config = IrcConfig.parse(
+                payload.server,
+                payload.port,
+                payload.nickname,
+                payload.sasl_account,
+                payload.sasl_password.get_secret_value(),
+                payload.channels,
+                payload.allowed_accounts,
+            )
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        value = json.dumps(
+            {
+                "server": config.server,
+                "port": config.port,
+                "nickname": config.nickname,
+                "sasl_account": config.sasl_account,
+                "sasl_password": config.sasl_password,
+                "channels": config.channels,
+                "allowed_accounts": sorted(config.allowed_accounts),
+            },
+            separators=(",", ":"),
+        )
+        try:
+            previous = credential_store.get("irc-channel-config")
+            credential_store.set(value, profile="irc-channel-config")
+        except (KeyringError, OSError, RuntimeError, ValueError) as exc:
+            raise HTTPException(
+                status_code=503, detail="Could not save IRC credentials securely."
+            ) from exc
+        try:
+            await restart_irc_service()
+        except (RuntimeError, OSError, ValueError) as exc:
+            try:
+                if previous is None:
+                    credential_store.delete("irc-channel-config")
+                else:
+                    credential_store.set(previous, profile="irc-channel-config")
+            except (KeyringError, OSError, RuntimeError, ValueError):
+                logger.error("Could not roll back IRC channel credentials")
+            raise HTTPException(
+                status_code=503, detail="Could not restart the IRC channel."
+            ) from exc
+        return current_irc_status()
+
+    @app.delete("/channels/irc/credential", response_model=IrcCredentialStatus)
+    async def clear_irc_credential(_: None = Depends(authenticate)) -> dict[str, Any]:
+        if credential_store is None:
+            raise HTTPException(status_code=503, detail="OS credential storage is unavailable.")
+        try:
+            previous = credential_store.get("irc-channel-config")
+            credential_store.delete("irc-channel-config")
+        except (KeyringError, OSError, RuntimeError, ValueError) as exc:
+            raise HTTPException(
+                status_code=503, detail="Could not clear the IRC credentials."
+            ) from exc
+        try:
+            await restart_irc_service()
+        except (RuntimeError, OSError, ValueError) as exc:
+            if previous is not None:
+                try:
+                    credential_store.set(previous, profile="irc-channel-config")
+                except (KeyringError, OSError, RuntimeError, ValueError):
+                    logger.error("Could not roll back IRC channel credentials")
+            raise HTTPException(status_code=503, detail="Could not stop the IRC channel.") from exc
+        return current_irc_status()
 
     @app.get("/channels/ntfy", response_model=NtfyCredentialStatus)
     def ntfy_status(_: None = Depends(authenticate)) -> dict[str, Any]:

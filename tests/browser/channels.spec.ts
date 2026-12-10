@@ -23,6 +23,7 @@ test('save Telegram token securely, pair an account and clear the credential',as
   let status:any={configured:false,bot_username:null,linked_users:0,processed_updates:0,deliveries:{},unknown_deliveries:[]};
   let emailStatus:any={configured:false,address:null,processed_messages:0,deliveries:{},unknown_deliveries:[]};
   let ntfyStatus:any={configured:false,server_url:null,topic:null,publish_topic:null,deliveries:{},unknown_deliveries:[]};
+  let ircStatus:any={configured:false,connected:false,server:null,port:null,nickname:null,sasl_account:null,channels:[],allowed_accounts:[],deliveries:{},unknown_deliveries:[]};
   let webhookStatus:any={configured:false};
   let webhookRoutes:any[]=[];
   let a2aStatus:any={configured:false};
@@ -131,6 +132,19 @@ test('save Telegram token securely, pair an account and clear the credential',as
     }
     if(path==='/channels/ntfy/credential'&&request.method()==='DELETE'){
       ntfyStatus={configured:false,server_url:null,topic:null,publish_topic:null,deliveries:{},unknown_deliveries:[]};return route.fulfill({json:ntfyStatus,headers});
+    }
+    if(path==='/channels/irc'&&request.method()==='GET')return route.fulfill({json:ircStatus,headers});
+    if(path==='/channels/irc/credential'&&request.method()==='PUT'){
+      const body=request.postDataJSON();requests.push(body);
+      expect(body.server).toBe('irc.example.test');expect(body.port).toBe(6697);
+      expect(body.sasl_account).toBe('xaa-bot');expect(body.sasl_password).toBe('sasl-test-password');
+      expect(body.channels).toEqual(['#xaa']);expect(body.allowed_accounts).toEqual(['alice']);
+      ircStatus={configured:true,connected:false,server:body.server,port:body.port,nickname:body.nickname,sasl_account:body.sasl_account,channels:body.channels,allowed_accounts:body.allowed_accounts,deliveries:{unknown:1},unknown_deliveries:[{message_id:'irc-msg-1',run_id:'irc-run',updated_at:'2026-11-08T12:00:00Z'}]};
+      return route.fulfill({json:ircStatus,headers});
+    }
+    if(path==='/channels/irc/credential'&&request.method()==='DELETE'){
+      ircStatus={configured:false,connected:false,server:null,port:null,nickname:null,sasl_account:null,channels:[],allowed_accounts:[],deliveries:{},unknown_deliveries:[]};
+      return route.fulfill({json:ircStatus,headers});
     }
     if(path==='/channels/webhook'&&request.method()==='GET')return route.fulfill({json:webhookStatus,headers});
     if(path==='/channels/webhook/routes'&&request.method()==='GET')return route.fulfill({json:webhookRoutes,headers});
@@ -377,6 +391,19 @@ test('save Telegram token securely, pair an account and clear the credential',as
   await expect(panel.getByText('Unconfirmed ntfy replies')).toHaveCount(0);
   await panel.getByRole('button',{name:'Disable ntfy'}).click();
   await expect(panel.getByText('ntfy is not configured.')).toBeVisible();
-  expect(requests).toHaveLength(3);
+  await panel.getByLabel('IRC server host').fill('irc.example.test');
+  await panel.getByLabel('TLS port').fill('6697');
+  await panel.getByLabel('Bot nickname').fill('XaaBot');
+  await panel.getByLabel('Bot SASL account').fill('xaa-bot');
+  await panel.getByLabel('Bot SASL password').fill('sasl-test-password');
+  await panel.getByLabel('Channels to join (comma-separated)').fill('#xaa');
+  await panel.getByLabel('Allowed human SASL account names (comma-separated)').fill('alice');
+  await panel.getByRole('button',{name:'Save IRC settings'}).click();
+  await expect(panel.getByLabel('Bot SASL password')).toHaveValue('');
+  await expect(panel.getByText(/IRC reconnecting to irc.example.test:6697/)).toBeVisible();
+  await expect(panel.getByText(/unknown delivery outcome/)).toBeVisible();
+  await panel.getByRole('button',{name:'Disable IRC'}).click();
+  await expect(panel.getByText('IRC is not configured.')).toBeVisible();
+  expect(requests).toHaveLength(4);
   expect(errors).toEqual([]);
 });

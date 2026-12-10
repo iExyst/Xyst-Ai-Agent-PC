@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {open} from '@tauri-apps/plugin-dialog';
-import type {A2AListenerStatus,A2AOutboundPeer,A2AOutboundTask,ChannelIdentityBinding,EmailChannelStatus,EngineClient,NtfyChannelStatus,TelegramChannelStatus,WebhookChannelStatus,WebhookRoute} from './api/client.ts';
+import type {A2AListenerStatus,A2AOutboundPeer,A2AOutboundTask,ChannelIdentityBinding,EmailChannelStatus,EngineClient,IrcChannelStatus,NtfyChannelStatus,TelegramChannelStatus,WebhookChannelStatus,WebhookRoute} from './api/client.ts';
 import {InlineConfirmation} from './InlineConfirmation.tsx';
 
 function canCancelA2ATask(task:A2AOutboundTask): boolean {
@@ -19,6 +19,14 @@ export function ChannelsPanel({client}:{client:EngineClient}) {
   const [error,setError]=useState('');
   const [email,setEmail]=useState<EmailChannelStatus>();
   const [ntfy,setNtfy]=useState<NtfyChannelStatus>();
+  const [irc,setIrc]=useState<IrcChannelStatus>();
+  const [ircServer,setIrcServer]=useState('irc.libera.chat');
+  const [ircPort,setIrcPort]=useState('6697');
+  const [ircNickname,setIrcNickname]=useState('');
+  const [ircSaslAccount,setIrcSaslAccount]=useState('');
+  const [ircSaslPassword,setIrcSaslPassword]=useState('');
+  const [ircChannels,setIrcChannels]=useState('');
+  const [ircAllowedAccounts,setIrcAllowedAccounts]=useState('');
   const [ntfyServer,setNtfyServer]=useState('https://ntfy.sh');
   const [ntfyTopic,setNtfyTopic]=useState('');
   const [ntfyPublishTopic,setNtfyPublishTopic]=useState('');
@@ -83,7 +91,7 @@ export function ChannelsPanel({client}:{client:EngineClient}) {
     }
     catch(failure) {setError(failure instanceof Error?failure.message:'Could not read Telegram status.');}
   }
-  useEffect(()=>{void refresh();void client.emailStatus().then(setEmail).catch(failure=>setError(String(failure)));void client.ntfyStatus().then(value=>{setNtfy(value);if(value.configured){setNtfyServer(value.server_url??'https://ntfy.sh');setNtfyTopic(value.topic??'');setNtfyPublishTopic(value.publish_topic??'');}}).catch(failure=>setError(String(failure)));},[client]);
+  useEffect(()=>{void refresh();void client.emailStatus().then(setEmail).catch(failure=>setError(String(failure)));void client.ntfyStatus().then(value=>{setNtfy(value);if(value.configured){setNtfyServer(value.server_url??'https://ntfy.sh');setNtfyTopic(value.topic??'');setNtfyPublishTopic(value.publish_topic??'');}}).catch(failure=>setError(String(failure)));void client.ircStatus().then(value=>{setIrc(value);if(value.configured){setIrcServer(value.server??'');setIrcPort(String(value.port??6697));setIrcNickname(value.nickname??'');setIrcSaslAccount(value.sasl_account??'');setIrcChannels(value.channels.join(', '));setIrcAllowedAccounts(value.allowed_accounts.join(', '));}}).catch(failure=>setError(String(failure)));},[client]);
 
   async function saveToken() {
     setBusy(true);setError('');
@@ -185,6 +193,24 @@ export function ChannelsPanel({client}:{client:EngineClient}) {
     setBusy(true);setError('');
     try {setNtfy(await client.clearNtfyAccount());setNtfyReadToken('');setNtfyPublishToken('');setNtfyTopic('');setNtfyPublishTopic('');}
     catch(failure) {setError(failure instanceof Error?failure.message:'Could not clear ntfy settings.');}
+    finally {setBusy(false);}
+  }
+
+  async function saveIrc() {
+    const port=Number(ircPort);
+    if(!Number.isInteger(port)||port<1||port>65535){setError('Choose an IRC TLS port from 1 through 65535.');return;}
+    const channels=ircChannels.split(',').map(value=>value.trim()).filter(Boolean);
+    const allowed_accounts=ircAllowedAccounts.split(',').map(value=>value.trim()).filter(Boolean);
+    setBusy(true);setError('');
+    try {setIrc(await client.setIrcAccount({server:ircServer,port,nickname:ircNickname,sasl_account:ircSaslAccount,sasl_password:ircSaslPassword,channels,allowed_accounts}));setIrcSaslPassword('');}
+    catch(failure) {setError(failure instanceof Error?failure.message:'Could not save IRC settings.');}
+    finally {setBusy(false);}
+  }
+
+  async function clearIrc() {
+    setBusy(true);setError('');
+    try {setIrc(await client.clearIrcAccount());setIrcSaslPassword('');setIrcNickname('');setIrcSaslAccount('');setIrcChannels('');setIrcAllowedAccounts('');}
+    catch(failure) {setError(failure instanceof Error?failure.message:'Could not clear IRC settings.');}
     finally {setBusy(false);}
   }
 
@@ -540,6 +566,20 @@ export function ChannelsPanel({client}:{client:EngineClient}) {
         </li>)}</ul>
       </section>}
     </>}
+    <section aria-label="IRC channel settings">
+      <h3>IRC (TLS and SASL)</h3>
+      <p>Connections require valid TLS certificates, SASL login, and server-provided account tags plus stable message IDs. Only listed SASL accounts can submit untrusted Observe-mode runs. Nicknames alone never authorize a user. Replies are split to IRC line limits; a connection loss during a reply is recorded for review and is not automatically replayed. Credentials are stored in Windows Credential Manager.</p>
+      <label htmlFor="irc-server">IRC server host</label><input id="irc-server" value={ircServer} maxLength={253} onChange={event=>setIrcServer(event.target.value)} disabled={busy}/>
+      <label htmlFor="irc-port">TLS port</label><input id="irc-port" type="number" min={1} max={65535} value={ircPort} onChange={event=>setIrcPort(event.target.value)} disabled={busy}/>
+      <label htmlFor="irc-nickname">Bot nickname</label><input id="irc-nickname" value={ircNickname} maxLength={30} onChange={event=>setIrcNickname(event.target.value)} disabled={busy}/>
+      <label htmlFor="irc-sasl-account">Bot SASL account</label><input id="irc-sasl-account" value={ircSaslAccount} maxLength={64} onChange={event=>setIrcSaslAccount(event.target.value)} disabled={busy}/>
+      <label htmlFor="irc-sasl-password">Bot SASL password</label><input id="irc-sasl-password" type="password" autoComplete="new-password" value={ircSaslPassword} maxLength={256} onChange={event=>setIrcSaslPassword(event.target.value)} disabled={busy}/>
+      <label htmlFor="irc-channels">Channels to join (comma-separated)</label><input id="irc-channels" value={ircChannels} maxLength={1400} placeholder="#xaa" onChange={event=>setIrcChannels(event.target.value)} disabled={busy}/>
+      <label htmlFor="irc-allowed-accounts">Allowed human SASL account names (comma-separated)</label><input id="irc-allowed-accounts" value={ircAllowedAccounts} maxLength={6500} placeholder="your-registered-account" onChange={event=>setIrcAllowedAccounts(event.target.value)} disabled={busy}/>
+      <div className="controls"><button type="button" onClick={()=>void saveIrc()} disabled={busy||!ircServer||!ircNickname||!ircSaslAccount||!ircSaslPassword||!ircChannels||!ircAllowedAccounts}>Save IRC settings</button>{irc?.configured&&<button type="button" onClick={()=>void clearIrc()} disabled={busy}>Disable IRC</button>}</div>
+      {irc&&<p role="status">{irc.configured?`IRC ${irc.connected?'connected':'reconnecting'} to ${irc.server}:${irc.port} as ${irc.nickname}; joined ${irc.channels.length} channel(s); allowlisted ${irc.allowed_accounts.length} account(s).`:'IRC is not configured.'}{Object.keys(irc.deliveries??{}).length>0?` · Replies: ${Object.entries(irc.deliveries??{}).map(([state,count])=>`${state}: ${count}`).join(' · ')}`:''}</p>}
+      {(irc?.unknown_deliveries??[]).length>0&&<p role="alert">{irc?.unknown_deliveries.length} IRC reply/replies have an unknown delivery outcome. Check the destination before taking any manual action; X.A.A. will not replay them automatically.</p>}
+    </section>
     <section aria-label="ntfy channel settings">
       <h3>ntfy (protected shared topic)</h3>
       <p>ntfy does not authenticate individual publishers. Protect the inbound topic with server-side read access and limit who can publish; X.A.A. treats topic messages as untrusted and starts Observe-mode runs. Publisher titles are never used as identity. Separate read and publish tokens are stored in Windows Credential Manager.</p>

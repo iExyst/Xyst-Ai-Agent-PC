@@ -1053,6 +1053,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/channels/irc": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Irc Status */
+        get: operations["irc_status_channels_irc_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/channels/irc/credential": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Irc Credential */
+        put: operations["set_irc_credential_channels_irc_credential_put"];
+        post?: never;
+        /** Clear Irc Credential */
+        delete: operations["clear_irc_credential_channels_irc_credential_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/channels/ntfy": {
         parameters: {
             query?: never;
@@ -5755,6 +5790,60 @@ export interface components {
             expected_current_sha256: string | null;
             /** Path */
             path: string;
+        };
+        /** IrcCredentialRequest */
+        IrcCredentialRequest: {
+            /** Allowed Accounts */
+            allowed_accounts: string[];
+            /** Channels */
+            channels: string[];
+            /** Nickname */
+            nickname: string;
+            /** Port */
+            port: number;
+            /** Sasl Account */
+            sasl_account: string;
+            /**
+             * Sasl Password
+             * Format: password
+             */
+            sasl_password: string;
+            /** Server */
+            server: string;
+        };
+        /** IrcCredentialStatus */
+        IrcCredentialStatus: {
+            /** Allowed Accounts */
+            allowed_accounts: string[];
+            /** Channels */
+            channels: string[];
+            /** Configured */
+            configured: boolean;
+            /** Connected */
+            connected: boolean;
+            /** Deliveries */
+            deliveries: {
+                [key: string]: number;
+            };
+            /** Nickname */
+            nickname: string | null;
+            /** Port */
+            port: number | null;
+            /** Sasl Account */
+            sasl_account: string | null;
+            /** Server */
+            server: string | null;
+            /** Unknown Deliveries */
+            unknown_deliveries: components["schemas"]["IrcUnknownDelivery"][];
+        };
+        /** IrcUnknownDelivery */
+        IrcUnknownDelivery: {
+            /** Message Id */
+            message_id: string;
+            /** Run Id */
+            run_id: string | null;
+            /** Updated At */
+            updated_at: string;
         };
         /** LMStudioConfigRecord */
         LMStudioConfigRecord: {
@@ -10657,6 +10746,79 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    irc_status_channels_irc_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IrcCredentialStatus"];
+                };
+            };
+        };
+    };
+    set_irc_credential_channels_irc_credential_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IrcCredentialRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IrcCredentialStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_irc_credential_channels_irc_credential_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IrcCredentialStatus"];
                 };
             };
         };

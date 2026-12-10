@@ -1,0 +1,9 @@
+# IRC setup and delivery
+
+X.A.A. can connect to one configured IRC network over TLS. In **Settings → Channels**, enter the server host and TLS port, bot nickname, SASL account and password, channels to join, and the human SASL accounts allowed to message the bot. The app stores the bot credentials in Windows Credential Manager. Use a server account that supports SASL PLAIN over TLS and IRCv3 `account-tag`, `message-tags`, and stable `msgid` tags.
+
+X.A.A. verifies the server certificate using the Windows/Python trust store. It does not offer a plaintext mode or a certificate-validation bypass. Messages are accepted only when the server supplies an allowlisted authenticated `account` tag, a stable message ID, and a target matching a configured channel or the bot nickname. A nickname or display name alone never authorizes a sender. DMs are isolated per authenticated account; channel conversations are isolated per account and channel. Replayed message IDs do not create another run.
+
+Accepted messages create untrusted Observe-mode runs. Channel replies go back to the channel; direct-message replies go to the sender's current nickname. X.A.A. splits replies to fit IRC's 512-byte wire limit. If a connection closes while a reply is being written, its delivery is recorded as unknown and is never replayed automatically, because IRC does not provide a reliable send idempotency key. The Channels settings page displays the connection state and unknown reply count. Disable IRC there to stop reconnecting and clear its saved credential.
+
+The local TLS/SASL fixture acceptance verifies certificate hostname validation, multi-line capability discovery, SASL authentication, authenticated account allowlisting, channel routing, durable deduplication, and safe reply splitting. A live external IRC network has not been configured or accepted yet.

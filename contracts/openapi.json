@@ -5336,6 +5336,202 @@
         "title": "IntegrationResolution",
         "type": "object"
       },
+      "IrcCredentialRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "allowed_accounts": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Allowed Accounts",
+            "type": "array"
+          },
+          "channels": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Channels",
+            "type": "array"
+          },
+          "nickname": {
+            "maxLength": 30,
+            "minLength": 1,
+            "title": "Nickname",
+            "type": "string"
+          },
+          "port": {
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Port",
+            "type": "integer"
+          },
+          "sasl_account": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Sasl Account",
+            "type": "string"
+          },
+          "sasl_password": {
+            "format": "password",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Sasl Password",
+            "type": "string",
+            "writeOnly": true
+          },
+          "server": {
+            "maxLength": 253,
+            "minLength": 1,
+            "title": "Server",
+            "type": "string"
+          }
+        },
+        "required": [
+          "server",
+          "port",
+          "nickname",
+          "sasl_account",
+          "sasl_password",
+          "channels",
+          "allowed_accounts"
+        ],
+        "title": "IrcCredentialRequest",
+        "type": "object"
+      },
+      "IrcCredentialStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "allowed_accounts": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Accounts",
+            "type": "array"
+          },
+          "channels": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Channels",
+            "type": "array"
+          },
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "connected": {
+            "title": "Connected",
+            "type": "boolean"
+          },
+          "deliveries": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Deliveries",
+            "type": "object"
+          },
+          "nickname": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nickname"
+          },
+          "port": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Port"
+          },
+          "sasl_account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sasl Account"
+          },
+          "server": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Server"
+          },
+          "unknown_deliveries": {
+            "items": {
+              "$ref": "#/components/schemas/IrcUnknownDelivery"
+            },
+            "title": "Unknown Deliveries",
+            "type": "array"
+          }
+        },
+        "required": [
+          "configured",
+          "connected",
+          "server",
+          "port",
+          "nickname",
+          "sasl_account",
+          "channels",
+          "allowed_accounts",
+          "deliveries",
+          "unknown_deliveries"
+        ],
+        "title": "IrcCredentialStatus",
+        "type": "object"
+      },
+      "IrcUnknownDelivery": {
+        "additionalProperties": false,
+        "properties": {
+          "message_id": {
+            "title": "Message Id",
+            "type": "string"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message_id",
+          "run_id",
+          "updated_at"
+        ],
+        "title": "IrcUnknownDelivery",
+        "type": "object"
+      },
       "LMStudioConfigRecord": {
         "additionalProperties": false,
         "properties": {
@@ -16757,6 +16953,93 @@
           }
         ],
         "summary": "Merge Channel Identity Links"
+      }
+    },
+    "/channels/irc": {
+      "get": {
+        "operationId": "irc_status_channels_irc_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IrcCredentialStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Irc Status"
+      }
+    },
+    "/channels/irc/credential": {
+      "delete": {
+        "operationId": "clear_irc_credential_channels_irc_credential_delete",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IrcCredentialStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Clear Irc Credential"
+      },
+      "put": {
+        "operationId": "set_irc_credential_channels_irc_credential_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IrcCredentialRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IrcCredentialStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Set Irc Credential"
       }
     },
     "/channels/ntfy": {

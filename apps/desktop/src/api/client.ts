@@ -33,6 +33,7 @@ export type Schedule = components['schemas']['ScheduleRecord'];
 export type TelegramChannelStatus = components['schemas']['TelegramCredentialStatus'];
 export type EmailChannelStatus = components['schemas']['EmailCredentialStatus'];
 export type NtfyChannelStatus = components['schemas']['NtfyCredentialStatus'];
+export type IrcChannelStatus = components['schemas']['IrcCredentialStatus'];
 export type WebhookChannelStatus = components['schemas']['WebhookChannelStatus'];
 export type WebhookCredential = components['schemas']['WebhookCredentialRecord'];
 export type WebhookRoute = components['schemas']['WebhookRouteRecord'];
@@ -621,6 +622,18 @@ export class EngineClient {
 
   clearNtfyAccount(): Promise<NtfyChannelStatus> {
     return this.#request('/channels/ntfy/credential',{method:'DELETE'});
+  }
+
+  ircStatus(): Promise<IrcChannelStatus> {
+    return this.#request('/channels/irc');
+  }
+
+  setIrcAccount(input: components['schemas']['IrcCredentialRequest']): Promise<IrcChannelStatus> {
+    return this.#request('/channels/irc/credential',{method:'PUT',body:JSON.stringify(input)});
+  }
+
+  clearIrcAccount(): Promise<IrcChannelStatus> {
+    return this.#request('/channels/irc/credential',{method:'DELETE'});
   }
 
   reconcileNtfyDelivery(messageId:string,resolution:'delivered'|'retry'): Promise<NtfyChannelStatus> {
