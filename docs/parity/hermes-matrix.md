@@ -1,6 +1,6 @@
 ## Record the shared-chat source-run timeout and retry (2026-12-10)
 
-Exact-head source run [48534334890](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/48534334890) failed at the shared-chat browser test's 60-second test-wide timeout while clicking Retry saved tool history; the Python suite and subsequent A2A/recovery steps were skipped. The same flow passed in exact-head full release run 48527829136, and a focused local rerun passes in 25.2 seconds after increasing the per-test timeout to 120 seconds. That hosted timeout correction and the protocol-enabled assistant `tool_calls` projection remain under verification; do not infer full parity from this harness change.
+Exact-head source run [48534334890](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/48534334890) failed at the shared-chat browser test's 60-second test-wide timeout while clicking Retry saved tool history; the Python suite and subsequent A2A/recovery steps were skipped. After increasing the timeout to 120 seconds, exact-head Windows source run [48535957141](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/48535957141) passed on `a1230db519f4e3bec8eb3c4054b64f27703eca7c`: **2,239 passed, 51 skipped in 1,006.77 seconds**, including the shared-chat flow, A2A SDK, and recovery checks. The timeout change verifies the harness allowance; it does not expand Hermes feature parity.
 
 ## Include tool calls directly in protocol-enabled session rows (2026-12-10)
 
