@@ -497,6 +497,25 @@ class HermesSessionMessagePage(BaseModel):
     pagination: HermesSessionMessagePagination
 
 
+class HermesSessionMessagesAroundPagination(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    row_id: int
+    limit: int
+    returned: int
+    order: Literal["oldest"]
+    offset: int
+    total: int
+    has_older: bool
+    has_newer: bool
+
+
+class HermesSessionMessagesAroundPage(BaseModel):
+    session_id: str
+    messages: list[HermesSessionMessageRecord]
+    pagination: HermesSessionMessagesAroundPagination
+
+
 class CLIChatSessionRecord(BaseModel):
     session_id: str
     title: str

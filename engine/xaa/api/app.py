@@ -72,6 +72,7 @@ from xaa.api.contracts import (
     CLIChatSessionTitle,
     EmergencyStopResult,
     HermesSessionMessagePage,
+    HermesSessionMessagesAroundPage,
     MCPReconciliationDecision,
     MCPReconciliationItem,
     MemoryRecord,
@@ -13504,7 +13505,11 @@ def create_app(
             raise HTTPException(status_code=404, detail="Session not found.")
         return {"session_id": session_id, **timeline}
 
-    @app.get("/api/sessions/{session_id}/messages/around", response_model=dict[str, Any])
+    @app.get(
+        "/api/sessions/{session_id}/messages/around",
+        response_model=HermesSessionMessagesAroundPage,
+        response_model_exclude_unset=True,
+    )
     async def get_hermes_session_messages_around(
         session_id: str,
         request: Request,

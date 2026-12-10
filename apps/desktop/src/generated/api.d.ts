@@ -5457,6 +5457,38 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** HermesSessionMessagesAroundPage */
+        HermesSessionMessagesAroundPage: {
+            /** Messages */
+            messages: components["schemas"]["HermesSessionMessageRecord"][];
+            pagination: components["schemas"]["HermesSessionMessagesAroundPagination"];
+            /** Session Id */
+            session_id: string;
+        };
+        /** HermesSessionMessagesAroundPagination */
+        HermesSessionMessagesAroundPagination: {
+            /** Has Newer */
+            has_newer: boolean;
+            /** Has Older */
+            has_older: boolean;
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+            /**
+             * Order
+             * @constant
+             */
+            order: "oldest";
+            /** Returned */
+            returned: number;
+            /** Row Id */
+            row_id: number;
+            /** Total */
+            total: number;
+        } & {
+            [key: string]: unknown;
+        };
         /**
          * HermesSessionMetadataUpdateRequest
          * @description Fenced title, end-reason, and sidebar fields from Hermes metadata updates.
@@ -9677,9 +9709,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["HermesSessionMessagesAroundPage"];
                 };
             };
             /** @description Validation Error */

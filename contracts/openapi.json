@@ -4300,6 +4300,81 @@
         "title": "HermesSessionMessageRecord",
         "type": "object"
       },
+      "HermesSessionMessagesAroundPage": {
+        "properties": {
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/HermesSessionMessageRecord"
+            },
+            "title": "Messages",
+            "type": "array"
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/HermesSessionMessagesAroundPagination"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "messages",
+          "pagination"
+        ],
+        "title": "HermesSessionMessagesAroundPage",
+        "type": "object"
+      },
+      "HermesSessionMessagesAroundPagination": {
+        "additionalProperties": true,
+        "properties": {
+          "has_newer": {
+            "title": "Has Newer",
+            "type": "boolean"
+          },
+          "has_older": {
+            "title": "Has Older",
+            "type": "boolean"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "order": {
+            "const": "oldest",
+            "title": "Order",
+            "type": "string"
+          },
+          "returned": {
+            "title": "Returned",
+            "type": "integer"
+          },
+          "row_id": {
+            "title": "Row Id",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "row_id",
+          "limit",
+          "returned",
+          "order",
+          "offset",
+          "total",
+          "has_older",
+          "has_newer"
+        ],
+        "title": "HermesSessionMessagesAroundPagination",
+        "type": "object"
+      },
       "HermesSessionMetadataUpdateRequest": {
         "additionalProperties": false,
         "description": "Fenced title, end-reason, and sidebar fields from Hermes metadata updates.",
@@ -15255,9 +15330,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Hermes Session Messages Around Api Sessions  Session Id  Messages Around Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/HermesSessionMessagesAroundPage"
                 }
               }
             },
