@@ -27,6 +27,8 @@ test('desktop resumes a terminal chat session through coordinator runs and saves
   let markSecondSessionReadFinished:()=>void=()=>{};
   const secondSessionReadFinished=new Promise<void>(resolve=>{markSecondSessionReadFinished=resolve;});
   let deleted=false;
+  let resetChildId='';
+  let resetRequestWasFenced=false;
   const headers={'access-control-allow-origin':'http://127.0.0.1:5173','access-control-allow-headers':'authorization,content-type,last-event-id','access-control-allow-methods':'GET,POST,PUT,PATCH,DELETE,OPTIONS'};
   page.on('pageerror',error=>{throw error;});
   await page.route('http://127.0.0.1:8765/**',async route=>{
@@ -40,7 +42,7 @@ test('desktop resumes a terminal chat session through coordinator runs and saves
     if(path==='/providers/lm-studio/config')return route.fulfill({json:{endpoint:'http://127.0.0.1:1234',selected_model:'fixture/model'},headers});
     if(path==='/providers/lm-studio/credential')return route.fulfill({json:{configured:false},headers});
     if(path==='/memory'||path==='/skills'||path==='/specialists/profiles'||path==='/schedules'||path==='/mcp/servers'||path==='/extensions/packages/discover')return route.fulfill({json:[],headers});
-    if(path==='/chat/sessions'&&request.method()==='GET')return route.fulfill({json:[{session_id:'terminal-chat',title:sessionTitle,model:'fixture/model',workspace:'C:\\fixture',mode:'observe',updated_at:stamp}],headers});
+    if(path==='/chat/sessions'&&request.method()==='GET')return route.fulfill({json:[{session_id:'terminal-chat',title:sessionTitle,model:'fixture/model',workspace:'C:\\fixture',mode:'observe',updated_at:stamp},...(resetChildId?[{session_id:resetChildId,title:sessionTitle,model:'fixture/model',workspace:'C:\\fixture',mode:'observe',updated_at:stamp}]:[])],headers});
     const newSessionMatch=path.match(/^\/chat\/sessions\/(desktop-[^/]+)$/);
     if(newSessionMatch&&request.method()==='POST'){const id=newSessionMatch[1]!;return route.fulfill({json:{session_id:id,title:id,model:'fixture/model',workspace:'C:\\fixture',mode:'observe',messages:[]},headers});}
     if(newSessionMatch&&request.method()==='PATCH'){const id=newSessionMatch[1]!;return route.fulfill({json:{session_id:id,title:request.postDataJSON().title,model:'fixture/model',workspace:'C:\\fixture',mode:'observe',messages:[]},headers});}
@@ -51,6 +53,13 @@ test('desktop resumes a terminal chat session through coordinator runs and saves
       const response=await route.fulfill({json:{session_id:'terminal-chat',title:readTitle,model:'fixture/model',workspace:'C:\\fixture',mode:'observe',messages,has_older_compacted_messages:true},headers});
       if(readNumber===2)markSecondSessionReadFinished();
       return response;
+    }
+    if(resetChildId&&path===`/chat/sessions/${resetChildId}`&&request.method()==='GET')return route.fulfill({json:{session_id:resetChildId,title:sessionTitle,model:'fixture/model',workspace:'C:\\fixture',mode:'observe',messages:[]},headers});
+    if(path==='/api/sessions/terminal-chat/mutation-snapshot'&&request.method()==='GET')return route.fulfill({json:{session_id:'terminal-chat',exists:true,runtime_revision:4,runtime_generation:'generation-1'},headers});
+    if(path==='/api/sessions/terminal-chat/reset'&&request.method()==='POST'){
+      const payload=request.postDataJSON();resetRequestWasFenced=typeof payload.request_id==='string'&&payload.expected_revision===4&&payload.expected_generation==='generation-1';
+      resetChildId='terminal-chat-reset';
+      return route.fulfill({status:201,json:{object:'hermes.session',session:{session_id:resetChildId},replayed:false},headers});
     }
     if(path==='/api/sessions/terminal-chat/messages')return route.fulfill({json:{object:'list',session_id:'terminal-chat',data:[{id:1,session_id:'terminal-chat',role:'user',content:'Old compacted question',run_id:'terminal-run-old',timestamp:stamp,attachments:[],compacted:true}],pagination:{limit:13,offset:messages.length,order:'latest',returned:1}},headers});
     if(path==='/artifacts/terminal-image'||path==='/artifacts/chat-image')return route.fulfill({status:200,headers:{...headers,'content-type':'image/png'},body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/hQAAAABJRU5ErkJggg==','base64')});
@@ -169,6 +178,15 @@ test('desktop resumes a terminal chat session through coordinator runs and saves
   expect(await readFile(await historicalCsvDownload.path())).toEqual(Buffer.from('name,quantity\nbolts,4\n'));
   await expect(page.getByRole('list',{name:'Conversation messages'}).getByText('Earlier reply',{exact:true})).toBeVisible();
   await expect(page.getByRole('list',{name:'Conversation messages'})).toContainText('A'.repeat(300));
+  page.once('dialog',dialog=>void dialog.accept());
+  await page.getByRole('button',{name:'Start fresh from this conversation'}).click();
+  await expect.poll(()=>resetRequestWasFenced).toBe(true);
+  await expect(page.getByText('Session ID terminal-chat-reset',{exact:false})).toBeVisible();
+  await expect(page.getByLabel('Saved terminal and desktop sessions')).toHaveValue('terminal-chat-reset');
+  await expect(page.getByRole('list',{name:'Conversation messages'})).toHaveCount(0);
+  await expect(page.getByLabel('Saved terminal and desktop sessions')).toContainText('terminal-chat-reset');
+  await page.getByLabel('Saved terminal and desktop sessions').selectOption('terminal-chat');
+  await expect(page.getByRole('list',{name:'Conversation messages'}).getByText('Earlier reply',{exact:true})).toBeVisible();
   page.once('dialog',dialog=>void dialog.accept());
   await page.getByRole('button',{name:'Delete shared conversation'}).click();
   await expect.poll(()=>deleted).toBe(true);

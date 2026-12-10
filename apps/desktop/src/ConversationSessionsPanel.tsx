@@ -62,6 +62,19 @@ export function ConversationSessionsPanel({
     finally{setBusy(false);}
   }
 
+  async function resetCurrent() {
+    if(!sessionId||!session)return;
+    if(!window.confirm(`Start a fresh conversation from “${session.title}”? The current transcript will stay saved as-is.`))return;
+    setBusy(true);setError('');
+    try {
+      const childId=await client.resetChatSession(sessionId);
+      const fresh=await client.chatSession(childId,true);
+      titleRevision.current+=1;setSessionId(childId);setSession(fresh);setTitleDraft(fresh.title);titleDirty.current=false;
+      setItems(await client.chatSessions());selection.current(childId,fresh);
+    } catch(failure){setError(String(failure));}
+    finally{setBusy(false);}
+  }
+
   async function create() {
     if(!model||!workspace.trim())return;
     const id=newName.trim()||`desktop-${crypto.randomUUID()}`;
@@ -105,6 +118,7 @@ export function ConversationSessionsPanel({
       <button type="button" disabled={busy||!titleDraft.trim()||titleDraft.trim()===session.title} onClick={()=>void renameCurrent()}>Save title</button>
       <p>Session ID <code>{session.session_id}</code> · {session.mode} · {session.model} · {session.workspace??'no workspace'}</p>
       <p>Continue this same history in a terminal with <code>xaa chat --model "{session.model}"{session.workspace?` --workspace "${session.workspace}"`:''} --mode "{session.mode}" --session "{session.session_id}"</code>.</p>
+      <button type="button" disabled={busy} onClick={()=>void resetCurrent()}>Start fresh from this conversation</button>
       <button type="button" disabled={busy} onClick={()=>void deleteCurrent()}>Delete shared conversation</button>
       {onContinue&&<button type="button" disabled={busy} onClick={onContinue}>Continue in workspace</button>}
     </>}
