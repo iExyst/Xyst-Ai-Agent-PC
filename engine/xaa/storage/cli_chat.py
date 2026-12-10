@@ -1321,13 +1321,21 @@ class CLIChatStore:
         messages = saved_dict.get("messages")
         if isinstance(messages, list):
             bounded: list[dict[str, Any]] = []
+            tool_calls: list[dict[str, Any]] = []
             for raw_message in cast(list[Any], messages):
                 if isinstance(raw_message, dict):
                     item = cast(dict[str, Any], raw_message)
                     if item.get("role") in {"assistant", "tool"}:
                         bounded.append(item)
+                        calls = item.get("tool_calls")
+                        if item.get("role") == "assistant" and isinstance(calls, list):
+                            for raw_call in cast(list[Any], calls):
+                                if isinstance(raw_call, dict):
+                                    tool_calls.append(cast(dict[str, Any], raw_call))
             if bounded:
                 projection["protocol_messages"] = bounded
+            if tool_calls:
+                projection["tool_calls"] = tool_calls
         if saved_dict.get("truncated") is True:
             projection["protocol_truncated"] = True
         return projection

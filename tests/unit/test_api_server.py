@@ -4040,12 +4040,19 @@ def test_hermes_session_message_history_is_bounded_and_paginated(workspace_tmp_p
         assert protocol_page.status_code == 200
         assert "protocol_messages" not in protocol_page.json()["data"][0]
         assert protocol_page.json()["data"][3]["protocol_messages"] == protocol_messages
+        assert protocol_page.json()["data"][3]["tool_calls"] == protocol_messages[0]["tool_calls"]
         assert protocol_page.json()["pagination"]["include_protocol"] is True
+        default_protocol_page = client.get(f"{path}?limit=4&order=oldest", headers=HEADERS).json()
+        assert "tool_calls" not in default_protocol_page["data"][3]
         around_protocol = client.get(
             f"{around_path}?row_id=3&limit=2&include_protocol=true", headers=HEADERS
         )
         assert around_protocol.status_code == 200
         assert around_protocol.json()["messages"][1]["protocol_messages"] == protocol_messages
+        assert (
+            around_protocol.json()["messages"][1]["tool_calls"]
+            == protocol_messages[0]["tool_calls"]
+        )
         assert client.get(f"{path}?include_protocol=1", headers=HEADERS).status_code == 400
         assert (
             client.get(f"{path}?limit=101&include_protocol=true", headers=HEADERS).status_code

@@ -484,6 +484,7 @@ class HermesSessionMessageRecord(BaseModel):
     timestamp: str
     run_id: str | None = None
     attachments: list[HermesSessionAttachmentRecord] | None = None
+    tool_calls: list[HermesSessionProtocolToolCall] | None = None
     compacted: bool | None = None
     protocol_messages: list[HermesSessionProtocolMessage] | None = None
     protocol_truncated: bool | None = None

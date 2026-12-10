@@ -5469,6 +5469,8 @@ export interface components {
             session_id: string;
             /** Timestamp */
             timestamp: string;
+            /** Tool Calls */
+            tool_calls?: components["schemas"]["HermesSessionProtocolToolCall"][] | null;
         } & {
             [key: string]: unknown;
         };
