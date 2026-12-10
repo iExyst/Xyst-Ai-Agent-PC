@@ -2,6 +2,10 @@
 
 X.A.A. implements a bounded local IRC slice with TLS certificate validation, SASL PLAIN, server-authenticated account tags and allowlisting, stable message-ID deduplication, isolated account/channel sessions, Observe-mode runs, safe reply splitting, and no automatic replay after ambiguous delivery. Local TLS/SASL fixture coverage and the desktop configuration flow are verified. `CHANNEL-IRC` remains `implemented_partial`: no live network interoperability or broad IRCv3 feature parity has been verified.
 
+## Correct the local API session-chat capability scope (2026-12-10)
+
+The pinned channel inventory now describes the already-implemented synchronous, durable async-submit, and SSE chat routes for owned local sessions. It retains `implemented_partial` because profile/channel chat identity, model locks, native message-row semantics, and other recorded gaps remain unsupported. Inventory regeneration and drift checking pass; this is a documentation correction, with no runtime change.
+
 ## Exact-head release acceptance through schema 69 (2026-12-10)
 
 All five jobs in [full acceptance run 48547403689](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/48547403689) passed on `eb7d5f14a2285f0fb7cd0e65f95aa392586f62cb`. The initial Windows source attempt timed out during external HTTPBin form navigation; retrying only failed jobs passed, including that browser check. Windows reports **2,253 passed, 51 skipped**; migration from populated schema 1 and 35 reaches schema 69 with integrity `ok` and zero foreign-key violations; WSL passed; Docker reports **21 passed**. The unsigned 0.1.1 installer is **80,680,167 bytes** (SHA-256 `b6d2841df39e89afce8e71e64e2d65692b89974fbbb23f52cf3e22b811a4a7d8`). Evidence: [hosted acceptance artifacts](../../.acceptance/hosted-full-48547403689/). This release-gate evidence does not promote IRC beyond partial parity; live network interoperability remains unverified.
