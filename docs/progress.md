@@ -1,3 +1,7 @@
+## Give the long shared-chat browser acceptance more runner headroom (2026-12-10)
+
+Exact-head source run [48534334890](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/48534334890) stopped at the shared-chat browser workflow because its 60-second test-wide deadline elapsed at the Retry saved tool history click; Python, A2A, and recovery checks were skipped. The prior exact-head full release gate passed the same flow, but this run took 60 seconds cumulatively on the hosted runner. Increased the scenario's timeout to 120 seconds; the focused local rerun passes (**1 test, 25.2 seconds**). Hosted verification of this timeout adjustment and the saved tool-call row projection is pending.
+
 ## Project protocol tool calls on saved session message rows (2026-12-10)
 
 The authenticated `/api/sessions/{session_id}/messages?include_protocol=true` projection now includes assistant `tool_calls` directly on the message row while retaining the ordered `protocol_messages` sequence with tool results. Without the opt-in, response shape stays unchanged. The 151 API-server and CLI session tests pass, including the paginated and around-message projections; Ruff, formatting, strict Pyright, API export, generated TypeScript, and the desktop production build pass. The API server remains partial: the feature is an opt-in projection of X.A.A.’s single assistant-turn record, not Hermes’ complete role-by-role history, profile/channel ownership, or compacted archive semantics. Overall progress remains approximately **74%**.

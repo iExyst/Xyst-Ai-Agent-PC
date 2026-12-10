@@ -3,7 +3,7 @@ import {readFile} from 'node:fs/promises';
 import {selectLocalModel} from './navigation';
 
 test('desktop resumes a terminal chat session through coordinator runs and saves the next turn',async({page},testInfo)=>{
-  test.setTimeout(60_000);
+  test.setTimeout(120_000);
   const stamp='2026-11-08T12:00:00Z';
   const originalMessages=[
     {role:'user',content:'Earlier question',run_id:'terminal-run-1',compacted:true,attachments:[{artifact_id:'terminal-image',filename:'earlier-image.png',media_type:'image/png',size_bytes:32}]},

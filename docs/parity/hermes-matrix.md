@@ -1,3 +1,7 @@
+## Record the shared-chat source-run timeout and retry (2026-12-10)
+
+Exact-head source run [48534334890](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/48534334890) failed at the shared-chat browser test's 60-second test-wide timeout while clicking Retry saved tool history; the Python suite and subsequent A2A/recovery steps were skipped. The same flow passed in exact-head full release run 48527829136, and a focused local rerun passes in 25.2 seconds after increasing the per-test timeout to 120 seconds. That hosted timeout correction and the protocol-enabled assistant `tool_calls` projection remain under verification; do not infer full parity from this harness change.
+
 ## Include tool calls directly in protocol-enabled session rows (2026-12-10)
 
 Authenticated local session message and around-message reads with `include_protocol=true` now expose saved assistant `tool_calls` on the logical message row and retain the full bounded ordered protocol sequence, including tool results. Default responses remain unchanged. The API-server and CLI session suites pass (**151 tests**); Ruff/format, strict Pyright, OpenAPI freshness, generated TypeScript, and desktop build pass. This is an additive local projection, not a native Hermes message sequence: turns remain one user/assistant pair with tool protocol nested for ordering, and profile/channel ownership and compacted archives remain unsupported. Therefore `native_session_tool_call_details` and `CHANNEL-API_SERVER` remain partial.
