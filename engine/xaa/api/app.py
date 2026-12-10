@@ -71,6 +71,7 @@ from xaa.api.contracts import (
     CLIChatSessionSummary,
     CLIChatSessionTitle,
     EmergencyStopResult,
+    HermesSessionMessagePage,
     MCPReconciliationDecision,
     MCPReconciliationItem,
     MemoryRecord,
@@ -13382,7 +13383,11 @@ def create_app(
             "replayed": replayed,
         }
 
-    @app.get("/api/sessions/{session_id}/messages", response_model=dict[str, Any])
+    @app.get(
+        "/api/sessions/{session_id}/messages",
+        response_model=HermesSessionMessagePage,
+        response_model_exclude_unset=True,
+    )
     async def get_hermes_session_messages(
         session_id: str,
         request: Request,

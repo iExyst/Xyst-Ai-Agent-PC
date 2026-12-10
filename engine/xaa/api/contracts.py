@@ -441,6 +441,62 @@ class CLIChatMessageRecord(BaseModel):
     compacted: bool = False
 
 
+class HermesSessionProtocolFunction(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    name: str | None = None
+    arguments: str | None = None
+
+
+class HermesSessionProtocolToolCall(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    id: str | None = None
+    type: str | None = None
+    function: HermesSessionProtocolFunction | None = None
+
+
+class HermesSessionProtocolMessage(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    role: str
+    content: Any = None
+    tool_call_id: str | None = None
+    tool_calls: list[HermesSessionProtocolToolCall] | None = None
+
+
+class HermesSessionMessageRecord(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    id: int | str
+    session_id: str
+    role: str
+    content: str
+    timestamp: str
+    run_id: str | None = None
+    attachments: list[dict[str, Any]] | None = None
+    compacted: bool | None = None
+    protocol_messages: list[HermesSessionProtocolMessage] | None = None
+    protocol_truncated: bool | None = None
+
+
+class HermesSessionMessagePagination(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    limit: int
+    offset: int
+    order: Literal["oldest", "latest"]
+    returned: int
+
+
+class HermesSessionMessagePage(BaseModel):
+    object: Literal["list"]
+    session_id: str
+    messages: list[HermesSessionMessageRecord]
+    data: list[HermesSessionMessageRecord]
+    pagination: HermesSessionMessagePagination
+
+
 class CLIChatSessionRecord(BaseModel):
     session_id: str
     title: str

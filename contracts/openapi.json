@@ -4125,6 +4125,181 @@
         "title": "HermesSessionForkRequest",
         "type": "object"
       },
+      "HermesSessionMessagePage": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/HermesSessionMessageRecord"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/HermesSessionMessageRecord"
+            },
+            "title": "Messages",
+            "type": "array"
+          },
+          "object": {
+            "const": "list",
+            "title": "Object",
+            "type": "string"
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/HermesSessionMessagePagination"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "object",
+          "session_id",
+          "messages",
+          "data",
+          "pagination"
+        ],
+        "title": "HermesSessionMessagePage",
+        "type": "object"
+      },
+      "HermesSessionMessagePagination": {
+        "additionalProperties": true,
+        "properties": {
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "order": {
+            "enum": [
+              "oldest",
+              "latest"
+            ],
+            "title": "Order",
+            "type": "string"
+          },
+          "returned": {
+            "title": "Returned",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "limit",
+          "offset",
+          "order",
+          "returned"
+        ],
+        "title": "HermesSessionMessagePagination",
+        "type": "object"
+      },
+      "HermesSessionMessageRecord": {
+        "additionalProperties": true,
+        "properties": {
+          "attachments": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attachments"
+          },
+          "compacted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compacted"
+          },
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Id"
+          },
+          "protocol_messages": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/HermesSessionProtocolMessage"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Protocol Messages"
+          },
+          "protocol_truncated": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Protocol Truncated"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "session_id": {
+            "title": "Session Id",
+            "type": "string"
+          },
+          "timestamp": {
+            "title": "Timestamp",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "session_id",
+          "role",
+          "content",
+          "timestamp"
+        ],
+        "title": "HermesSessionMessageRecord",
+        "type": "object"
+      },
       "HermesSessionMetadataUpdateRequest": {
         "additionalProperties": false,
         "description": "Fenced title, end-reason, and sidebar fields from Hermes metadata updates.",
@@ -4387,6 +4562,116 @@
         "description": "Empty request for the single local-profile legacy-owner repair.",
         "properties": {},
         "title": "HermesSessionOwnerBackfillRequest",
+        "type": "object"
+      },
+      "HermesSessionProtocolFunction": {
+        "additionalProperties": true,
+        "properties": {
+          "arguments": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Arguments"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "title": "HermesSessionProtocolFunction",
+        "type": "object"
+      },
+      "HermesSessionProtocolMessage": {
+        "additionalProperties": true,
+        "properties": {
+          "content": {
+            "title": "Content"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "tool_call_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Call Id"
+          },
+          "tool_calls": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/HermesSessionProtocolToolCall"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Calls"
+          }
+        },
+        "required": [
+          "role"
+        ],
+        "title": "HermesSessionProtocolMessage",
+        "type": "object"
+      },
+      "HermesSessionProtocolToolCall": {
+        "additionalProperties": true,
+        "properties": {
+          "function": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HermesSessionProtocolFunction"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type"
+          }
+        },
+        "title": "HermesSessionProtocolToolCall",
         "type": "object"
       },
       "HermesSessionPruneRequest": {
@@ -14904,9 +15189,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Hermes Session Messages Api Sessions  Session Id  Messages Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/HermesSessionMessagePage"
                 }
               }
             },

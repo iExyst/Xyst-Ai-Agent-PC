@@ -5399,6 +5399,64 @@ export interface components {
             /** Title */
             title?: string | null;
         };
+        /** HermesSessionMessagePage */
+        HermesSessionMessagePage: {
+            /** Data */
+            data: components["schemas"]["HermesSessionMessageRecord"][];
+            /** Messages */
+            messages: components["schemas"]["HermesSessionMessageRecord"][];
+            /**
+             * Object
+             * @constant
+             */
+            object: "list";
+            pagination: components["schemas"]["HermesSessionMessagePagination"];
+            /** Session Id */
+            session_id: string;
+        };
+        /** HermesSessionMessagePagination */
+        HermesSessionMessagePagination: {
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+            /**
+             * Order
+             * @enum {string}
+             */
+            order: "oldest" | "latest";
+            /** Returned */
+            returned: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /** HermesSessionMessageRecord */
+        HermesSessionMessageRecord: {
+            /** Attachments */
+            attachments?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Compacted */
+            compacted?: boolean | null;
+            /** Content */
+            content: string;
+            /** Id */
+            id: number | string;
+            /** Protocol Messages */
+            protocol_messages?: components["schemas"]["HermesSessionProtocolMessage"][] | null;
+            /** Protocol Truncated */
+            protocol_truncated?: boolean | null;
+            /** Role */
+            role: string;
+            /** Run Id */
+            run_id?: string | null;
+            /** Session Id */
+            session_id: string;
+            /** Timestamp */
+            timestamp: string;
+        } & {
+            [key: string]: unknown;
+        };
         /**
          * HermesSessionMetadataUpdateRequest
          * @description Fenced title, end-reason, and sidebar fields from Hermes metadata updates.
@@ -5484,6 +5542,38 @@ export interface components {
          * @description Empty request for the single local-profile legacy-owner repair.
          */
         HermesSessionOwnerBackfillRequest: Record<string, never>;
+        /** HermesSessionProtocolFunction */
+        HermesSessionProtocolFunction: {
+            /** Arguments */
+            arguments?: string | null;
+            /** Name */
+            name?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** HermesSessionProtocolMessage */
+        HermesSessionProtocolMessage: {
+            /** Content */
+            content?: unknown;
+            /** Role */
+            role: string;
+            /** Tool Call Id */
+            tool_call_id?: string | null;
+            /** Tool Calls */
+            tool_calls?: components["schemas"]["HermesSessionProtocolToolCall"][] | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** HermesSessionProtocolToolCall */
+        HermesSessionProtocolToolCall: {
+            function?: components["schemas"]["HermesSessionProtocolFunction"] | null;
+            /** Id */
+            id?: string | null;
+            /** Type */
+            type?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
         /**
          * HermesSessionPruneRequest
          * @description Safe local-session subset of Hermes' filterable prune request.
@@ -9553,9 +9643,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["HermesSessionMessagePage"];
                 };
             };
             /** @description Validation Error */

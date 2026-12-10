@@ -67,21 +67,8 @@ export type SpecialistProcedure = components['schemas']['SpecialistProcedureChoi
 export type ChatSession = components['schemas']['CLIChatSessionRecord'];
 export type ChatSessionSummary = components['schemas']['CLIChatSessionSummary'];
 export type ChatSessionSettings = components['schemas']['CLIChatSessionSettings'];
-export type SessionProtocolMessage = {
-  role: string;
-  content?: string | null;
-  tool_call_id?: string;
-  tool_calls?: Array<{
-    id?: string;
-    type?: string;
-    function?: { name?: string; arguments?: string };
-  }>;
-};
-export type SessionHistoryMessage = {
-  run_id?: string | null;
-  protocol_messages?: SessionProtocolMessage[];
-  compacted?: boolean;
-};
+export type SessionProtocolMessage = components['schemas']['HermesSessionProtocolMessage'];
+export type SessionHistoryMessage = components['schemas']['HermesSessionMessageRecord'];
 export type SystemResourceSnapshot = components['schemas']['SystemResourceSnapshot'];
 export type ModelResourceEstimate = components['schemas']['ModelResourceEstimateResponse'];
 
