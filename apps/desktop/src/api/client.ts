@@ -177,8 +177,19 @@ export class EngineClient {
     if (!snapshot.exists) throw new EngineRequestError(404, 'That conversation no longer exists. Refresh the list and try again.');
     return snapshot;
   }
-  renameChatSession(sessionId: string, title: string): Promise<ChatSession> {
-    return this.#request(`/chat/sessions/${encodeURIComponent(sessionId)}?include_compacted=true`, {method:'PATCH',body:JSON.stringify({title})});
+  async renameChatSession(sessionId: string, title: string): Promise<ChatSession> {
+    const encodedId = encodeURIComponent(sessionId);
+    const snapshot = await this.#sessionMutationIdentity(encodedId);
+    await this.#request(`/api/sessions/${encodedId}`, {
+      method:'PATCH',
+      body:JSON.stringify({
+        request_id:crypto.randomUUID(),
+        expected_revision:snapshot.runtime_revision,
+        ...(snapshot.runtime_generation ? {expected_generation:snapshot.runtime_generation} : {}),
+        title,
+      }),
+    });
+    return this.chatSession(sessionId,true);
   }
   async resetChatSession(sessionId: string): Promise<string> {
     const encodedId = encodeURIComponent(sessionId);

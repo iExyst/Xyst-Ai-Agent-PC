@@ -19,6 +19,7 @@ test('desktop resumes a terminal chat session through coordinator runs and saves
   let savedUserMessage='';
   let savedAssistantMessage='';
   let sessionTitle='Project conversation';
+  let renameRequestWasFenced=false;
   let sessionReads=0;
   let markSecondSessionReadStarted:()=>void=()=>{};
   const secondSessionReadStarted=new Promise<void>(resolve=>{markSecondSessionReadStarted=resolve;});
@@ -47,7 +48,7 @@ test('desktop resumes a terminal chat session through coordinator runs and saves
     if(path==='/chat/sessions'&&request.method()==='GET')return route.fulfill({json:[{session_id:'terminal-chat',title:sessionTitle,model:'fixture/model',workspace:'C:\\fixture',mode:'observe',updated_at:stamp},...(forkChildId?[{session_id:forkChildId,title:sessionTitle,model:'fixture/model',workspace:'C:\\fixture',mode:'observe',updated_at:stamp}]:[]),...(resetChildId?[{session_id:resetChildId,title:sessionTitle,model:'fixture/model',workspace:'C:\\fixture',mode:'observe',updated_at:stamp}]:[])],headers});
     const newSessionMatch=path.match(/^\/chat\/sessions\/(desktop-[^/]+)$/);
     if(newSessionMatch&&request.method()==='POST'){const id=newSessionMatch[1]!;return route.fulfill({json:{session_id:id,title:id,model:'fixture/model',workspace:'C:\\fixture',mode:'observe',messages:[]},headers});}
-    if(newSessionMatch&&request.method()==='PATCH'){const id=newSessionMatch[1]!;return route.fulfill({json:{session_id:id,title:request.postDataJSON().title,model:'fixture/model',workspace:'C:\\fixture',mode:'observe',messages:[]},headers});}
+    if(newSessionMatch&&request.method()==='GET'){const id=newSessionMatch[1]!;return route.fulfill({json:{session_id:id,title:'New conversation',model:'fixture/model',workspace:'C:\\fixture',mode:'observe',messages:[]},headers});}
     if(path==='/chat/sessions/terminal-chat'&&request.method()==='GET'){
       const readNumber=++sessionReads;
       const readTitle=sessionTitle;
@@ -58,7 +59,12 @@ test('desktop resumes a terminal chat session through coordinator runs and saves
     }
     if(forkChildId&&path===`/chat/sessions/${forkChildId}`&&request.method()==='GET')return route.fulfill({json:{session_id:forkChildId,title:sessionTitle,model:'fixture/model',workspace:'C:\\fixture',mode:'observe',messages,has_older_compacted_messages:true},headers});
     if(resetChildId&&path===`/chat/sessions/${resetChildId}`&&request.method()==='GET')return route.fulfill({json:{session_id:resetChildId,title:sessionTitle,model:'fixture/model',workspace:'C:\\fixture',mode:'observe',messages:[]},headers});
-    if((path==='/api/sessions/terminal-chat/mutation-snapshot'||(forkChildId&&path===`/api/sessions/${forkChildId}/mutation-snapshot`))&&request.method()==='GET')return route.fulfill({json:{session_id:forkChildId&&path.includes(forkChildId)?forkChildId:'terminal-chat',exists:true,runtime_revision:4,runtime_generation:'generation-1'},headers});
+    const mutationSnapshotMatch=path.match(/^\/api\/sessions\/(terminal-chat|desktop-[^/]+|terminal-chat-fork|terminal-chat-reset)\/mutation-snapshot$/);
+    if(mutationSnapshotMatch&&request.method()==='GET')return route.fulfill({json:{session_id:mutationSnapshotMatch[1],exists:true,runtime_revision:4,runtime_generation:'generation-1'},headers});
+    if((path==='/api/sessions/terminal-chat'||newSessionMatch&&path===`/api/sessions/${newSessionMatch[1]}`)&&request.method()==='PATCH'){
+      const payload=request.postDataJSON();renameRequestWasFenced=typeof payload.request_id==='string'&&payload.expected_revision===4&&payload.expected_generation==='generation-1';
+      sessionTitle=payload.title;return route.fulfill({json:{ok:true,session_id:path.split('/').at(-1),revision:5,replayed:false},headers});
+    }
     if(path==='/api/sessions/terminal-chat/fork'&&request.method()==='POST'){
       const payload=request.postDataJSON();forkRequestWasFenced=typeof payload.request_id==='string'&&payload.expected_revision===4&&payload.expected_generation==='generation-1';
       forkChildId='terminal-chat-fork';
@@ -73,7 +79,7 @@ test('desktop resumes a terminal chat session through coordinator runs and saves
     if(path==='/artifacts/terminal-image'||path==='/artifacts/chat-image')return route.fulfill({status:200,headers:{...headers,'content-type':'image/png'},body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/hQAAAABJRU5ErkJggg==','base64')});
     if(path==='/artifacts/chat-document')return route.fulfill({status:200,headers:{...headers,'content-type':'application/pdf'},body:Buffer.from('%PDF-1.4 fixture')});
     if(path==='/artifacts/chat-csv')return route.fulfill({status:200,headers:{...headers,'content-type':'text/csv'},body:Buffer.from('name,quantity\nbolts,4\n')});
-    if(path==='/chat/sessions/terminal-chat'&&request.method()==='PATCH'){sessionTitle=request.postDataJSON().title;return route.fulfill({json:{session_id:'terminal-chat',title:sessionTitle,model:'fixture/model',workspace:'C:\\fixture',mode:'observe',messages,has_older_compacted_messages:true},headers});}
+    if(path==='/chat/sessions/terminal-chat'&&request.method()==='GET')return route.fulfill({json:{session_id:'terminal-chat',title:sessionTitle,model:'fixture/model',workspace:'C:\\fixture',mode:'observe',messages,has_older_compacted_messages:true},headers});
     if(path==='/chat/sessions/terminal-chat'&&request.method()==='DELETE'){deleted=true;messages=[];return route.fulfill({status:204,headers});}
     if(path==='/chat/sessions/terminal-chat/turn'&&request.method()==='POST'){
       const turn=request.postDataJSON();savedUserMessage=turn.user_message;savedAssistantMessage=turn.assistant_message;
@@ -140,6 +146,7 @@ test('desktop resumes a terminal chat session through coordinator runs and saves
   await page.getByLabel('Conversation title').fill('Research notes');
   await secondSessionReadStarted;
   await page.getByRole('button',{name:'Save title'}).click();
+  await expect.poll(()=>renameRequestWasFenced).toBe(true);
   await expect(page.getByLabel('Saved terminal and desktop sessions')).toContainText('Research notes');
   releaseSecondSessionRead();
   await secondSessionReadFinished;
