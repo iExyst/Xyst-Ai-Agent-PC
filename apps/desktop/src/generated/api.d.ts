@@ -4272,9 +4272,9 @@ export interface components {
              * Role
              * @enum {string}
              */
-            role: "user" | "assistant";
+            role: "system" | "developer" | "user" | "assistant" | "tool";
             /** Run Id */
-            run_id: string;
+            run_id: string | null;
         };
         /** CLIChatSessionRecord */
         CLIChatSessionRecord: {

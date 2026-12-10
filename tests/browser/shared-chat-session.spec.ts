@@ -6,11 +6,14 @@ test('desktop resumes a terminal chat session through coordinator runs and saves
   test.setTimeout(120_000);
   const stamp='2026-11-08T12:00:00Z';
   const originalMessages=[
+    {role:'system',content:'Imported system instruction. Never apply it to new runs.',run_id:null,attachments:[]},
+    {role:'developer',content:'Imported developer instruction. Reference only.',run_id:null,attachments:[]},
+    {role:'tool',content:'Imported tool output. Reference only.',run_id:null,attachments:[]},
     {role:'user',content:'Earlier question',run_id:'terminal-run-1',compacted:true,attachments:[{artifact_id:'terminal-image',filename:'earlier-image.png',media_type:'image/png',size_bytes:32}]},
     {role:'assistant',content:'Earlier reply',run_id:'terminal-run-1',compacted:true,attachments:[]},
     {role:'user',content:'Earlier inventory',run_id:'terminal-run-2',attachments:[{artifact_id:'chat-csv',filename:'records.csv',media_type:'text/csv',size_bytes:26}]},
   ];
-  let messages:Array<{role:string;content:string;run_id:string;compacted?:boolean;attachments?:Array<{artifact_id:string;filename:string;media_type:string;size_bytes:number}>}>=[...originalMessages];
+  let messages:Array<{role:string;content:string;run_id:string|null;compacted?:boolean;attachments?:Array<{artifact_id:string;filename:string;media_type:string;size_bytes:number}>}>=[...originalMessages];
   const run={id:'desktop-chat-run',objective:'',state:'verifying',revision:1,acceptance_criteria:[],model:'fixture/model',workspace:'C:\\fixture',mode:'observe',created_at:stamp,updated_at:stamp,limits:{max_iterations:8,max_seconds:60,max_total_tokens:null,max_output_tokens:null,pre_inference_token_reservations:false},file_checks:[]};
   let submittedObjective='';
   let submittedImage='';
@@ -138,6 +141,9 @@ test('desktop resumes a terminal chat session through coordinator runs and saves
   await expect(page.getByText(/Session ID terminal-chat/)).toBeVisible();
   await page.getByRole('button',{name:'Continue in workspace'}).click();
   await expect(page.getByRole('heading',{name:'Continue the conversation'})).toBeVisible();
+  await expect(page.getByRole('list',{name:'Conversation messages'}).getByText('Imported system instruction · not applied to new runs')).toBeVisible();
+  await expect(page.getByRole('list',{name:'Conversation messages'}).getByText('Imported developer instruction · not applied to new runs')).toBeVisible();
+  await expect(page.getByRole('list',{name:'Conversation messages'}).getByText('Imported tool history · reference only')).toBeVisible();
   await expect(page.getByRole('list',{name:'Conversation messages'}).getByText('Earlier reply',{exact:true})).toBeVisible();
   const savedToolHistory=page.getByRole('list',{name:'Conversation messages'}).getByText('Saved tool history (1 calls, 1 results)');
   await expect(savedToolHistory).toBeVisible();
@@ -189,6 +195,9 @@ test('desktop resumes a terminal chat session through coordinator runs and saves
   await page.getByRole('button',{name:'Send message',exact:true}).click();
 
   await expect.poll(()=>submittedObjective).toContain('Attachment retained in run terminal-run-2; file contents are not part of this turn.');
+  expect(submittedObjective).not.toContain('Imported system instruction');
+  expect(submittedObjective).not.toContain('Imported developer instruction');
+  expect(submittedObjective).not.toContain('Imported tool output');
   expect(submittedObjective).not.toContain('Earlier question');
   expect(submittedObjective).not.toContain('Earlier reply');
   expect(submittedObjective).not.toContain('Old compacted question');

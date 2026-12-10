@@ -7198,6 +7198,18 @@ def test_hermes_session_import_round_trips_text_without_runtime_grants(
             },
         )
         assert imported_tool_history.status_code == 201
+        imported_desktop_history = client.get("/chat/sessions/import-tool-history", headers=HEADERS)
+        assert imported_desktop_history.status_code == 200
+        desktop_messages = imported_desktop_history.json()["messages"]
+        assert [item["role"] for item in desktop_messages] == [
+            "system",
+            "developer",
+            "user",
+            "assistant",
+            "tool",
+            "assistant",
+        ]
+        assert all(item["run_id"] is None for item in desktop_messages)
         unsupported_role = client.post(
             "/api/sessions/import",
             headers=HEADERS,

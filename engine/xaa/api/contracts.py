@@ -434,9 +434,9 @@ class CLIChatAttachmentRecord(BaseModel):
 
 
 class CLIChatMessageRecord(BaseModel):
-    role: Literal["user", "assistant"]
+    role: Literal["system", "developer", "user", "assistant", "tool"]
     content: str
-    run_id: str
+    run_id: str | None
     attachments: list[CLIChatAttachmentRecord] = Field(max_length=1)
     compacted: bool = False
 
