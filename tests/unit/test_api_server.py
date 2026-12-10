@@ -7215,6 +7215,67 @@ def test_hermes_session_import_round_trips_text_without_runtime_grants(
             }
             for item in tool_protocol
         ]
+        imported_tool_calls = client.get(
+            "/api/sessions/import-tool-history/tool-calls?limit=10", headers=HEADERS
+        )
+        assert imported_tool_calls.status_code == 200
+        assert imported_tool_calls.json()["data"] == [
+            {
+                "id": "imported-call-1",
+                "run_id": None,
+                "name": "workspace.list_files",
+                "version": None,
+                "arguments": {},
+                "state": "imported",
+                "result": {"items": ["README.md"]},
+                "timestamp": "2026-12-07T12:00:02.000000+00:00",
+                "source": "imported_transcript",
+            }
+        ]
+        assert imported_tool_calls.json()["pagination"]["total"] == 1
+        local_run_id = store.create_run(
+            objective="Record one actually executed local tool call.",
+            acceptance_criteria=[],
+            workspace=None,
+            mode="observe",
+            model="fixture/model",
+            hermes_session_id="import-tool-history",
+            hermes_session_input="List the files locally.",
+        )["id"]
+        with store.connection() as connection:
+            connection.execute(
+                "INSERT INTO messages(id,session_id,run_id,sequence,role,content,created_at) "
+                "VALUES('import-tool-history:local-assistant','import-tool-history',?,5,"
+                "'assistant','Done.',?)",
+                (local_run_id, "2026-12-07T12:00:02+00:00"),
+            )
+            connection.execute(
+                "INSERT INTO tool_calls(id,task_id,run_id,tool_name,tool_version,arguments,"
+                "idempotency_key,state,result,error,created_at,updated_at,provider_call_id) "
+                "VALUES('import-local-call',NULL,?,'workspace.list_files','1','{}',"
+                "'import-local-key','completed','{\"items\":[\"local.txt\"]}',NULL,?,?,"
+                "'local-call-id')",
+                (
+                    local_run_id,
+                    "2026-12-07T12:00:02+00:00",
+                    "2026-12-07T12:00:02+00:00",
+                ),
+            )
+            RunStore.record_event(
+                connection,
+                local_run_id,
+                "tool.intended",
+                {"call_id": "local-call-id", "tool": "workspace.list_files", "internal": False},
+            )
+        mixed_page = client.get(
+            "/api/sessions/import-tool-history/tool-calls?limit=1", headers=HEADERS
+        ).json()
+        imported_page = client.get(
+            "/api/sessions/import-tool-history/tool-calls?limit=1&offset=1", headers=HEADERS
+        ).json()
+        assert mixed_page["data"][0]["id"] == "local-call-id"
+        assert imported_page["data"][0]["id"] == "imported-call-1"
+        assert mixed_page["pagination"]["total"] == imported_page["pagination"]["total"] == 2
         with store.connection() as connection:
             config = connection.execute(
                 "SELECT model,workspace,mode FROM cli_chat_config WHERE session_id='import-copy'"

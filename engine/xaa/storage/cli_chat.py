@@ -865,14 +865,93 @@ class CLIChatStore:
                 "AND json_extract(e.payload,'$.internal')=0)"
             )
             parameters = (session_id,)
-            total = int(connection.execute("SELECT COUNT(*) " + eligible, parameters).fetchone()[0])
-            rows = connection.execute(
-                "SELECT t.provider_call_id,t.run_id,t.tool_name,t.tool_version,t.arguments,"
-                "t.state,t.result,t.updated_at "
-                + eligible
-                + " ORDER BY t.created_at,t.id LIMIT ? OFFSET ?",
-                (*parameters, limit, offset),
+            stored_total = int(
+                connection.execute("SELECT COUNT(*) " + eligible, parameters).fetchone()[0]
+            )
+            imported_rows = connection.execute(
+                "SELECT sequence,role,content,created_at,protocol_data FROM messages "
+                "WHERE session_id=? AND run_id IS NULL AND role IN ('assistant','tool') "
+                "ORDER BY sequence",
+                (session_id,),
             ).fetchall()
+
+        imported_calls: list[dict[str, Any]] = []
+        imported_results: list[dict[str, Any]] = []
+        for record in imported_rows:
+            try:
+                saved = json.loads(record["protocol_data"] or "{}")
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(saved, dict):
+                continue
+            saved_dict = cast(dict[str, Any], saved)
+            saved_messages = saved_dict.get("messages")
+            if not isinstance(saved_messages, list):
+                continue
+            for raw_message in cast(list[Any], saved_messages):
+                if not isinstance(raw_message, dict):
+                    continue
+                message = cast(dict[str, Any], raw_message)
+                if record["role"] == "tool" and message.get("role") == "tool":
+                    call_id = message.get("tool_call_id")
+                    if isinstance(call_id, str) and call_id:
+                        imported_results.append(
+                            {
+                                "id": call_id,
+                                "sequence": int(record["sequence"]),
+                                "content": message.get("content", record["content"]),
+                            }
+                        )
+                if record["role"] != "assistant" or message.get("role") != "assistant":
+                    continue
+                raw_calls = message.get("tool_calls")
+                if not isinstance(raw_calls, list):
+                    continue
+                for call_index, raw_call in enumerate(cast(list[Any], raw_calls)):
+                    if not isinstance(raw_call, dict):
+                        continue
+                    call = cast(dict[str, Any], raw_call)
+                    function = call.get("function")
+                    if not isinstance(function, dict):
+                        continue
+                    function_fields = cast(dict[str, Any], function)
+                    call_id, name = call.get("id"), function_fields.get("name")
+                    if not isinstance(call_id, str) or not call_id or not isinstance(name, str):
+                        continue
+                    arguments = function_fields.get("arguments")
+                    if isinstance(arguments, str):
+                        encoded_arguments = arguments
+                    else:
+                        try:
+                            encoded_arguments = json.dumps(arguments, ensure_ascii=False)
+                        except (TypeError, ValueError):
+                            encoded_arguments = None
+                    if encoded_arguments is None:
+                        continue
+                    imported_calls.append(
+                        {
+                            "id": call_id,
+                            "name": name,
+                            "arguments": encoded_arguments,
+                            "sequence": int(record["sequence"]),
+                            "call_index": call_index,
+                            "timestamp": record["created_at"],
+                        }
+                    )
+
+        actual_start = min(max(0, offset - len(imported_calls)), stored_total)
+        actual_limit = max(0, offset + limit - actual_start)
+        if actual_limit and limit:
+            with self.runs.connection() as connection:
+                rows = connection.execute(
+                    "SELECT t.provider_call_id,t.run_id,t.tool_name,t.tool_version,t.arguments,"
+                    "t.state,t.result,t.updated_at,t.created_at "
+                    + eligible
+                    + " ORDER BY t.created_at,t.id LIMIT ? OFFSET ?",
+                    (*parameters, actual_limit, actual_start),
+                ).fetchall()
+        else:
+            rows = []
 
         def bounded_json(value: str | None, max_bytes: int) -> Any:
             if value is None:
@@ -886,20 +965,78 @@ class CLIChatStore:
                 preview = value.encode("utf-8")[:max_bytes].decode("utf-8", errors="ignore")
                 return {"unparsed": True, "preview": preview}
 
-        return {
-            "data": [
+        combined: list[dict[str, Any]] = [
+            {
+                "id": row["provider_call_id"],
+                "run_id": row["run_id"],
+                "name": row["tool_name"],
+                "version": row["tool_version"],
+                "arguments": bounded_json(row["arguments"], 16 * 1024),
+                "state": row["state"],
+                "result": bounded_json(row["result"], 32 * 1024),
+                "timestamp": row["updated_at"],
+                "_sort": (str(row["created_at"]), 0, str(row["provider_call_id"])),
+            }
+            for row in rows
+        ]
+        claimed_results: set[int] = set()
+        for call in imported_calls:
+            result_index = next(
+                (
+                    index
+                    for index, result in enumerate(imported_results)
+                    if index not in claimed_results
+                    and result["id"] == call["id"]
+                    and result["sequence"] > call["sequence"]
+                ),
+                None,
+            )
+            imported_result = None
+            if result_index is not None:
+                claimed_results.add(result_index)
+                imported_result = imported_results[result_index]["content"]
+            combined.append(
                 {
-                    "id": row["provider_call_id"],
-                    "run_id": row["run_id"],
-                    "name": row["tool_name"],
-                    "version": row["tool_version"],
-                    "arguments": bounded_json(row["arguments"], 16 * 1024),
-                    "state": row["state"],
-                    "result": bounded_json(row["result"], 32 * 1024),
-                    "timestamp": row["updated_at"],
+                    "id": call["id"],
+                    "run_id": None,
+                    "name": call["name"],
+                    "version": None,
+                    "arguments": bounded_json(call["arguments"], 16 * 1024),
+                    "state": "imported",
+                    "result": bounded_json(imported_result, 32 * 1024),
+                    "timestamp": call["timestamp"],
+                    "source": "imported_transcript",
+                    "_sort": (
+                        str(call["timestamp"]),
+                        1,
+                        f"{call['sequence']:012d}:{call['call_index']:04d}",
+                    ),
                 }
-                for row in rows
-            ],
+            )
+        combined.sort(key=lambda item: item["_sort"])
+        total = stored_total + len(imported_calls)
+        if actual_start == 0:
+            page_start = offset
+        elif rows:
+            first_actual_key = (
+                str(rows[0]["created_at"]),
+                0,
+                str(rows[0]["provider_call_id"]),
+            )
+            skipped_imports = sum(
+                call["_sort"] < first_actual_key
+                for call in combined
+                if call.get("source") == "imported_transcript"
+            )
+            page_start = offset - actual_start - skipped_imports
+        else:
+            page_start = len(combined)
+        page = combined[page_start : page_start + limit]
+        for item in page:
+            item.pop("_sort", None)
+
+        return {
+            "data": page,
             "pagination": {"limit": limit, "offset": offset, "total": total},
         }
 
