@@ -47,10 +47,16 @@ XAA_CHANNEL_SLICES: dict[str, XaaChannelSlice] = {
         "scope": "Configured IRC TLS with normal certificate validation and SASL PLAIN; requires server-provided `account-tag`, `message-tags`, stable `msgid`, and an explicit allowlist of authenticated account names. Channel messages and DMs use isolated durable sessions; duplicate message IDs are ignored. Messages whose authenticated account matches the bot's SASL account are discarded as self-echoes even if the server rewrites the bot's displayed nickname. Replies are bounded and split to the IRC 512-byte wire limit; interrupted sends and process-abandoned `sending` rows become unknown and are never automatically retried. An authenticated owner can explicitly mark an unknown reply delivered or retry it after checking the destination; resolution is compare-and-set, recorded in run history, and delivery transcript rows reflect owner-confirmed sends. Inbound `msgid` deduplication survives restart. Desktop settings store bot credentials in the OS credential manager. Local TLS/SASL fixture acceptance verifies fragmented capability listing, server identity, allowlist enforcement, inbound Observe-mode runs, and channel routing. Live IRC network interoperability and other IRCv3 features remain open.",
     },
     "webhook": {
-        "module": "engine/xaa/channels/webhook.py plus authenticated API ingress",
-        "modules": ["engine/xaa/channels/webhook.py", "engine/xaa/api/app.py"],
+        "module": "engine/xaa/channels/webhook.py, authenticated API ingress, and desktop route/reconciliation UI",
+        "modules": [
+            "engine/xaa/channels/webhook.py",
+            "engine/xaa/api/app.py",
+            "engine/xaa/storage/runs.py",
+            "apps/desktop/src/ChannelsPanel.tsx",
+            "apps/desktop/src/api/client.ts",
+        ],
         "status": "implemented_partial",
-        "scope": "Signed bounded text ingress with event deduplication into Observe-mode runs; ingress only, no outbound messaging.",
+        "scope": "Signed bounded text ingress creates isolated Observe-mode runs with durable event deduplication. Owners configure HTTPS callback destinations and secrets; credentials stay in the OS store. A callback is sent only after the owner explicitly accepts the completed run, with a bounded signed payload sent to the configured route. Ambiguous delivery is recorded as unknown for owner reconciliation and is never automatically retried; a retry requires explicit owner action. Live provider interoperability and broader callback semantics remain open.",
     },
     "api_server": {
         "module": "Authenticated local API and coordinator-backed OpenAI Chat Completions/Responses adapters",
@@ -458,8 +464,8 @@ REQUIREMENTS = {
         "Verify bearer authentication, allowed origins, profile/session isolation, streamed runs, response retrieval and cancellation across every claimed compatibility route; named compatible-provider profiles require credential isolation, per-profile diagnostics, guarded deletion, and adapter-routing verification.",
     ),
     "webhook": (
-        "HMAC-authenticated generic/provider HTTP ingress",
-        "Verify signatures/timestamps, body limits, route allowlists, duplicate IDs and explicit delivery targets; payload text cannot grant tool permissions.",
+        "HMAC-authenticated generic/provider HTTP ingress with signed owner-approved callback delivery",
+        "Verify signatures/timestamps, body limits, route allowlists, duplicate IDs and explicit delivery targets; deliver only after owner approval, reconcile ambiguous outcomes without automatic replay, and ensure payload text cannot grant tool permissions.",
     ),
     "msgraph_webhook": (
         "Microsoft Graph change-notification HTTP ingress",
