@@ -9297,7 +9297,7 @@ export interface operations {
                         messages?: ({
                             content?: string | null;
                             /** @enum {string} */
-                            role: "user" | "assistant" | "tool";
+                            role: "system" | "developer" | "user" | "assistant" | "tool";
                             timestamp?: string;
                             tool_call_id?: string;
                             tool_calls?: {
@@ -9316,7 +9316,7 @@ export interface operations {
                         messages?: ({
                             content?: string | null;
                             /** @enum {string} */
-                            role: "user" | "assistant" | "tool";
+                            role: "system" | "developer" | "user" | "assistant" | "tool";
                             timestamp?: string;
                             tool_call_id?: string;
                             tool_calls?: {

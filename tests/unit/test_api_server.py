@@ -7146,6 +7146,16 @@ def test_hermes_session_import_round_trips_text_without_runtime_grants(
 
         tool_protocol = [
             {
+                "role": "system",
+                "content": "Historical system prompt; never apply to a new run.",
+                "timestamp": "2026-12-07T12:00:00+00:00",
+            },
+            {
+                "role": "developer",
+                "content": "Historical developer note; never apply to a new run.",
+                "timestamp": "2026-12-07T12:00:00.500000+00:00",
+            },
+            {
                 "role": "user",
                 "content": "List the files.",
                 "timestamp": "2026-12-07T12:00:01+00:00",
@@ -7188,21 +7198,44 @@ def test_hermes_session_import_round_trips_text_without_runtime_grants(
             },
         )
         assert imported_tool_history.status_code == 201
+        unsupported_role = client.post(
+            "/api/sessions/import",
+            headers=HEADERS,
+            json={
+                "sessions": [
+                    {
+                        "id": "import-unsupported-role",
+                        "model": "fixture/model",
+                        "messages": [{"role": "function", "content": "legacy result"}],
+                    }
+                ]
+            },
+        )
+        assert unsupported_role.status_code == 422
         tool_history = client.get(
             "/api/sessions/import-tool-history/messages?order=oldest&include_protocol=true",
             headers=HEADERS,
         ).json()["messages"]
         assert [item["role"] for item in tool_history] == [
+            "system",
+            "developer",
             "user",
             "assistant",
             "tool",
             "assistant",
         ]
-        assert tool_history[1]["protocol_messages"] == [
-            {key: tool_protocol[1][key] for key in ("role", "content", "tool_calls")}
+        assert tool_history[3]["protocol_messages"] == [
+            {key: tool_protocol[3][key] for key in ("role", "content", "tool_calls")}
         ]
-        assert tool_history[2]["protocol_messages"] == [
-            {key: tool_protocol[2][key] for key in ("role", "content", "tool_call_id")}
+        assert tool_history[4]["protocol_messages"] == [
+            {key: tool_protocol[4][key] for key in ("role", "content", "tool_call_id")}
+        ]
+        from xaa.storage.cli_chat import CLIChatStore
+
+        prompt_history = CLIChatStore(store).get_protocol_history("import-tool-history")
+        assert all(item["role"] not in {"system", "developer"} for item in prompt_history)
+        assert [item["content"] for item in prompt_history if item["role"] == "user"] == [
+            "List the files."
         ]
         exported_tool_history = client.get(
             "/api/sessions/import-tool-history/export", headers=HEADERS
@@ -7252,7 +7285,7 @@ def test_hermes_session_import_round_trips_text_without_runtime_grants(
         with store.connection() as connection:
             connection.execute(
                 "INSERT INTO messages(id,session_id,run_id,sequence,role,content,created_at) "
-                "VALUES('import-tool-history:local-assistant','import-tool-history',?,5,"
+                "VALUES('import-tool-history:local-assistant','import-tool-history',?,7,"
                 "'assistant','Done.',?)",
                 (local_run_id, "2026-12-07T12:00:02+00:00"),
             )
@@ -7288,10 +7321,10 @@ def test_hermes_session_import_round_trips_text_without_runtime_grants(
                 "INSERT INTO session_message_archive(session_id,sequence,id,run_id,role,content,"
                 "protocol_data,created_at,archived_at) SELECT session_id,sequence,id,run_id,role,"
                 "content,protocol_data,created_at,'2026-12-10T12:00:00+00:00' FROM messages "
-                "WHERE session_id='import-tool-history' AND sequence IN (2,3,5)"
+                "WHERE session_id='import-tool-history' AND sequence IN (4,5,7)"
             )
             connection.execute(
-                "DELETE FROM messages WHERE session_id='import-tool-history' AND sequence IN (2,3,5)"
+                "DELETE FROM messages WHERE session_id='import-tool-history' AND sequence IN (4,5,7)"
             )
         compacted_calls = client.get(
             "/api/sessions/import-tool-history/tool-calls?limit=10", headers=HEADERS

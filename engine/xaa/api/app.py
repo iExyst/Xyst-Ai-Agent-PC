@@ -583,7 +583,7 @@ class HermesSessionImportMessage(BaseModel):
 
     model_config = ConfigDict(extra="ignore", strict=True)
 
-    role: Literal["user", "assistant", "tool"]
+    role: Literal["system", "developer", "user", "assistant", "tool"]
     content: StrictStr | None = Field(default=None, max_length=65_536)
     timestamp: StrictStr | None = Field(default=None, max_length=64)
     tool_call_id: StrictStr | None = Field(default=None, min_length=1, max_length=256)
@@ -591,9 +591,9 @@ class HermesSessionImportMessage(BaseModel):
 
     @model_validator(mode="after")
     def validate_transcript_shape(self) -> HermesSessionImportMessage:
-        if self.role == "user":
+        if self.role in {"system", "developer", "user"}:
             if self.content is None or self.tool_call_id is not None or self.tool_calls is not None:
-                raise ValueError("Imported user messages require text content only.")
+                raise ValueError("Imported text messages require content only.")
         elif self.role == "tool":
             if self.content is None or self.tool_call_id is None or self.tool_calls is not None:
                 raise ValueError("Imported tool results require text and a tool_call_id.")
@@ -1075,7 +1075,10 @@ _SESSION_IMPORT_MESSAGE_SCHEMA = {
     "type": "object",
     "required": ["role"],
     "properties": {
-        "role": {"type": "string", "enum": ["user", "assistant", "tool"]},
+        "role": {
+            "type": "string",
+            "enum": ["system", "developer", "user", "assistant", "tool"],
+        },
         "content": {"type": ["string", "null"], "maxLength": 65536},
         "timestamp": {"type": "string", "maxLength": 64},
         "tool_call_id": {"type": "string", "minLength": 1, "maxLength": 256},
