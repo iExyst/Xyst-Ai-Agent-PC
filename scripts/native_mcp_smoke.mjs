@@ -213,11 +213,18 @@ try {
   await conversations.getByLabel('Saved terminal and desktop sessions').selectOption(sharedChatSessionId);
   await expect(conversations.getByLabel('Conversation title')).toHaveValue(sharedChatSessionId);
   await conversations.getByLabel('Conversation title').fill('Native chat acceptance');
+  const mutationSnapshot = await (await fetch(`${connection.base_url}/api/sessions/${sharedChatSessionId}/mutation-snapshot`, { headers })).json();
   const titleUpdate = await clickForResponse(page, conversations.getByRole('button', { name: 'Save title' }), (response) =>
-    new URL(response.url()).pathname === `/chat/sessions/${sharedChatSessionId}`
+    new URL(response.url()).pathname === `/api/sessions/${sharedChatSessionId}`
       && response.request().method() === 'PATCH',
   );
   if (!titleUpdate.ok()) throw new Error('The native desktop title update request failed.');
+  const titleUpdateRequest = titleUpdate.request().postDataJSON();
+  if (typeof titleUpdateRequest.request_id !== 'string'
+      || titleUpdateRequest.expected_revision !== mutationSnapshot.runtime_revision
+      || titleUpdateRequest.expected_generation !== mutationSnapshot.runtime_generation) {
+    throw new Error('The native desktop title update did not include its revision/generation fence.');
+  }
   await expect(conversations.getByRole('button', { name: 'Save title' })).toBeDisabled();
   await expect(conversations.getByLabel('Conversation title')).toHaveValue('Native chat acceptance');
   await expect(page.getByRole('heading', { name: 'Native chat acceptance', exact: true })).toBeVisible();
