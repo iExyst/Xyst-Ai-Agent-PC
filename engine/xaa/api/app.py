@@ -5265,7 +5265,12 @@ def create_app(
         except (KeyringError, OSError, RuntimeError, ValueError) as exc:
             raise HTTPException(status_code=503, detail="Could not read LINE credentials.") from exc
         if raw_config is None:
-            return LineChannelStatus(configured=False, allowed_user_count=0, allowed_group_count=0)
+            return LineChannelStatus(
+                configured=False,
+                allowed_user_count=0,
+                allowed_group_count=0,
+                allowed_room_count=0,
+            )
         try:
             saved_config = LineChannelConfig.model_validate_json(raw_config)
         except (ValidationError, ValueError) as exc:
@@ -5276,6 +5281,7 @@ def create_app(
             configured=True,
             allowed_user_count=len(saved_config.allowed_user_ids),
             allowed_group_count=len(saved_config.allowed_group_ids),
+            allowed_room_count=len(saved_config.allowed_room_ids),
         )
 
     @app.put("/channels/line", response_model=LineChannelStatus)
@@ -5289,6 +5295,7 @@ def create_app(
                 "channel_secret": payload.channel_secret.get_secret_value(),
                 "allowed_user_ids": payload.allowed_user_ids,
                 "allowed_group_ids": payload.allowed_group_ids,
+                "allowed_room_ids": payload.allowed_room_ids,
             },
             separators=(",", ":"),
         )
@@ -5300,6 +5307,7 @@ def create_app(
             configured=True,
             allowed_user_count=len(payload.allowed_user_ids),
             allowed_group_count=len(payload.allowed_group_ids),
+            allowed_room_count=len(payload.allowed_room_ids),
         )
 
     @app.delete("/channels/line", response_model=LineChannelStatus)
@@ -5312,7 +5320,12 @@ def create_app(
             raise HTTPException(
                 status_code=503, detail="Could not clear LINE credentials."
             ) from exc
-        return LineChannelStatus(configured=False, allowed_user_count=0, allowed_group_count=0)
+        return LineChannelStatus(
+            configured=False,
+            allowed_user_count=0,
+            allowed_group_count=0,
+            allowed_room_count=0,
+        )
 
     @app.post(
         "/webhooks/line",
@@ -5340,6 +5353,7 @@ def create_app(
         secret = saved_config.channel_secret.get_secret_value()
         allowed_user_ids = saved_config.allowed_user_ids
         allowed_group_ids = saved_config.allowed_group_ids
+        allowed_room_ids = saved_config.allowed_room_ids
 
         body = bytearray()
         async for chunk in request.stream():
@@ -5359,6 +5373,7 @@ def create_app(
             for event in events
             if event.user_id in allowed_user_ids
             and (event.group_id is None or event.group_id in allowed_group_ids)
+            and (event.room_id is None or event.room_id in allowed_room_ids)
         ]
         ignored_events += len(events) - len(eligible)
         decoded_body: object = json.loads(body)

@@ -207,6 +207,7 @@ class LineChannelStatus(BaseModel):
     configured: bool
     allowed_user_count: int = Field(ge=0, le=100)
     allowed_group_count: int = Field(default=0, ge=0, le=100)
+    allowed_room_count: int = Field(default=0, ge=0, le=100)
     webhook_path: str = "/webhooks/line"
 
 
@@ -216,6 +217,7 @@ class LineChannelConfig(BaseModel):
     channel_secret: SecretStr = Field(min_length=32, max_length=256)
     allowed_user_ids: list[str] = Field(min_length=1, max_length=100)
     allowed_group_ids: list[str] = Field(default_factory=list, max_length=100)
+    allowed_room_ids: list[str] = Field(default_factory=list, max_length=100)
 
     @field_validator("allowed_user_ids")
     @classmethod
@@ -237,6 +239,17 @@ class LineChannelConfig(BaseModel):
             )
         if len(set(values)) != len(values):
             raise ValueError("LINE group allowlist cannot contain duplicate group IDs.")
+        return values
+
+    @field_validator("allowed_room_ids")
+    @classmethod
+    def validate_line_rooms(cls, values: list[str]) -> list[str]:
+        if any(re.fullmatch(r"R[0-9a-f]{32}", value) is None for value in values):
+            raise ValueError(
+                "LINE allowlist entries must be 33-character room IDs beginning with R."
+            )
+        if len(set(values)) != len(values):
+            raise ValueError("LINE room allowlist cannot contain duplicate room IDs.")
         return values
 
 

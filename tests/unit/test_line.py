@@ -56,12 +56,13 @@ def test_line_signature_rejects_tampered_body_and_non_ascii_header() -> None:
         parse_line_webhook(secret=CHANNEL_SECRET, signature="invalid", body=body)
 
 
-def test_line_parser_normalizes_allowlistable_group_text_and_excludes_other_events() -> None:
+def test_line_parser_normalizes_allowlistable_group_and_room_text() -> None:
     group = _text_event(event_id="evt-group")
     group_id = "C" + "b" * 32
     group["source"] = {"type": "group", "groupId": group_id, "userId": LINE_USER_ID}
     room = _text_event(event_id="evt-room")
-    room["source"] = {"type": "room", "roomId": "R" + "c" * 32, "userId": LINE_USER_ID}
+    room_id = "R" + "c" * 32
+    room["source"] = {"type": "room", "roomId": room_id, "userId": LINE_USER_ID}
     media = _text_event(event_id="evt-image")
     media["message"] = {"type": "image", "id": "msg-image"}
     payload = {
@@ -75,10 +76,13 @@ def test_line_parser_normalizes_allowlistable_group_text_and_excludes_other_even
     body, signature = _signed(payload)
 
     events = parse_line_webhook(secret=CHANNEL_SECRET, signature=signature, body=body)
-    assert len(events) == 1
+    assert len(events) == 2
     assert events[0].event_id == "evt-group"
     assert events[0].user_id == LINE_USER_ID
     assert events[0].group_id == group_id
+    assert events[1].event_id == "evt-room"
+    assert events[1].user_id == LINE_USER_ID
+    assert events[1].room_id == room_id
 
 
 def test_line_parser_rejects_group_message_without_valid_group_id() -> None:
@@ -87,6 +91,15 @@ def test_line_parser_rejects_group_message_without_valid_group_id() -> None:
     body, signature = _signed({"events": [event]})
 
     with pytest.raises(InvalidLineWebhook, match="groupId"):
+        parse_line_webhook(secret=CHANNEL_SECRET, signature=signature, body=body)
+
+
+def test_line_parser_rejects_room_message_without_valid_room_id() -> None:
+    event = _text_event()
+    event["source"] = {"type": "room", "roomId": "invalid", "userId": LINE_USER_ID}
+    body, signature = _signed({"events": [event]})
+
+    with pytest.raises(InvalidLineWebhook, match="roomId"):
         parse_line_webhook(secret=CHANNEL_SECRET, signature=signature, body=body)
 
 

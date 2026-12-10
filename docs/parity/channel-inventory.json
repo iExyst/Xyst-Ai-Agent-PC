@@ -3309,7 +3309,7 @@
       "status": "planned",
       "full_parity_phase": 9,
       "phase_scope": "parity expansion",
-      "xaa_module": "LINE signature-verified text ingress and authenticated channel settings",
+      "xaa_module": "LINE signature-verified private, group, and multi-person room text ingress",
       "xaa_modules": [
         "engine/xaa/channels/line.py",
         "engine/xaa/api/app.py",
@@ -3318,7 +3318,7 @@
         "apps/desktop/src/api/client.ts"
       ],
       "xaa_implementation_status": "implemented_partial",
-      "xaa_implemented_scope": "The owner stores the LINE channel secret, explicit user-ID allowlist, and optional group-ID allowlist in Windows Credential Manager. The webhook verifies X-Line-Signature over the exact bounded request body, accepts at most 100 events and 5,000 characters per text, and starts idempotent LM Studio-only Observe-mode runs for allowlisted private-user messages or group messages whose sender and group are both allowlisted. Room events, media, postbacks, reply-token sends and push are not implemented. A public HTTPS reverse proxy is required to reach the loopback API; no live LINE account or reverse proxy has been tested.",
+      "xaa_implemented_scope": "The owner stores the LINE channel secret, explicit user-ID allowlist, and optional group-ID and multi-person room-ID allowlists in Windows Credential Manager. The webhook verifies X-Line-Signature over the exact bounded request body, accepts at most 100 events and 5,000 characters per text, and starts idempotent LM Studio-only Observe-mode runs for allowlisted private-user messages or group/room messages whose sender and conversation are both allowlisted. Media, postbacks, reply-token sends and push are not implemented. A public HTTPS reverse proxy is required to reach the loopback API; no live LINE account or reverse proxy has been tested.",
       "transport_observation": "Signed LINE webhook; reply token or push send",
       "acceptance_id": "CHANNEL-LINE",
       "acceptance": "Reject invalid signatures and duplicate event IDs; handle single-use/expired reply tokens without duplicate or unauthorized billable push.",

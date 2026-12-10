@@ -593,6 +593,8 @@ def test_line_channel_config_and_signed_direct_message_are_allowlisted_and_idemp
     denied_user = "U" + "b" * 32
     allowed_group = "C" + "c" * 32
     denied_group = "C" + "d" * 32
+    allowed_room = "R" + "e" * 32
+    denied_room = "R" + "f" * 32
 
     def request_body(
         user_id: str,
@@ -600,11 +602,14 @@ def test_line_channel_config_and_signed_direct_message_are_allowlisted_and_idemp
         *,
         source_type: str = "user",
         group_id: str | None = None,
+        room_id: str | None = None,
         event_id: str = "line-event-1",
     ) -> bytes:
         source = {"type": source_type, "userId": user_id}
         if group_id is not None:
             source["groupId"] = group_id
+        if room_id is not None:
+            source["roomId"] = room_id
         return json.dumps(
             {
                 "events": [
@@ -630,6 +635,7 @@ def test_line_channel_config_and_signed_direct_message_are_allowlisted_and_idemp
             "configured": False,
             "allowed_user_count": 0,
             "allowed_group_count": 0,
+            "allowed_room_count": 0,
             "webhook_path": "/webhooks/line",
         }
         credentials.set(
@@ -639,6 +645,7 @@ def test_line_channel_config_and_signed_direct_message_are_allowlisted_and_idemp
         legacy_config = client.get("/channels/line", headers=headers)
         assert legacy_config.status_code == 200
         assert legacy_config.json()["allowed_group_count"] == 0
+        assert legacy_config.json()["allowed_room_count"] == 0
 
         configured = client.put(
             "/channels/line",
@@ -647,11 +654,13 @@ def test_line_channel_config_and_signed_direct_message_are_allowlisted_and_idemp
                 "channel_secret": secret,
                 "allowed_user_ids": [allowed_user],
                 "allowed_group_ids": [allowed_group],
+                "allowed_room_ids": [allowed_room],
             },
         )
         assert configured.status_code == 200, configured.text
         assert configured.json()["allowed_user_count"] == 1
         assert configured.json()["allowed_group_count"] == 1
+        assert configured.json()["allowed_room_count"] == 1
         assert "channel_secret" not in configured.text
         assert client.get("/channels/line", headers=headers).json()["configured"] is True
 
@@ -666,6 +675,18 @@ def test_line_channel_config_and_signed_direct_message_are_allowlisted_and_idemp
         )
         assert invalid_group_config.status_code == 422
         assert client.get("/channels/line", headers=headers).json()["allowed_group_count"] == 1
+
+        invalid_room_config = client.put(
+            "/channels/line",
+            headers=headers,
+            json={
+                "channel_secret": secret,
+                "allowed_user_ids": [allowed_user],
+                "allowed_room_ids": ["not-a-line-room-id"],
+            },
+        )
+        assert invalid_room_config.status_code == 422
+        assert client.get("/channels/line", headers=headers).json()["allowed_room_count"] == 1
 
         rejected = request_body(denied_user)
         denied = client.post(
@@ -722,6 +743,53 @@ def test_line_channel_config_and_signed_direct_message_are_allowlisted_and_idemp
         )
         assert accepted_group_response.status_code == 202
         assert accepted_group_response.json()["accepted_events"] == 1
+
+        rejected_room = request_body(
+            allowed_user,
+            "Room message",
+            source_type="room",
+            room_id=denied_room,
+            event_id="line-room-denied",
+        )
+        denied_room_response = client.post(
+            "/webhooks/line",
+            content=rejected_room,
+            headers={"X-Line-Signature": signature(rejected_room)},
+        )
+        assert denied_room_response.json() == {
+            "accepted_events": 0,
+            "ignored_events": 1,
+            "runs": [],
+        }
+
+        rejected_room_member = request_body(
+            denied_user,
+            "Room message",
+            source_type="room",
+            room_id=allowed_room,
+            event_id="line-room-member-denied",
+        )
+        denied_room_member_response = client.post(
+            "/webhooks/line",
+            content=rejected_room_member,
+            headers={"X-Line-Signature": signature(rejected_room_member)},
+        )
+        assert denied_room_member_response.json()["accepted_events"] == 0
+
+        allowed_room_body = request_body(
+            allowed_user,
+            "Room message",
+            source_type="room",
+            room_id=allowed_room,
+            event_id="line-room-accepted",
+        )
+        accepted_room_response = client.post(
+            "/webhooks/line",
+            content=allowed_room_body,
+            headers={"X-Line-Signature": signature(allowed_room_body)},
+        )
+        assert accepted_room_response.status_code == 202
+        assert accepted_room_response.json()["accepted_events"] == 1
 
         body = request_body(allowed_user)
         unsigned = client.post("/webhooks/line", content=body)

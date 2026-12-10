@@ -5670,6 +5670,14 @@
             "title": "Allowed Group Ids",
             "type": "array"
           },
+          "allowed_room_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Allowed Room Ids",
+            "type": "array"
+          },
           "allowed_user_ids": {
             "items": {
               "type": "string"
@@ -5702,6 +5710,13 @@
             "maximum": 100.0,
             "minimum": 0.0,
             "title": "Allowed Group Count",
+            "type": "integer"
+          },
+          "allowed_room_count": {
+            "default": 0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Allowed Room Count",
             "type": "integer"
           },
           "allowed_user_count": {

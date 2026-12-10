@@ -5945,6 +5945,8 @@ export interface components {
         LineChannelConfig: {
             /** Allowed Group Ids */
             allowed_group_ids?: string[];
+            /** Allowed Room Ids */
+            allowed_room_ids?: string[];
             /** Allowed User Ids */
             allowed_user_ids: string[];
             /**
@@ -5960,6 +5962,11 @@ export interface components {
              * @default 0
              */
             allowed_group_count: number;
+            /**
+             * Allowed Room Count
+             * @default 0
+             */
+            allowed_room_count: number;
             /** Allowed User Count */
             allowed_user_count: number;
             /** Configured */

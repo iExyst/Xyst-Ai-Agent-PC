@@ -16,6 +16,7 @@ MAX_LINE_TEXT_CHARS = 5_000
 _EVENT_ID = re.compile(r"[A-Za-z0-9._:-]{1,128}\Z")
 _USER_ID = re.compile(r"U[0-9a-f]{32}\Z")
 _GROUP_ID = re.compile(r"C[0-9a-f]{32}\Z")
+_ROOM_ID = re.compile(r"R[0-9a-f]{32}\Z")
 
 
 class InvalidLineWebhook(ValueError):
@@ -27,6 +28,7 @@ class LineTextEvent:
     event_id: str
     user_id: str
     group_id: str | None
+    room_id: str | None
     text: str
     request_digest: str
 
@@ -47,9 +49,9 @@ def verify_line_signature(*, secret: str, signature: str | None, body: bytes) ->
 def parse_line_webhook(*, secret: str, signature: str | None, body: bytes) -> list[LineTextEvent]:
     """Authenticate and normalize at most 100 user-authored text events.
 
-    Room, postback, lifecycle, and media events are deliberately excluded from this bounded
-    slice. Group text is normalized but only admitted later when both source IDs are allowlisted.
-    Non-text event types are ignored; malformed supported message events fail closed.
+    Postback, lifecycle, and media events are deliberately excluded from this bounded slice.
+    Group and room text are normalized but only admitted later when both source IDs are
+    allowlisted. Non-text event types are ignored; malformed supported messages fail closed.
     """
     if len(body) > MAX_LINE_WEBHOOK_BYTES:
         raise InvalidLineWebhook("LINE webhook body exceeds 1 MiB.")
@@ -96,6 +98,7 @@ def parse_line_webhook(*, secret: str, signature: str | None, body: bytes) -> li
             continue
         source_type = source.get("type")
         group_id: str | None = None
+        room_id: str | None = None
         if source_type == "group":
             candidate_group_id = source.get("groupId")
             if (
@@ -104,6 +107,14 @@ def parse_line_webhook(*, secret: str, signature: str | None, body: bytes) -> li
             ):
                 raise InvalidLineWebhook("LINE group text event is missing a valid groupId.")
             group_id = candidate_group_id
+        elif source_type == "room":
+            candidate_room_id = source.get("roomId")
+            if (
+                not isinstance(candidate_room_id, str)
+                or _ROOM_ID.fullmatch(candidate_room_id) is None
+            ):
+                raise InvalidLineWebhook("LINE room text event is missing a valid roomId.")
+            room_id = candidate_room_id
         elif source_type != "user":
             continue
         if not isinstance(text, str) or not text.strip() or len(text) > MAX_LINE_TEXT_CHARS:
@@ -114,6 +125,7 @@ def parse_line_webhook(*, secret: str, signature: str | None, body: bytes) -> li
                 event_id=event_id,
                 user_id=user_id,
                 group_id=group_id,
+                room_id=room_id,
                 text=text,
                 request_digest=hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
             )
