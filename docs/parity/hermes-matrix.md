@@ -2,6 +2,10 @@
 
 X.A.A. implements a bounded local IRC slice with TLS certificate validation, SASL PLAIN, server-authenticated account tags and allowlisting, stable message-ID deduplication, isolated account/channel sessions, Observe-mode runs, safe reply splitting, and no automatic replay after ambiguous delivery. Local TLS/SASL fixture coverage and the desktop configuration flow are verified. `CHANNEL-IRC` remains `implemented_partial`: no live network interoperability or broad IRCv3 feature parity has been verified.
 
+## Exact-head release acceptance through schema 69 (2026-12-10)
+
+All five jobs in [full acceptance run 48547403689](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/48547403689) passed on `eb7d5f14a2285f0fb7cd0e65f95aa392586f62cb`. The initial Windows source attempt timed out during external HTTPBin form navigation; retrying only failed jobs passed, including that browser check. Windows reports **2,253 passed, 51 skipped**; migration from populated schema 1 and 35 reaches schema 69 with integrity `ok` and zero foreign-key violations; WSL passed; Docker reports **21 passed**. The unsigned 0.1.1 installer is **80,680,167 bytes** (SHA-256 `b6d2841df39e89afce8e71e64e2d65692b89974fbbb23f52cf3e22b811a4a7d8`). Evidence: [hosted acceptance artifacts](../../.acceptance/hosted-full-48547403689/). This release-gate evidence does not promote IRC beyond partial parity; live network interoperability remains unverified.
+
 ## Run the authorized native two-second microphone retest (2026-12-10)
 
 One user-authorized native capture enumerated and selected the physical microphone, held a live track for 2,000 ms, measured zero RMS, rejected the silent input, created no WAV, and stopped its tracks. No audio was retained or sent to transcription/model inference. Physical speech remains unverified; voice parity remains partial until the final gate. Evidence: [report](../../.acceptance/physical-microphone-e8fdfe3d-2354-4d4b-a18f-b405ae8dbfe3/report.json).
