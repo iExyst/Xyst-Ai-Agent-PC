@@ -791,6 +791,27 @@ def test_line_channel_config_and_signed_direct_message_are_allowlisted_and_idemp
         assert accepted_room_response.status_code == 202
         assert accepted_room_response.json()["accepted_events"] == 1
 
+        postback_body = json.dumps(
+            {
+                "events": [
+                    {
+                        "type": "postback",
+                        "webhookEventId": "line-postback-accepted",
+                        "source": {"type": "user", "userId": allowed_user},
+                        "postback": {"data": "action=help"},
+                    }
+                ]
+            },
+            separators=(",", ":"),
+        ).encode()
+        accepted_postback_response = client.post(
+            "/webhooks/line",
+            content=postback_body,
+            headers={"X-Line-Signature": signature(postback_body)},
+        )
+        assert accepted_postback_response.status_code == 202
+        assert accepted_postback_response.json()["accepted_events"] == 1
+
         body = request_body(allowed_user)
         unsigned = client.post("/webhooks/line", content=body)
         bad_signature = client.post(

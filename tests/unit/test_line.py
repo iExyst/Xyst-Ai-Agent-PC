@@ -85,6 +85,24 @@ def test_line_parser_normalizes_allowlistable_group_and_room_text() -> None:
     assert events[1].room_id == room_id
 
 
+def test_line_parser_normalizes_allowlistable_postback_data() -> None:
+    event = {
+        "type": "postback",
+        "webhookEventId": "evt-postback",
+        "source": {"type": "user", "userId": LINE_USER_ID},
+        "postback": {"data": "action=help", "params": {"date": "2026-12-10"}},
+    }
+    body, signature = _signed({"events": [event]})
+
+    events = parse_line_webhook(secret=CHANNEL_SECRET, signature=signature, body=body)
+
+    assert len(events) == 1
+    assert events[0].event_id == "evt-postback"
+    assert events[0].text == "Postback action data: action=help"
+    assert events[0].group_id is None
+    assert events[0].room_id is None
+
+
 def test_line_parser_rejects_group_message_without_valid_group_id() -> None:
     event = _text_event()
     event["source"] = {"type": "group", "groupId": "invalid", "userId": LINE_USER_ID}
@@ -111,6 +129,16 @@ def test_line_parser_rejects_room_message_without_valid_room_id() -> None:
         {"events": [_text_event(event_id="bad/event")]},
         {"events": [_text_event(text=" ")]},
         {"events": [_text_event(text="x" * 5001)]},
+        {
+            "events": [
+                {
+                    "type": "postback",
+                    "webhookEventId": "evt-large-postback",
+                    "source": {"type": "user", "userId": LINE_USER_ID},
+                    "postback": {"data": "x" * 301},
+                }
+            ]
+        },
         {"events": [None]},
     ],
 )
