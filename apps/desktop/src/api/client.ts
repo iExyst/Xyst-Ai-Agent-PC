@@ -67,6 +67,21 @@ export type SpecialistProcedure = components['schemas']['SpecialistProcedureChoi
 export type ChatSession = components['schemas']['CLIChatSessionRecord'];
 export type ChatSessionSummary = components['schemas']['CLIChatSessionSummary'];
 export type ChatSessionSettings = components['schemas']['CLIChatSessionSettings'];
+export type SessionProtocolMessage = {
+  role: string;
+  content?: string | null;
+  tool_call_id?: string;
+  tool_calls?: Array<{
+    id?: string;
+    type?: string;
+    function?: { name?: string; arguments?: string };
+  }>;
+};
+export type SessionHistoryMessage = {
+  run_id?: string | null;
+  protocol_messages?: SessionProtocolMessage[];
+  compacted?: boolean;
+};
 export type SystemResourceSnapshot = components['schemas']['SystemResourceSnapshot'];
 export type ModelResourceEstimate = components['schemas']['ModelResourceEstimateResponse'];
 
@@ -153,7 +168,7 @@ export class EngineClient {
     return this.#request(`/chat/sessions/${encodeURIComponent(sessionId)}${includeCompacted ? '?include_compacted=true' : ''}`);
   }
   chatSessionHistory(sessionId: string, limit: number, offset: number): Promise<{
-    data: ChatSession['messages'];
+    data: Array<ChatSession['messages'][number] & SessionHistoryMessage>;
     pagination: { returned: number };
   }> {
     const query = new URLSearchParams({
@@ -162,6 +177,7 @@ export class EngineClient {
       order: 'latest',
       include_compacted: 'true',
       include_client_metadata: 'true',
+      include_protocol: 'true',
     });
     return this.#request(`/api/sessions/${encodeURIComponent(sessionId)}/messages?${query}`);
   }

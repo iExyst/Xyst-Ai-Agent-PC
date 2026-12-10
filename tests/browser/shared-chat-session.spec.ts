@@ -80,7 +80,7 @@ test('desktop resumes a terminal chat session through coordinator runs and saves
       resetChildId='terminal-chat-reset';
       return route.fulfill({status:201,json:{object:'hermes.session',session:{session_id:resetChildId},replayed:false},headers});
     }
-    if(path==='/api/sessions/terminal-chat/messages')return route.fulfill({json:{object:'list',session_id:'terminal-chat',data:[{id:1,session_id:'terminal-chat',role:'user',content:'Old compacted question',run_id:'terminal-run-old',timestamp:stamp,attachments:[],compacted:true}],pagination:{limit:13,offset:messages.length,order:'latest',returned:1}},headers});
+    if(path==='/api/sessions/terminal-chat/messages')return route.fulfill({json:{object:'list',session_id:'terminal-chat',data:[{id:1,session_id:'terminal-chat',role:'user',content:'Old compacted question',run_id:'terminal-run-old',timestamp:stamp,attachments:[],compacted:true},{id:2,session_id:'terminal-chat',role:'assistant',content:'Earlier reply',run_id:'terminal-run-1',timestamp:stamp,attachments:[],protocol_messages:[{role:'assistant',tool_calls:[{id:'call-fixture',type:'function',function:{name:'workspace.list',arguments:'{"path":"."}'}}]},{role:'tool',tool_call_id:'call-fixture',content:'{"files":["readme.txt"]}'}]}],pagination:{limit:100,offset:0,order:'latest',returned:2}},headers});
     if(path==='/artifacts/terminal-image'||path==='/artifacts/chat-image')return route.fulfill({status:200,headers:{...headers,'content-type':'image/png'},body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/hQAAAABJRU5ErkJggg==','base64')});
     if(path==='/artifacts/chat-document')return route.fulfill({status:200,headers:{...headers,'content-type':'application/pdf'},body:Buffer.from('%PDF-1.4 fixture')});
     if(path==='/artifacts/chat-csv')return route.fulfill({status:200,headers:{...headers,'content-type':'text/csv'},body:Buffer.from('name,quantity\nbolts,4\n')});
@@ -132,6 +132,12 @@ test('desktop resumes a terminal chat session through coordinator runs and saves
   await page.getByRole('button',{name:'Continue in workspace'}).click();
   await expect(page.getByRole('heading',{name:'Continue the conversation'})).toBeVisible();
   await expect(page.getByRole('list',{name:'Conversation messages'}).getByText('Earlier reply',{exact:true})).toBeVisible();
+  const savedToolHistory=page.getByRole('list',{name:'Conversation messages'}).getByText('Saved tool history (1 calls, 1 results)');
+  await expect(savedToolHistory).toBeVisible();
+  await savedToolHistory.click();
+  await expect(page.getByText('workspace.list',{exact:true})).toBeVisible();
+  await expect(page.getByText('Recorded call · call-fixture',{exact:true})).toBeVisible();
+  await expect(page.getByText('Untrusted saved tool result',{exact:true})).toBeVisible();
   await expect(page.getByText('Earlier compacted messages are shown for reference. They are not automatically sent back to the model.')).toBeVisible();
   await expect(page.getByRole('list',{name:'Conversation messages'}).getByText('X.A.A. · COMPACTED')).toBeVisible();
   await page.getByRole('button',{name:'Load earlier compacted messages'}).click();
