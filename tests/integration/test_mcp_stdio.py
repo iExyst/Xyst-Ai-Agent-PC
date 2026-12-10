@@ -657,12 +657,17 @@ async def test_stdio_server_child_starts_inside_configured_windows_job_limits(
         assert cpu_info.ControlFlags == 0x1 | 0x4
         assert cpu_info.CpuRate == 4000
 
+        child_pid_text = ""
         for _ in range(200):
-            if pid_file.is_file():
+            try:
+                child_pid_text = pid_file.read_text(encoding="ascii").strip()
+            except FileNotFoundError:
+                pass
+            if child_pid_text.isdecimal():
                 break
             await asyncio.sleep(0.01)
-        assert pid_file.is_file(), "the bounded MCP child did not start"
-        child_pid = int(pid_file.read_text(encoding="ascii"))
+        assert child_pid_text.isdecimal(), "the bounded MCP child did not publish its PID"
+        child_pid = int(child_pid_text)
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
         open_process = kernel32.OpenProcess
         open_process.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]

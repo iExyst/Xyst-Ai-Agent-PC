@@ -1,3 +1,7 @@
+## Harden Windows MCP child startup acceptance (2026-12-10)
+
+Full acceptance run [48598708150](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/48598708150) passed installer, populated migration, WSL, and Docker lanes. Its first Windows attempt timed out on the shared-chat retry button; that focused browser test passed locally in **27.9 seconds**, and attempt 2 passed it. The full Python suite then reported **2,255 passed, 51 skipped, 1 failed** because the Windows MCP child limit test read its PID file after file creation but before the PID was written. The isolated network-limited case passed locally; the test now waits for a numeric PID. Ruff, format, and diff checks pass, and the focused regression passes (**1 test, 9.72 seconds**). Full all-platform acceptance is being rerun on the fix. Overall progress remains approximately **74%**.
+
 ## Repeat the authorized two-second physical microphone check (2026-12-10)
 
 The native desktop enumerated and selected the physical input, captured a live track for 2,000 ms, and stopped it cleanly. All 34 sampled windows had zero RMS, so X.A.A. rejected silence and created no WAV. No audio was retained or sent to transcription/model inference. Speech capture remains unverified; overall progress remains approximately **74%**. Evidence: [report](../.acceptance/physical-microphone-a7734019-4e10-41d3-a20c-b57b3bbfd9d7/report.json).

@@ -1,3 +1,7 @@
+## Windows MCP child test stability (2026-12-10)
+
+Run [48598708150](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/48598708150) passed installer, migration, WSL, and Docker lanes. Windows attempt 1 hit a transient shared-chat UI timeout; attempt 2 passed that flow and then exposed a race in the MCP child PID test after **2,255 tests passed and 51 were skipped**. The focused network-isolation case passed locally, and the regression now waits for the child to publish a numeric PID. Ruff, formatting, and the focused test pass; exact-head all-platform verification is being rerun. This is acceptance harness reliability and does not change runtime behavior.
+
 ## Physical microphone retest (2026-12-10)
 
 The native desktop again enumerated and selected the physical input and captured a live track for two seconds, but all 34 windows measured zero RMS. Silence was rejected, no WAV or audio samples were retained, and no transcription or model inference was requested. This verifies safe silence handling only; physical speech recognition remains unverified and voice parity stays partial. Evidence: [report](../../.acceptance/physical-microphone-a7734019-4e10-41d3-a20c-b57b3bbfd9d7/report.json).
