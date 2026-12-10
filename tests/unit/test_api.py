@@ -25,6 +25,7 @@ from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from xaa.api.app import create_app
 from xaa.channels import a2a as a2a_channel
+from xaa.channels.irc import IrcConfig, IrcMessage, IrcService, IrcStore
 from xaa.channels.webhook import sign_webhook
 from xaa.providers.lm_studio import LMStudioProvider, ModelCapabilities, ModelInfo, ProviderError
 from xaa.runtime.states import RunState
@@ -370,6 +371,97 @@ def test_openapi_advertises_packaged_engine_version(workspace_tmp_path) -> None:
         FakeProvider(), SecretStr(TOKEN), store=RunStore(workspace_tmp_path / "api.sqlite3")
     )
     assert app.version == APP_VERSION
+
+
+def test_irc_delivery_reconciliation_api_requires_auth_and_resolves_once(
+    workspace_tmp_path, monkeypatch
+) -> None:
+    class Credentials:
+        def __init__(self, values: dict[str, str]) -> None:
+            self.values = values
+
+        def get(self, profile="lm-studio"):
+            return self.values.get(profile)
+
+        def set(self, token, profile="lm-studio"):
+            self.values[profile] = token
+
+        def delete(self, profile="lm-studio"):
+            self.values.pop(profile, None)
+
+    monkeypatch.setattr(IrcService, "start", lambda self: None)
+
+    async def close_irc_service(self) -> None:
+        self.connected = False
+
+    monkeypatch.setattr(IrcService, "close", close_irc_service)
+    config = IrcConfig.parse(
+        "irc.example.test", 6697, "XaaBot", "xaa-bot", "secret", ["#xaa"], ["alice"]
+    )
+    credentials = Credentials(
+        {
+            "irc-channel-config": json.dumps(
+                {
+                    "server": config.server,
+                    "port": config.port,
+                    "nickname": config.nickname,
+                    "sasl_account": config.sasl_account,
+                    "sasl_password": config.sasl_password,
+                    "channels": list(config.channels),
+                    "allowed_accounts": sorted(config.allowed_accounts),
+                }
+            )
+        }
+    )
+    store = RunStore(workspace_tmp_path / "irc-reconciliation-api.sqlite3")
+    irc_store = IrcStore(store)
+    message = IrcMessage("irc-api-msg", "alice", "Alice", "#xaa", "hello")
+    run_id = irc_store.accept_message(config, message, "fixture/model")
+    assert run_id is not None
+    account_id = irc_store.account_id(config)
+    with store.connection() as connection:
+        connection.execute(
+            "UPDATE irc_messages SET delivery_state='unknown',reply_body='Saved IRC reply.' "
+            "WHERE account_id=? AND message_id=?",
+            (account_id, message.msgid),
+        )
+    client_headers = {"Authorization": f"Bearer {TOKEN}"}
+    app = create_app(FakeProvider(), SecretStr(TOKEN), store=store, credential_store=credentials)
+    with TestClient(app) as client:
+        path = f"/channels/irc/deliveries/{message.msgid}/reconcile"
+        payload = {"resolution": "delivered", "confirmed_destination_checked": True}
+        assert client.post(path, json=payload).status_code == 401
+        assert (
+            client.post(
+                path,
+                headers=client_headers,
+                json={"resolution": "delivered", "confirmed_destination_checked": False},
+            ).status_code
+            == 422
+        )
+        resolved = client.post(path, headers=client_headers, json=payload)
+        assert resolved.status_code == 200, resolved.text
+        assert resolved.json()["deliveries"] == {"sent": 1}
+        assert resolved.json()["unknown_deliveries"] == []
+        assert (
+            client.post(
+                path,
+                headers=client_headers,
+                json={"resolution": "retry", "confirmed_destination_checked": True},
+            ).status_code
+            == 409
+        )
+    with store.connection() as connection:
+        state = connection.execute(
+            "SELECT delivery_state FROM irc_messages WHERE account_id=? AND message_id=?",
+            (account_id, message.msgid),
+        ).fetchone()[0]
+        transcript = connection.execute(
+            "SELECT role,content FROM messages WHERE session_id=(SELECT session_id FROM irc_messages WHERE account_id=? AND message_id=?) AND role='assistant'",
+            (account_id, message.msgid),
+        ).fetchall()
+    assert state == "sent"
+    assert [tuple(row) for row in transcript] == [("assistant", "Saved IRC reply.")]
 
 
 def test_signed_webhook_creates_one_observe_run_and_rejects_replay_changes(workspace_tmp_path):
