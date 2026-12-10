@@ -511,6 +511,207 @@ def test_email_accepts_one_bounded_document_from_an_authorized_sender(workspace_
         assert connection.execute("SELECT COUNT(*) FROM artifacts").fetchone()[0] == 2
 
 
+def test_email_accepts_one_image_only_for_a_vision_capable_model(workspace_tmp_path) -> None:
+    from io import BytesIO
+
+    from PIL import Image
+
+    output = BytesIO()
+    Image.new("RGB", (2, 2), (40, 120, 220)).save(output, format="PNG")
+    image_bytes = output.getvalue()
+    runs = RunStore(workspace_tmp_path / "email-image.sqlite3")
+    store = EmailStore(runs)
+    mailbox_id = store.save_config(
+        EmailConfig.parse(
+            {
+                "address": "agent@example.test",
+                "password": "secret",
+                "imap_host": "imap.example.test",
+                "smtp_host": "smtp.example.test",
+                "allowed_senders": "owner@example.test",
+                "authserv_id": "mx.example.test",
+            }
+        )
+    )
+    message = EmailMessage()
+    message["From"] = "owner@example.test"
+    message["To"] = "agent@example.test"
+    message["Message-ID"] = make_msgid()
+    message["Authentication-Results"] = "mx.example.test; dmarc=pass header.from=example.test"
+    message.set_content("Describe the attached image.")
+    message.add_attachment(image_bytes, maintype="image", subtype="png", filename="../scene.png")
+
+    run_id = store.accept_message(
+        mailbox_id, "77", "8", message.as_bytes(), "fixture/vision", vision_supported=True
+    )
+
+    assert run_id is not None
+    assert runs.image_data_url(run_id) == "data:image/png;base64," + base64.b64encode(
+        image_bytes
+    ).decode("ascii")
+    with runs.connection() as connection:
+        artifact = connection.execute(
+            "SELECT original_filename,provenance FROM artifacts WHERE run_id=?", (run_id,)
+        ).fetchone()
+    assert artifact["original_filename"] == "scene.png"
+    assert artifact["provenance"] == "user.input_image"
+
+
+def test_email_bounds_images_by_vision_ambiguity_and_document_precedence(
+    workspace_tmp_path,
+) -> None:
+    from io import BytesIO
+
+    from PIL import Image
+
+    output = BytesIO()
+    Image.new("RGB", (2, 2), (40, 120, 220)).save(output, format="PNG")
+    image_bytes = output.getvalue()
+    runs = RunStore(workspace_tmp_path / "email-image-bounds.sqlite3")
+    store = EmailStore(runs)
+    mailbox_id = store.save_config(
+        EmailConfig.parse(
+            {
+                "address": "agent@example.test",
+                "password": "secret",
+                "imap_host": "imap.example.test",
+                "smtp_host": "smtp.example.test",
+                "allowed_senders": "owner@example.test",
+                "authserv_id": "mx.example.test",
+            }
+        )
+    )
+
+    no_vision = EmailMessage()
+    no_vision["From"] = "owner@example.test"
+    no_vision["To"] = "agent@example.test"
+    no_vision["Message-ID"] = make_msgid()
+    no_vision["Authentication-Results"] = "mx.example.test; dmarc=pass header.from=example.test"
+    no_vision.set_content("Read this message.")
+    no_vision.add_attachment(image_bytes, maintype="image", subtype="png", filename="one.png")
+    rejected_run = store.accept_message(mailbox_id, "77", "9", no_vision.as_bytes(), "fixture/text")
+
+    ambiguous = EmailMessage()
+    ambiguous["From"] = "owner@example.test"
+    ambiguous["To"] = "agent@example.test"
+    ambiguous["Message-ID"] = make_msgid()
+    ambiguous["Authentication-Results"] = "mx.example.test; dmarc=pass header.from=example.test"
+    ambiguous.set_content("Review these images.")
+    ambiguous.add_attachment(image_bytes, maintype="image", subtype="png", filename="one.png")
+    ambiguous.add_attachment(image_bytes, maintype="image", subtype="png", filename="two.png")
+    ambiguous_run = store.accept_message(
+        mailbox_id, "77", "10", ambiguous.as_bytes(), "fixture/vision", vision_supported=True
+    )
+
+    mixed = EmailMessage()
+    mixed["From"] = "owner@example.test"
+    mixed["To"] = "agent@example.test"
+    mixed["Message-ID"] = make_msgid()
+    mixed["Authentication-Results"] = "mx.example.test; dmarc=pass header.from=example.test"
+    mixed.set_content("Review the attachment.")
+    mixed.add_attachment(b"Text report.", maintype="text", subtype="plain", filename="report.txt")
+    mixed.add_attachment(image_bytes, maintype="image", subtype="png", filename="one.png")
+    mixed_run = store.accept_message(
+        mailbox_id, "77", "11", mixed.as_bytes(), "fixture/vision", vision_supported=True
+    )
+
+    assert rejected_run is None
+    assert ambiguous_run is not None and runs.image_data_url(ambiguous_run) is None
+    assert mixed_run is not None and runs.image_data_url(mixed_run) is None
+    assert runs.document_attachment(mixed_run) == (b"Text report.", "text/plain", "report.txt")
+    with runs.connection() as connection:
+        assert connection.execute("SELECT COUNT(*) FROM artifacts").fetchone()[0] == 2
+        assert (
+            connection.execute(
+                "SELECT state FROM email_messages WHERE mailbox_id=? AND uid_validity='77' AND uid='9'",
+                (mailbox_id,),
+            ).fetchone()[0]
+            == "ignored"
+        )
+
+
+@pytest.mark.parametrize("vision_supported", [False, True])
+def test_email_service_checks_selected_model_vision_capability(
+    workspace_tmp_path, monkeypatch, vision_supported: bool
+) -> None:
+    from io import BytesIO
+    from types import SimpleNamespace
+
+    from PIL import Image
+
+    output = BytesIO()
+    Image.new("RGB", (2, 2), (20, 140, 80)).save(output, format="PNG")
+    message = EmailMessage()
+    message["From"] = "owner@example.test"
+    message["To"] = "agent@example.test"
+    message["Message-ID"] = make_msgid()
+    message["Authentication-Results"] = "mx.example.test; dmarc=pass header.from=example.test"
+    message.set_content("Describe the picture.")
+    message.add_attachment(output.getvalue(), maintype="image", subtype="png", filename="view.png")
+    config = EmailConfig.parse(
+        {
+            "address": "agent@example.test",
+            "password": "secret",
+            "imap_host": "imap.example.test",
+            "smtp_host": "smtp.example.test",
+            "allowed_senders": "owner@example.test",
+            "authserv_id": "mx.example.test",
+        }
+    )
+    runs = RunStore(workspace_tmp_path / f"email-vision-service-{vision_supported}.sqlite3")
+    store = EmailStore(runs)
+    mailbox_id = store.save_config(config)
+    credentials = MemoryCredentials()
+    credentials.set(
+        json.dumps(
+            {
+                "address": config.address,
+                "imap_host": config.imap_host,
+                "imap_port": str(config.imap_port),
+                "smtp_host": config.smtp_host,
+                "smtp_port": str(config.smtp_port),
+                "smtp_security": config.smtp_security,
+                "allowed_senders": "owner@example.test",
+                "authserv_id": config.authserv_id,
+            }
+        ),
+        "email-mailbox-config",
+    )
+    credentials.set(config.password, "email-mailbox-password")
+    with runs.connection() as connection:
+        connection.execute(
+            "INSERT INTO provider_profiles(id,adapter,endpoint,selected_model,secret_reference,capability_snapshot,created_at,updated_at) "
+            "VALUES('lm-studio','lm-studio','http://127.0.0.1:1234','fixture/model',NULL,NULL,?,?)",
+            (utc_now(), utc_now()),
+        )
+    submitted: list[str] = []
+
+    async def catalog() -> list[Any]:
+        return [
+            SimpleNamespace(
+                id="fixture/model",
+                capabilities=SimpleNamespace(vision=vision_supported),
+            )
+        ]
+
+    service = EmailService(runs, credentials, submitted.append, model_catalog=catalog)
+    monkeypatch.setattr(service, "_fetch", lambda *_: [("77", "12", message.as_bytes())])
+
+    asyncio.run(service.cycle())
+
+    if vision_supported:
+        assert len(submitted) == 1
+        assert runs.image_data_url(submitted[0]) is not None
+    else:
+        assert submitted == []
+        with runs.connection() as connection:
+            row = connection.execute(
+                "SELECT state FROM email_messages WHERE mailbox_id=? AND uid_validity='77' AND uid='12'",
+                (mailbox_id,),
+            ).fetchone()
+        assert row["state"] == "ignored"
+
+
 def test_email_ignores_multiple_supported_attachments(workspace_tmp_path) -> None:
     runs = RunStore(workspace_tmp_path / "email-multiple-documents.sqlite3")
     store = EmailStore(runs)

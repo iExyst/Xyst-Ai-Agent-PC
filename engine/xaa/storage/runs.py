@@ -2496,6 +2496,99 @@ class RunStore:
             raise
         return staged[0][0], staged[1][0]
 
+    def insert_image_artifacts(
+        self,
+        connection: sqlite3.Connection,
+        run_id: str,
+        content: bytes,
+        media_type: str,
+        filename: str | None = None,
+        *,
+        original_content: bytes | None = None,
+        original_media_type: str | None = None,
+    ) -> str:
+        """Persist one validated image input and, when normalized, its original source."""
+        extensions = {
+            "image/png": "png",
+            "image/jpeg": "jpg",
+            "image/gif": "gif",
+            "image/webp": "webp",
+        }
+        if media_type not in extensions or not content or len(content) > 3 * 1024 * 1024:
+            raise ValueError("Image attachment is outside the supported size or media limits.")
+        if (original_content is None) != (original_media_type is None):
+            raise ValueError("Original image content and media type must be supplied together.")
+        if original_content is not None and (
+            original_media_type not in extensions
+            or not original_content
+            or len(original_content) > 3 * 1024 * 1024
+        ):
+            raise ValueError("Original image attachment is outside the supported limits.")
+
+        artifacts = self.path.parent / "artifacts"
+        artifacts.mkdir(parents=True, exist_ok=True)
+        now = utc_now()
+        records = [
+            (
+                content,
+                media_type,
+                "user.input_image",
+                filename if original_content is None else None,
+            )
+        ]
+        if original_content is not None and original_media_type is not None:
+            records.append(
+                (original_content, original_media_type, "user.input_image_original", filename)
+            )
+        staged: list[tuple[str, str, bytes, str, str, str | None]] = []
+        paths: list[Path] = []
+        try:
+            for data, artifact_type, provenance, display_name in records:
+                storage_key = f"{uuid.uuid4().hex}.{extensions[artifact_type]}"
+                target = artifacts / storage_key
+                with target.open("xb") as stream:
+                    stream.write(data)
+                paths.append(target)
+                staged.append(
+                    (
+                        str(uuid.uuid4()),
+                        storage_key,
+                        data,
+                        artifact_type,
+                        provenance,
+                        safe_upload_filename(display_name, artifact_type)
+                        if display_name is not None
+                        else None,
+                    )
+                )
+            for artifact_id, storage_key, data, artifact_type, provenance, display_name in staged:
+                connection.execute(
+                    "INSERT INTO artifacts (id,run_id,task_id,media_type,storage_key,size_bytes,sha256,provenance,created_at,original_filename) "
+                    "VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        artifact_id,
+                        run_id,
+                        artifact_type,
+                        storage_key,
+                        len(data),
+                        hashlib.sha256(data).hexdigest(),
+                        provenance,
+                        now,
+                        display_name,
+                    ),
+                )
+            self.record_event(
+                connection,
+                run_id,
+                "run.image_attached",
+                {"artifact_id": staged[0][0], "media_type": media_type},
+            )
+        except BaseException:
+            for path in paths:
+                path.unlink(missing_ok=True)
+            raise
+        return staged[0][0]
+
     def document_attachment(self, run_id: str) -> tuple[bytes, str, str | None] | None:
         """Read and integrity-check the single managed document input for a run."""
         with self._connection() as connection:

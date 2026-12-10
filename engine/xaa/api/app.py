@@ -2440,7 +2440,12 @@ def create_app(
     )
     email_store = EmailStore(run_store)
     email_service = (
-        EmailService(run_store, credential_store, supervisor.submit)
+        EmailService(
+            run_store,
+            credential_store,
+            supervisor.submit,
+            model_catalog=provider.models,
+        )
         if credential_store is not None
         else None
     )

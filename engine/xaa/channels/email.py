@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import imaplib
 import json
 import logging
@@ -10,7 +11,7 @@ import re
 import smtplib
 import sqlite3
 import ssl
-from collections.abc import Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass
 from email.message import EmailMessage, Message
 from email.parser import BytesParser
@@ -30,6 +31,8 @@ logger = logging.getLogger(__name__)
 MAX_EMAIL_BODY = 32_000
 MAX_EMAIL_BYTES = 6 * 1024 * 1024
 MAX_EMAIL_ATTACHMENT_BYTES = 4 * 1024 * 1024
+MAX_EMAIL_IMAGE_BYTES = 3 * 1024 * 1024
+IMAGE_MEDIA_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
 DOCUMENT_MEDIA_TYPES = {
     "application/pdf",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -322,6 +325,79 @@ def _document_attachment(
     return supported[0] if len(supported) == 1 else None
 
 
+def _has_document_attachment(message: Message[Any, Any]) -> bool:
+    """Whether the message contains any named supported document attachment candidate."""
+    if not message.is_multipart():
+        return False
+    payload = message.get_payload()
+    if not isinstance(payload, list):
+        return False
+    for item in cast(list[object], payload):
+        if not isinstance(item, Message) or item.get_content_type() == "message/rfc822":
+            continue
+        if item.is_multipart():
+            if _has_document_attachment(cast("Message[Any, Any]", item)):
+                return True
+            continue
+        if item.get_content_type().lower() in DOCUMENT_MEDIA_TYPES and (
+            item.get_content_disposition() == "attachment" or item.get_filename()
+        ):
+            return True
+    return False
+
+
+def _image_attachment(message: Message[Any, Any]) -> tuple[bytes, str, str] | None:
+    """Return one bounded image attachment; multiple images fail closed."""
+    if not message.is_multipart():
+        return None
+    supported: list[tuple[bytes, str, str]] = []
+    payload = message.get_payload()
+    if not isinstance(payload, list):
+        return None
+    for item in cast(list[object], payload):
+        if not isinstance(item, Message):
+            continue
+        if item.get_content_type() == "message/rfc822":
+            continue
+        if item.is_multipart():
+            nested = _image_attachment(cast("Message[Any, Any]", item))
+            if nested is not None:
+                supported.append(nested)
+            continue
+        filename = item.get_filename()
+        disposition = item.get_content_disposition()
+        if disposition not in {"attachment", "inline"} and not filename:
+            continue
+        media_type = item.get_content_type().lower()
+        if media_type not in IMAGE_MEDIA_TYPES:
+            continue
+        data = item.get_payload(decode=True)
+        if not isinstance(data, bytes) or not data or len(data) > MAX_EMAIL_IMAGE_BYTES:
+            continue
+        supported.append((data, media_type, safe_upload_filename(filename, media_type)))
+        if len(supported) > 1:
+            return None
+    return supported[0] if len(supported) == 1 else None
+
+
+def _image_data(
+    message: Message[Any, Any],
+) -> tuple[bytes, str, bytes | None, str | None, str] | None:
+    """Safely decode an attached image and normalize first-frame GIF/WebP input."""
+    attachment = _image_attachment(message)
+    if attachment is None:
+        return None
+    content, media_type, filename = attachment
+    data_url = f"data:{media_type};base64," + base64.b64encode(content).decode("ascii")
+    from xaa.runtime.image_input import decode_run_image_data_url
+
+    try:
+        normalized, normalized_type, original, original_type = decode_run_image_data_url(data_url)
+        return normalized, normalized_type, original, original_type, filename
+    except ValueError:
+        return None
+
+
 class EmailStore:
     def __init__(self, runs: RunStore) -> None:
         self.runs = runs
@@ -486,7 +562,14 @@ class EmailStore:
         return True
 
     def accept_message(
-        self, mailbox_id: str, uid_validity: str, uid: str, raw: bytes, model: str | None
+        self,
+        mailbox_id: str,
+        uid_validity: str,
+        uid: str,
+        raw: bytes,
+        model: str | None,
+        *,
+        vision_supported: bool = False,
     ) -> str | None:
         if len(raw) > MAX_EMAIL_BYTES:
             return None
@@ -537,6 +620,14 @@ class EmailStore:
                 return None
             attachment = _document_attachment(message)
             extracted_document_text = attachment[3] if attachment else None
+            has_document_candidate = _has_document_attachment(message)
+            image = _image_data(message) if not has_document_candidate else None
+            if image is not None and not vision_supported:
+                connection.execute(
+                    "UPDATE email_messages SET state='ignored' WHERE mailbox_id=? AND uid_validity=? AND uid=?",
+                    (mailbox_id, uid_validity, uid),
+                )
+                return None
             session = connection.execute(
                 "SELECT s.id FROM channel_bindings b JOIN sessions s ON s.id=b.session_id WHERE b.channel='email' AND b.account_id=? AND b.external_identity=? AND b.authorized=1",
                 (mailbox_id, sender),
@@ -601,6 +692,16 @@ class EmailStore:
                     attachment[1],
                     extracted_document_text,
                     attachment[2],
+                )
+            elif image is not None:
+                self.runs.insert_image_artifacts(
+                    connection,
+                    run_id,
+                    image[0],
+                    image[1],
+                    image[4],
+                    original_content=image[2],
+                    original_media_type=image[3],
                 )
             return run_id
 
@@ -860,6 +961,7 @@ class EmailService:
         imap_factory: Callable[..., Any] = imaplib.IMAP4_SSL,
         smtp_factory: Callable[..., Any] = smtplib.SMTP,
         smtps_factory: Callable[..., Any] = smtplib.SMTP_SSL,
+        model_catalog: Callable[[], Awaitable[list[Any]]] | None = None,
     ) -> None:
         self.runs, self.store, self.credentials, self.submit = (
             runs,
@@ -872,6 +974,7 @@ class EmailService:
             smtp_factory,
             smtps_factory,
         )
+        self.model_catalog = model_catalog
         self.task: asyncio.Task[None] | None = None
         self._schedule_recovery_complete = False
 
@@ -938,7 +1041,27 @@ class EmailService:
             if raw is None:
                 self.store.record_oversized_message(mailbox_id, validity, uid)
             else:
-                run_id = self.store.accept_message(mailbox_id, validity, uid, raw, model)
+                vision_supported = False
+                if model is not None and self.model_catalog is not None:
+                    parsed_message = cast(Message, BytesParser(policy=default).parsebytes(raw))
+                    if _image_attachment(parsed_message) is not None:
+                        try:
+                            models = await self.model_catalog()
+                            vision_supported = any(
+                                getattr(item, "id", None) == model
+                                and getattr(getattr(item, "capabilities", None), "vision", False)
+                                for item in models
+                            )
+                        except (RuntimeError, ValueError, OSError):
+                            vision_supported = False
+                run_id = self.store.accept_message(
+                    mailbox_id,
+                    validity,
+                    uid,
+                    raw,
+                    model,
+                    vision_supported=vision_supported,
+                )
                 if run_id:
                     self.submit(run_id)
             self.store.advance_cursor(mailbox_id, validity, uid)
