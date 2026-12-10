@@ -1,7 +1,7 @@
 import {ResourceLimits, parseLimits, type LimitInputs} from './ResourceLimits.tsx';
 import { lazy, Suspense, useState, useRef, useEffect, useLayoutEffect, useCallback, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { createRoot } from 'react-dom/client';
-import { EngineClient, EngineRequestError, type PendingRunApproval, type PendingRunClarification, type Run, type RunEvent, type Artifact, type Plan, type ChatSession, type SessionProtocolMessage, type CreateRun } from './api/client.ts';
+import { EngineClient, EngineRequestError, type PendingRunApproval, type PendingRunClarification, type Run, type RunEvent, type Artifact, type Plan, type ChatSession, type SessionHistoryMessage, type SessionProtocolMessage, type CreateRun } from './api/client.ts';
 import './style.css';
 import { invoke } from '@tauri-apps/api/core';
 import { open, save } from '@tauri-apps/plugin-dialog';
@@ -100,6 +100,15 @@ function conversationObjective(previous:ChatSession['messages'],current:string):
     if(turns.length>=2)turns.splice(0,2);else turns.length=0;
   }
   return prefix+JSON.stringify(turns)+suffix+current;
+}
+
+function mergeSessionProtocolHistory(current:Record<string,SessionProtocolMessage[]>,messages:readonly SessionHistoryMessage[]):Record<string,SessionProtocolMessage[]> {
+  const next={...current};
+  for(const message of messages){
+    if(typeof message.run_id!=='string'||!Array.isArray(message.protocol_messages))continue;
+    next[message.run_id]=[...(next[message.run_id]??[]),...message.protocol_messages].slice(-256);
+  }
+  return next;
 }
 
 function App() {
@@ -230,13 +239,7 @@ function App() {
     setChatProtocolHistoryLoading(true);
     void client.chatSessionHistory(chatSessionId,100,0).then(page=>{
       if(cancelled)return;
-      const byRun:Record<string,SessionProtocolMessage[]>={};
-      for(const message of page.data){
-        if(typeof message.run_id!=='string'||!Array.isArray(message.protocol_messages))continue;
-        const existing=byRun[message.run_id]??[];
-        byRun[message.run_id]=[...existing,...message.protocol_messages].slice(-256);
-      }
-      setChatProtocolByRun(byRun);
+      setChatProtocolByRun(mergeSessionProtocolHistory({},page.data));
       setChatProtocolHistoryLoading(false);
     }).catch(()=>{if(!cancelled){setChatProtocolByRun({});setChatProtocolHistoryError('Saved tool history could not be loaded. Try again.');setChatProtocolHistoryLoading(false);}});
     return()=>{cancelled=true;};
@@ -535,6 +538,7 @@ function App() {
       const page=await client.chatSessionHistory(sessionId,13,chatSession.messages.length);
       const hasMore=page.data.length>12;
       const earlier=hasMore?page.data.slice(-12):page.data;
+      setChatProtocolByRun(current=>mergeSessionProtocolHistory(current,page.data));
       setChatSession(current=>current?.session_id!==sessionId?current:{
         ...current,
         messages:[...earlier,...current.messages],

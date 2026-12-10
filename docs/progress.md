@@ -1,3 +1,7 @@
+## Preserve tool history when loading older compacted conversation pages (2026-12-10)
+
+Loading an older shared-conversation page now merges its saved protocol messages into the desktop's per-run tool-history cache, so compacted assistant replies retain their recorded call and result details. The regression loads an archived assistant turn, expands its saved tool history, opens the result preview, and confirms the original message remains display-only. The focused Windows browser test passes (**1 test, 27.0 seconds**); `npm run build:desktop` passes, including TypeScript typecheck and production Vite build. Full hosted acceptance has not yet run for this slice. Overall progress remains approximately **74%**.
+
 ## Record the latest two-second microphone retry (2026-12-10)
 
 At the user's request, one additional two-second local recognition attempt ran with the installed Windows `en-US` recognizer and the agreed phrase “Hello XAA.” It returned no transcript. This short retry did not collect input-level diagnostics, so it cannot distinguish silence from speech that the recognizer missed. No audio was retained, and no network request or model inference occurred. Physical speech capture remains unverified; no further microphone capture is planned before the final voice gate. Evidence: [report](../.acceptance/windows-mic-2s-retest-2026-12-10/report.json).

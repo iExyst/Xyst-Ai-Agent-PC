@@ -1,3 +1,7 @@
+## Preserve saved tool history in older desktop conversation pages (2026-12-10)
+
+When the desktop fetches an earlier compacted page from the local session-history extension, it now merges that page's protocol rows into the display-only per-run history cache. The browser regression confirms the archived call name and explicitly expanded untrusted result are available after loading older messages. The focused browser test passes (**1 test, 27.0 seconds**) and the desktop typecheck/production build pass. This closes the older-page display gap for the bounded local session history path; it does not change the existing partial status for broader Hermes profiles, channels, or native message projection. Full hosted acceptance is pending.
+
 ## Record the latest two-second microphone retry (2026-12-10)
 
 At the user's request, one additional two-second local recognition attempt ran with the installed Windows `en-US` recognizer and the agreed phrase “Hello XAA.” It returned no transcript. This short retry did not collect input-level diagnostics, so it cannot distinguish silence from speech that the recognizer missed. No audio was retained, and no network or model inference occurred. Physical speech capture remains unverified; voice/microphone parity remains partial. No further microphone capture is planned before the final voice gate. Evidence: [report](../../.acceptance/windows-mic-2s-retest-2026-12-10/report.json).

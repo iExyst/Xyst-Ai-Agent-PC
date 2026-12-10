@@ -82,7 +82,12 @@ test('desktop resumes a terminal chat session through coordinator runs and saves
       resetChildId='terminal-chat-reset';
       return route.fulfill({status:201,json:{object:'hermes.session',session:{session_id:resetChildId},replayed:false},headers});
     }
-    if(path==='/api/sessions/terminal-chat/messages'){if(failProtocolHistory)return route.fulfill({status:503,json:{detail:'fixture unavailable'},headers});return route.fulfill({json:{object:'list',session_id:'terminal-chat',data:[{id:1,session_id:'terminal-chat',role:'user',content:'Old compacted question',run_id:'terminal-run-old',timestamp:stamp,attachments:[],compacted:true},{id:2,session_id:'terminal-chat',role:'assistant',content:'Earlier reply',run_id:'terminal-run-1',timestamp:stamp,attachments:[],protocol_messages:[{role:'assistant',tool_calls:[{id:'call-fixture',type:'function',function:{name:'workspace.list',arguments:'{"path":"."}'}}]},{role:'tool',tool_call_id:'call-fixture',content:'{"files":["readme.txt"]}'}]}],pagination:{limit:100,offset:0,order:'latest',returned:2}},headers});}
+    if(path==='/api/sessions/terminal-chat/messages'){
+      if(failProtocolHistory)return route.fulfill({status:503,json:{detail:'fixture unavailable'},headers});
+      const offset=Number(url.searchParams.get('offset')??0);
+      if(offset>0)return route.fulfill({json:{object:'list',session_id:'terminal-chat',data:[{id:1,session_id:'terminal-chat',role:'user',content:'Old compacted question',run_id:'terminal-run-old',timestamp:stamp,attachments:[],compacted:true},{id:3,session_id:'terminal-chat',role:'assistant',content:'Old compacted reply',run_id:'terminal-run-older',timestamp:stamp,attachments:[],compacted:true,protocol_messages:[{role:'assistant',tool_calls:[{id:'call-archive',type:'function',function:{name:'workspace.read_file',arguments:'{"path":"notes.txt"}'}}]},{role:'tool',tool_call_id:'call-archive',content:'Archived reference only.'}]}],pagination:{limit:13,offset,order:'latest',returned:2}},headers});
+      return route.fulfill({json:{object:'list',session_id:'terminal-chat',data:[{id:1,session_id:'terminal-chat',role:'user',content:'Old compacted question',run_id:'terminal-run-old',timestamp:stamp,attachments:[],compacted:true},{id:2,session_id:'terminal-chat',role:'assistant',content:'Earlier reply',run_id:'terminal-run-1',timestamp:stamp,attachments:[],protocol_messages:[{role:'assistant',tool_calls:[{id:'call-fixture',type:'function',function:{name:'workspace.list',arguments:'{"path":"."}'}}]},{role:'tool',tool_call_id:'call-fixture',content:'{"files":["readme.txt"]}'}]}],pagination:{limit:100,offset,order:'latest',returned:2}},headers});
+    }
     if(path==='/artifacts/terminal-image'||path==='/artifacts/chat-image')return route.fulfill({status:200,headers:{...headers,'content-type':'image/png'},body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/hQAAAABJRU5ErkJggg==','base64')});
     if(path==='/artifacts/chat-document')return route.fulfill({status:200,headers:{...headers,'content-type':'application/pdf'},body:Buffer.from('%PDF-1.4 fixture')});
     if(path==='/artifacts/chat-csv')return route.fulfill({status:200,headers:{...headers,'content-type':'text/csv'},body:Buffer.from('name,quantity\nbolts,4\n')});
@@ -144,6 +149,14 @@ test('desktop resumes a terminal chat session through coordinator runs and saves
   await expect(page.getByRole('list',{name:'Conversation messages'}).getByText('X.A.A. · COMPACTED')).toBeVisible();
   await page.getByRole('button',{name:'Load earlier compacted messages'}).click();
   await expect(page.getByRole('list',{name:'Conversation messages'}).getByText('Old compacted question',{exact:true})).toBeVisible();
+  await expect(page.getByRole('list',{name:'Conversation messages'}).getByText('Old compacted reply',{exact:true})).toBeVisible();
+  const oldCompactedMessage=page.getByRole('list',{name:'Conversation messages'}).locator('li').filter({has:page.getByText('Old compacted reply',{exact:true})});
+  const olderToolHistory=oldCompactedMessage.getByText('Saved tool history (1 calls, 1 results)',{exact:true});
+  await expect(olderToolHistory).toBeVisible();
+  await olderToolHistory.click();
+  await expect(oldCompactedMessage.getByText('workspace.read_file',{exact:true})).toBeVisible();
+  await oldCompactedMessage.getByText('View result',{exact:true}).click();
+  await expect(oldCompactedMessage.getByText('Archived reference only.',{exact:true})).toBeVisible();
   await expect(page.getByRole('button',{name:'Load earlier compacted messages'})).toHaveCount(0);
   await page.getByRole('button',{name:'New conversation',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Continue the conversation'})).toBeVisible();
