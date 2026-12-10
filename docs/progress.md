@@ -1,3 +1,7 @@
+## Repeat the authorized two-second physical microphone check (2026-12-10)
+
+The native desktop enumerated and selected the physical input, captured a live track for 2,000 ms, and stopped it cleanly. All 34 sampled windows had zero RMS, so X.A.A. rejected silence and created no WAV. No audio was retained or sent to transcription/model inference. Speech capture remains unverified; overall progress remains approximately **74%**. Evidence: [report](../.acceptance/physical-microphone-a7734019-4e10-41d3-a20c-b57b3bbfd9d7/report.json).
+
 ## Filter IRC bot echoes by authenticated account (2026-12-10)
 
 IRC parsing now drops messages carrying the configured bot's own authenticated SASL account tag, even when a server rewrites the bot nickname. The regression allowlists the bot account deliberately and confirms the rewritten-nickname echo still cannot start a run. All **16 IRC tests**, Ruff, Pyright, and the channel inventory audit pass locally. Exact-head Windows source workflow [48591464889](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/48591464889) passed on `03dd07e612a090206d14f4bb5da3fda6b23b5e1c` after rerunning a transient Telegram WAV fixture assertion: **2,256 passed, 51 skipped in 910.07 seconds**. The retry also passed synthetic WAV/Ogg recognition without physical microphone input or model inference. The all-platform package gate is being rerun on this head; `CHANNEL-IRC` remains partial because live-network behavior and other IRCv3 features are still unverified. Overall progress remains approximately **74%**.
