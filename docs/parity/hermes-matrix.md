@@ -1,6 +1,6 @@
 ## IRC messaging channel implementation (2026-12-10)
 
-X.A.A. implements a bounded local IRC slice with TLS certificate validation, SASL PLAIN, server-authenticated account tags and allowlisting, stable message-ID deduplication, isolated account/channel sessions, Observe-mode runs, safe reply splitting, and no automatic replay after ambiguous delivery. Local TLS/SASL fixture coverage and the desktop configuration flow are verified. `CHANNEL-IRC` remains `implemented_partial`: no live network interoperability or broad IRCv3 feature parity has been verified.
+X.A.A. implements a bounded local IRC slice with TLS certificate validation, SASL PLAIN, server-authenticated account tags and allowlisting, stable message-ID deduplication, isolated account/channel sessions, Observe-mode runs, safe reply splitting, and no automatic replay after ambiguous delivery. A process-restart regression confirms abandoned sends become unknown while inbound IDs remain deduplicated. Local TLS/SASL fixture coverage and the desktop configuration flow are verified. `CHANNEL-IRC` remains `implemented_partial`: no live network interoperability or broad IRCv3 feature parity has been verified.
 
 ## Correct the local API session-chat and model-lock scope (2026-12-10)
 

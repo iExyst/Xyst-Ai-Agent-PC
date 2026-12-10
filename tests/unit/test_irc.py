@@ -194,6 +194,43 @@ def test_irc_uncertain_reply_is_not_retried_after_connection_loss(
     assert tuple(assistant) == ("assistant", "Saved IRC reply.")
 
 
+def test_irc_process_restart_marks_an_inflight_reply_unknown_and_preserves_dedup(
+    workspace_tmp_path: Path,
+) -> None:
+    database = workspace_tmp_path / "irc-process-restart.sqlite3"
+    runs = RunStore(database)
+    store = IrcStore(runs)
+    config = _config()
+    message = IrcMessage("id-process-restart", "alice", "Alice", "#xaa", "hello")
+    run_id = store.accept_message(config, message, "fixture/model")
+    assert run_id is not None
+    with runs.connection() as connection:
+        connection.execute(
+            "UPDATE runs SET state='completed',updated_at=? WHERE id=?", (utc_now(), run_id)
+        )
+        runs.record_event(
+            connection,
+            run_id,
+            "model.message",
+            {"message": {"role": "assistant", "content": "Reply interrupted by process death."}},
+        )
+
+    account_id = store.account_id(config)
+    assert store.claim_delivery(account_id) == {
+        "message_id": "id-process-restart",
+        "target": "#xaa",
+        "body": "Reply interrupted by process death.",
+    }
+
+    restarted_store = IrcStore(RunStore(database))
+    assert restarted_store.reconcile_abandoned_sends(account_id) == 1
+    assert restarted_store.delivery_status(account_id) == {"unknown": 1}
+    assert restarted_store.accept_message(config, message, "fixture/model") is None
+    assert restarted_store.claim_delivery(account_id) is None
+    with runs.connection() as connection:
+        assert connection.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 1
+
+
 @pytest.mark.asyncio
 async def test_irc_tls_sasl_account_tag_inbound_and_reconnect_boundary(
     workspace_tmp_path: Path,
