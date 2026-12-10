@@ -34,6 +34,18 @@ XAA_CHANNEL_SLICES: dict[str, XaaChannelSlice] = {
         "status": "implemented_partial",
         "scope": "Allowlisted plain-text and bounded HTML-to-text ingress, plus one supported PDF/DOCX/XLSX/UTF-8 text/Markdown/CSV document up to 4 MiB or one validated PNG/JPEG/GIF/WebP image up to 3 MiB. Images are retained as untrusted managed artifacts and included only when the selected LM Studio model advertises vision; a valid image-bearing message is rejected before run creation if vision is unavailable. GIF/WebP are normalized to their first frame while preserving the source. A supported document takes precedence when both media kinds are present; multiple images and unsupported, invalid, or oversized attachments are ignored. HTML is never rendered. Threaded text replies and durable ambiguous-send reconciliation remain implemented. Polling uses UIDVALIDITY-scoped cursors; transient FETCH gaps stop processing before later UIDs so the failed message is retried, while oversized UIDs receive a durable rejected record before the cursor advances. Live mailbox interoperability and broader email parity remain open.",
     },
+    "line": {
+        "module": "LINE signature-verified text ingress and authenticated channel settings",
+        "modules": [
+            "engine/xaa/channels/line.py",
+            "engine/xaa/api/app.py",
+            "engine/xaa/api/contracts.py",
+            "apps/desktop/src/ChannelsPanel.tsx",
+            "apps/desktop/src/api/client.ts",
+        ],
+        "status": "implemented_partial",
+        "scope": "The owner stores the LINE channel secret and explicit user-ID allowlist in Windows Credential Manager. The webhook verifies X-Line-Signature over the exact bounded request body, accepts at most 100 events and 5,000 characters per text, and starts idempotent LM Studio-only Observe-mode runs for allowlisted private-user messages. Group/room events, media, postbacks, reply-token sends and push are not implemented. A public HTTPS reverse proxy is required to reach the loopback API; no live LINE account or reverse proxy has been tested.",
+    },
     "irc": {
         "module": "TLS/SASL IRC text client and durable run/reply channel",
         "modules": [

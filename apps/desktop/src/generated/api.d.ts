@@ -1105,6 +1105,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/channels/line": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Line Channel Status */
+        get: operations["line_channel_status_channels_line_get"];
+        /** Configure Line Channel */
+        put: operations["configure_line_channel_channels_line_put"];
+        post?: never;
+        /** Clear Line Channel */
+        delete: operations["clear_line_channel_channels_line_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/channels/ntfy": {
         parameters: {
             query?: never;
@@ -3983,6 +4002,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/webhooks/line": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Receive Line Webhook */
+        post: operations["receive_line_webhook_webhooks_line_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/webhooks/routes/{route_id}": {
         parameters: {
             query?: never;
@@ -5904,6 +5940,37 @@ export interface components {
         LMStudioSelectionRequest: {
             /** Model */
             model?: string | null;
+        };
+        /** LineChannelConfig */
+        LineChannelConfig: {
+            /** Allowed User Ids */
+            allowed_user_ids: string[];
+            /**
+             * Channel Secret
+             * Format: password
+             */
+            channel_secret: string;
+        };
+        /** LineChannelStatus */
+        LineChannelStatus: {
+            /** Allowed User Count */
+            allowed_user_count: number;
+            /** Configured */
+            configured: boolean;
+            /**
+             * Webhook Path
+             * @default /webhooks/line
+             */
+            webhook_path: string;
+        };
+        /** LineWebhookReceipt */
+        LineWebhookReceipt: {
+            /** Accepted Events */
+            accepted_events: number;
+            /** Ignored Events */
+            ignored_events: number;
+            /** Runs */
+            runs: components["schemas"]["WebhookReceipt"][];
         };
         /** LockedPythonWheel */
         LockedPythonWheel: {
@@ -10884,6 +10951,79 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    line_channel_status_channels_line_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LineChannelStatus"];
+                };
+            };
+        };
+    };
+    configure_line_channel_channels_line_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LineChannelConfig"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LineChannelStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_line_channel_channels_line_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LineChannelStatus"];
                 };
             };
         };
@@ -17512,6 +17652,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WebhookReceipt"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    receive_line_webhook_webhooks_line_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Line-Signature"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LineWebhookReceipt"];
                 };
             };
             /** @description Validation Error */

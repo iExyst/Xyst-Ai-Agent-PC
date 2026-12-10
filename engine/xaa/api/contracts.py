@@ -1,5 +1,6 @@
 """Public API records, excluding internal worker authority."""
 
+import re
 from datetime import datetime
 from typing import Any, Literal
 
@@ -202,6 +203,30 @@ class WebhookChannelStatus(BaseModel):
     configured: bool
 
 
+class LineChannelStatus(BaseModel):
+    configured: bool
+    allowed_user_count: int = Field(ge=0, le=100)
+    webhook_path: str = "/webhooks/line"
+
+
+class LineChannelConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    channel_secret: SecretStr = Field(min_length=32, max_length=256)
+    allowed_user_ids: list[str] = Field(min_length=1, max_length=100)
+
+    @field_validator("allowed_user_ids")
+    @classmethod
+    def validate_line_users(cls, values: list[str]) -> list[str]:
+        if any(re.fullmatch(r"U[0-9a-f]{32}", value) is None for value in values):
+            raise ValueError(
+                "LINE allowlist entries must be 33-character user IDs beginning with U."
+            )
+        if len(set(values)) != len(values):
+            raise ValueError("LINE allowlist cannot contain duplicate user IDs.")
+        return values
+
+
 class WebhookCredentialRecord(BaseModel):
     configured: bool
     secret: str = Field(min_length=32, max_length=128)
@@ -364,6 +389,12 @@ class A2AOutboundTaskRecord(BaseModel):
 class WebhookReceipt(BaseModel):
     run_id: str
     state: RunState
+
+
+class LineWebhookReceipt(BaseModel):
+    accepted_events: int = Field(ge=0, le=100)
+    ignored_events: int = Field(ge=0, le=100)
+    runs: list[WebhookReceipt] = Field(max_length=100)
 
 
 class A2AListenerSettings(BaseModel):

@@ -8,6 +8,8 @@ This is source-declaration and selected-path evidence. A declared method may del
 
 ## Shared acceptance gates
 
+Current LINE implementation slice: `engine/xaa/channels/line.py` verifies signed, bounded text webhook requests and starts Observe-mode runs only for explicitly allowlisted private-user IDs. The secret is stored in Windows Credential Manager; group/room routing, media, postbacks, LINE replies, and live HTTPS ingress remain open. See [LINE setup and scope](../channels/line.md).
+
 | ID | Observable X.A.A. requirement | Evidence needed before a claim |
 |---|---|---|
 | CHANNEL-COMMON-1 | Validate the actual transport/application/account and authorize the inbound actor or explicitly configured shared-channel trust boundary. Display names, message titles and payload text cannot grant access. | Real authorized input, forged identity/signature/token cases, unauthorized sender rejection and declared shared-topic behavior. |
@@ -36,7 +38,7 @@ All rows also require the eight shared gates. Configuration names and secret cla
 | CHANNEL-FEISHU | Lark/Feishu WebSocket or HTTP callback | Exercise each claimed transport, authenticated callbacks, DM/group mention gates, sender allowlist, threads and each claimed media type. |
 | CHANNEL-GOOGLE_CHAT | Authenticated HTTP or Pub/Sub pull, Chat REST outbound | Verify callback audience/account, space/thread identity, Pub/Sub acknowledgement/replay and one scoped reply. |
 | CHANNEL-IRC | asyncio IRC with verified TLS, SASL PLAIN, and IRCv3 account/message tags | Require trusted server certificates and SASL-authenticated account tags; allowlist accounts, isolate channel and DM sessions, deduplicate stable `msgid`, enforce the 512-byte line limit, and reconnect without replaying ambiguous replies. A nickname alone never authorizes an account. |
-| CHANNEL-LINE | Signed webhook, single-use reply token and push fallback | Reject forged signatures/replayed event IDs; handle expired/used reply tokens without duplicate sends or unauthorized billable push. |
+| CHANNEL-LINE | Signed webhook, single-use reply token and push fallback | Reject forged signatures/replayed event IDs; handle expired/used reply tokens without duplicate sends or unauthorized billable push. The current X.A.A. slice covers allowlisted private-user text ingress only; group/room routing, media, postbacks, and replies remain open. |
 | CHANNEL-MATRIX | mautrix homeserver client, optional E2EE | Verify account/room/device boundaries, event replay and thread routing. Encrypted-room claims require actual key/device/E2EE tests. |
 | CHANNEL-MATTERMOST | REST v4 and WebSocket | Verify server/account/team/channel/thread identity, token scope, reconnect replay and bounded media delivery. |
 | CHANNEL-NTFY | HTTP streaming subscription and POST publish | The source uses a topic identity, not an authenticated individual publisher; titles are untrusted. Verify protected-topic access and explicit shared-topic trust rather than pretending to identify a person. |

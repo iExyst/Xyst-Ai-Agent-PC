@@ -35,6 +35,7 @@ export type EmailChannelStatus = components['schemas']['EmailCredentialStatus'];
 export type NtfyChannelStatus = components['schemas']['NtfyCredentialStatus'];
 export type IrcChannelStatus = components['schemas']['IrcCredentialStatus'];
 export type WebhookChannelStatus = components['schemas']['WebhookChannelStatus'];
+export type LineChannelStatus = components['schemas']['LineChannelStatus'];
 export type WebhookCredential = components['schemas']['WebhookCredentialRecord'];
 export type WebhookRoute = components['schemas']['WebhookRouteRecord'];
 export type WebhookRouteCredential = components['schemas']['WebhookRouteCredentialRecord'];
@@ -518,6 +519,16 @@ export class EngineClient {
   emailStatus(): Promise<EmailChannelStatus> { return this.#request('/channels/email'); }
 
   webhookStatus(): Promise<WebhookChannelStatus> { return this.#request('/channels/webhook'); }
+
+  lineStatus(): Promise<LineChannelStatus> { return this.#request('/channels/line'); }
+
+  setLineChannel(input:components['schemas']['LineChannelConfig']): Promise<LineChannelStatus> {
+    return this.#request('/channels/line',{method:'PUT',body:JSON.stringify(input)});
+  }
+
+  clearLineChannel(): Promise<LineChannelStatus> {
+    return this.#request('/channels/line',{method:'DELETE'});
+  }
 
   webhookRoutes(): Promise<WebhookRoute[]> { return this.#request('/channels/webhook/routes'); }
 

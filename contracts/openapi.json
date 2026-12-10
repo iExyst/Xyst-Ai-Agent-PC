@@ -5659,6 +5659,90 @@
         "title": "LMStudioSelectionRequest",
         "type": "object"
       },
+      "LineChannelConfig": {
+        "additionalProperties": false,
+        "properties": {
+          "allowed_user_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Allowed User Ids",
+            "type": "array"
+          },
+          "channel_secret": {
+            "format": "password",
+            "maxLength": 256,
+            "minLength": 32,
+            "title": "Channel Secret",
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "channel_secret",
+          "allowed_user_ids"
+        ],
+        "title": "LineChannelConfig",
+        "type": "object"
+      },
+      "LineChannelStatus": {
+        "properties": {
+          "allowed_user_count": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Allowed User Count",
+            "type": "integer"
+          },
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "webhook_path": {
+            "default": "/webhooks/line",
+            "title": "Webhook Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "configured",
+          "allowed_user_count"
+        ],
+        "title": "LineChannelStatus",
+        "type": "object"
+      },
+      "LineWebhookReceipt": {
+        "properties": {
+          "accepted_events": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Accepted Events",
+            "type": "integer"
+          },
+          "ignored_events": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Ignored Events",
+            "type": "integer"
+          },
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/WebhookReceipt"
+            },
+            "maxItems": 100,
+            "title": "Runs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "accepted_events",
+          "ignored_events",
+          "runs"
+        ],
+        "title": "LineWebhookReceipt",
+        "type": "object"
+      },
       "LockedPythonWheel": {
         "additionalProperties": false,
         "properties": {
@@ -17134,6 +17218,91 @@
         "summary": "Reconcile Irc Delivery"
       }
     },
+    "/channels/line": {
+      "delete": {
+        "operationId": "clear_line_channel_channels_line_delete",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LineChannelStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Clear Line Channel"
+      },
+      "get": {
+        "operationId": "line_channel_status_channels_line_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LineChannelStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Line Channel Status"
+      },
+      "put": {
+        "operationId": "configure_line_channel_channels_line_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LineChannelConfig"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LineChannelStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Configure Line Channel"
+      }
+    },
     "/channels/ntfy": {
       "get": {
         "operationId": "ntfy_status_channels_ntfy_get",
@@ -27806,6 +27975,52 @@
           }
         },
         "summary": "Receive Webhook"
+      }
+    },
+    "/webhooks/line": {
+      "post": {
+        "operationId": "receive_line_webhook_webhooks_line_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Line-Signature",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Line-Signature"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LineWebhookReceipt"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Receive Line Webhook"
       }
     },
     "/webhooks/routes/{route_id}": {

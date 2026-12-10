@@ -1,0 +1,15 @@
+# LINE text ingress
+
+X.A.A. accepts bounded LINE Messaging API text events from explicitly allowlisted private users. Each accepted event becomes an idempotent Observe-mode run routed only through the selected LM Studio model. The event text is untrusted input; the run receives no workspace, saved memory, or tool grants. X.A.A. does not send replies to LINE in this slice.
+
+## Configure
+
+1. In the LINE Developers Console, open the Messaging API channel and copy its channel secret.
+2. Obtain the exact LINE user IDs that you intend to authorize from a trusted source. IDs must begin with `U` and contain 32 lowercase hexadecimal characters. X.A.A. ignores unallowlisted users and does not log their message bodies or expose them through the owner API.
+3. In X.A.A., open **Integrations → Messaging channels → LINE**. Enter the channel secret and comma-separated authorized user IDs, then save. The secret and allowlist are stored together in Windows Credential Manager; the API returns only the allowlist count.
+4. Configure the LINE webhook URL to reach `POST /webhooks/line` through an owner-managed public HTTPS reverse proxy. Limit that proxy route to this single path and forward to the X.A.A. loopback API; do not expose the owner API. X.A.A. does not provide a public relay or tunnel.
+5. Send a private text message from an allowlisted user. Confirm that a single Observe-mode run appears in X.A.A.
+
+The webhook verifies `X-Line-Signature` over the exact request bytes before parsing JSON. A request is capped at 1 MiB and 100 events; accepted text is capped at 5,000 characters. `webhookEventId` binds retries to the original run; reusing an ID with changed content returns a conflict. Invalid signatures are rejected. Group/room events, media, postbacks, reply-token delivery, push messages, and cross-channel identity linking are not supported yet.
+
+The local acceptance tests cover signature rejection, bounds, private-user filtering, event replay, changed-content conflict, no-memory/no-tool run scope, and the desktop settings flow. No live LINE account or public HTTPS reverse proxy has been tested.

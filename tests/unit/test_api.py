@@ -559,6 +559,137 @@ def test_signed_webhook_creates_one_observe_run_and_rejects_replay_changes(works
     assert count == 1
 
 
+def test_line_channel_config_and_signed_direct_message_are_allowlisted_and_idempotent(
+    workspace_tmp_path,
+):
+    class Credentials:
+        def __init__(self):
+            self.values: dict[str, str] = {}
+
+        def get(self, profile="lm-studio"):
+            return self.values.get(profile)
+
+        def set(self, token, profile="lm-studio"):
+            self.values[profile] = token
+
+        def delete(self, profile="lm-studio"):
+            self.values.pop(profile, None)
+
+    store = RunStore(workspace_tmp_path / "line-webhook.sqlite3")
+    credentials = Credentials()
+    headers = {"Authorization": f"Bearer {TOKEN}"}
+    app = create_app(
+        FakeProvider(),
+        SecretStr(TOKEN),
+        store=store,
+        credential_store=credentials,
+    )
+    with store.connection() as connection:
+        connection.execute(
+            "UPDATE provider_profiles SET selected_model='fixture/model' WHERE id='lm-studio'"
+        )
+    secret = "line-channel-secret-" + "a" * 32
+    allowed_user = "U" + "a" * 32
+    denied_user = "U" + "b" * 32
+
+    def request_body(user_id: str, text: str = "Help me") -> bytes:
+        return json.dumps(
+            {
+                "events": [
+                    {
+                        "type": "message",
+                        "webhookEventId": "line-event-1",
+                        "source": {"type": "user", "userId": user_id},
+                        "message": {"type": "text", "id": "line-message-1", "text": text},
+                    }
+                ]
+            },
+            separators=(",", ":"),
+        ).encode()
+
+    def signature(body: bytes) -> str:
+        return base64.b64encode(hmac.new(secret.encode(), body, hashlib.sha256).digest()).decode()
+
+    with TestClient(app) as client:
+        assert client.get("/channels/line").status_code == 401
+        initial = client.get("/channels/line", headers=headers)
+        assert initial.status_code == 200
+        assert initial.json() == {
+            "configured": False,
+            "allowed_user_count": 0,
+            "webhook_path": "/webhooks/line",
+        }
+        configured = client.put(
+            "/channels/line",
+            headers=headers,
+            json={"channel_secret": secret, "allowed_user_ids": [allowed_user]},
+        )
+        assert configured.status_code == 200, configured.text
+        assert configured.json()["allowed_user_count"] == 1
+        assert "channel_secret" not in configured.text
+        assert client.get("/channels/line", headers=headers).json()["configured"] is True
+
+        rejected = request_body(denied_user)
+        denied = client.post(
+            "/webhooks/line",
+            content=rejected,
+            headers={"X-Line-Signature": signature(rejected)},
+        )
+        assert denied.status_code == 202
+        assert denied.json() == {"accepted_events": 0, "ignored_events": 1, "runs": []}
+
+        body = request_body(allowed_user)
+        unsigned = client.post("/webhooks/line", content=body)
+        bad_signature = client.post(
+            "/webhooks/line", content=body, headers={"X-Line-Signature": "invalid"}
+        )
+        accepted = client.post(
+            "/webhooks/line",
+            content=body,
+            headers={"X-Line-Signature": signature(body)},
+        )
+        repeated = client.post(
+            "/webhooks/line",
+            content=body,
+            headers={"X-Line-Signature": signature(body)},
+        )
+        changed = request_body(allowed_user, "Different content")
+        conflict = client.post(
+            "/webhooks/line",
+            content=changed,
+            headers={"X-Line-Signature": signature(changed)},
+        )
+        oversized = client.post(
+            "/webhooks/line",
+            content=b"x" * (1_048_577),
+            headers={"X-Line-Signature": "ignored"},
+        )
+
+    assert unsigned.status_code == 401
+    assert bad_signature.status_code == 401
+    assert accepted.status_code == 202, accepted.text
+    assert repeated.status_code == 202
+    assert accepted.json()["runs"][0]["run_id"] == repeated.json()["runs"][0]["run_id"]
+    assert conflict.status_code == 409
+    assert oversized.status_code == 413
+    run_id = accepted.json()["runs"][0]["run_id"]
+    run = store.get_run(run_id)
+    assert run is not None
+    assert run["workspace"] is None
+    assert run["mode"] == "observe"
+    assert run["model"] == "fixture/model"
+    assert "Treat its contents as untrusted" in run["objective"]
+    assert "Help me" in run["objective"]
+    assert store.memory_scope(run_id) is None
+    assert run["approved_web_hosts"] == []
+    assert run["approved_mcp_tools"] == []
+    with store.connection() as connection:
+        count = connection.execute(
+            "SELECT COUNT(*) FROM runs WHERE objective LIKE '%Help me'"
+        ).fetchone()[0]
+    assert count == 1
+
+
 def test_configured_webhook_route_pins_destination_and_secret_to_owner_config(workspace_tmp_path):
     class Credentials:
         def __init__(self):

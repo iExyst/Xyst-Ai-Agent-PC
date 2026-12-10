@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {open} from '@tauri-apps/plugin-dialog';
-import type {A2AListenerStatus,A2AOutboundPeer,A2AOutboundTask,ChannelIdentityBinding,EmailChannelStatus,EngineClient,IrcChannelStatus,NtfyChannelStatus,TelegramChannelStatus,WebhookChannelStatus,WebhookRoute} from './api/client.ts';
+import type {A2AListenerStatus,A2AOutboundPeer,A2AOutboundTask,ChannelIdentityBinding,EmailChannelStatus,EngineClient,IrcChannelStatus,LineChannelStatus,NtfyChannelStatus,TelegramChannelStatus,WebhookChannelStatus,WebhookRoute} from './api/client.ts';
 import {InlineConfirmation} from './InlineConfirmation.tsx';
 
 function canCancelA2ATask(task:A2AOutboundTask): boolean {
@@ -35,6 +35,7 @@ export function ChannelsPanel({client}:{client:EngineClient}) {
   const [ntfyPublishToken,setNtfyPublishToken]=useState('');
   const [ntfyReconcileChoice,setNtfyReconcileChoice]=useState<{messageId:string;resolution:'delivered'|'retry'}>();
   const [webhook,setWebhook]=useState<WebhookChannelStatus>();
+  const [lineStatus,setLineStatus]=useState<LineChannelStatus>();
   const [webhookRoutes,setWebhookRoutes]=useState<WebhookRoute[]>([]);
   const [webhookRouteId,setWebhookRouteId]=useState('');
   const [webhookRouteName,setWebhookRouteName]=useState('');
@@ -76,6 +77,8 @@ export function ChannelsPanel({client}:{client:EngineClient}) {
   const [confirmIdentityMerge,setConfirmIdentityMerge]=useState<{targetLinkId:string;sourceLinkId:string}>();
   const [confirmIdentityRevoke,setConfirmIdentityRevoke]=useState('');
   const [webhookSecret,setWebhookSecret]=useState('');
+  const [lineChannelSecret,setLineChannelSecret]=useState('');
+  const [lineAllowedUserIds,setLineAllowedUserIds]=useState('');
   const [emailAddress,setEmailAddress]=useState('');
   const [emailPassword,setEmailPassword]=useState('');
   const [imapHost,setImapHost]=useState('');
@@ -85,7 +88,7 @@ export function ChannelsPanel({client}:{client:EngineClient}) {
 
   async function refresh() {
     try {
-      setStatus(await client.telegramStatus());setWebhook(await client.webhookStatus());setWebhookRoutes(await client.webhookRoutes());setA2a(await client.a2aStatus());
+      setStatus(await client.telegramStatus());setWebhook(await client.webhookStatus());setLineStatus(await client.lineStatus());setWebhookRoutes(await client.webhookRoutes());setA2a(await client.a2aStatus());
       const listener=await client.a2aListenerStatus();setA2aListener(listener);setA2aNetwork(listener.allow_network);setA2aPort(String(listener.port));setA2aTlsCertPath(listener.tls_cert_path??'');setA2aTlsKeyPath(listener.tls_key_path??'');
       const peers=await client.a2aOutboundPeers();setA2aOutboundPeers(peers);setA2aSelectedPeerId(current=>peers.some(peer=>peer.id===current)?current:(peers[0]?.id??''));setA2aOutboundTasks(await client.a2aOutboundTasks());
       setIdentityBindings(await client.channelIdentityBindings());setError('');
@@ -173,6 +176,23 @@ export function ChannelsPanel({client}:{client:EngineClient}) {
     setBusy(true);setError('');
     try {setEmail(await client.setEmailAccount({address:emailAddress,password:emailPassword,imap_host:imapHost,smtp_host:smtpHost,allowed_senders:allowedSenders.split(',').map(value=>value.trim()).filter(Boolean),imap_port:993,smtp_port:587,smtp_security:'starttls',authserv_id:authservId}));setEmailPassword('');}
     catch(failure) {setError(failure instanceof Error?failure.message:'Could not save email settings.');}
+    finally {setBusy(false);}
+  }
+
+  async function saveLineChannel() {
+    setBusy(true);setError('');
+    try {
+      setLineStatus(await client.setLineChannel({channel_secret:lineChannelSecret,allowed_user_ids:lineAllowedUserIds.split(',').map(value=>value.trim()).filter(Boolean)}));
+      setLineChannelSecret('');
+    }
+    catch(failure) {setError(failure instanceof Error?failure.message:'Could not save LINE settings.');}
+    finally {setBusy(false);}
+  }
+
+  async function clearLineChannel() {
+    setBusy(true);setError('');
+    try {setLineStatus(await client.clearLineChannel());setLineChannelSecret('');setLineAllowedUserIds('');}
+    catch(failure) {setError(failure instanceof Error?failure.message:'Could not clear LINE settings.');}
     finally {setBusy(false);}
   }
 
@@ -547,6 +567,12 @@ export function ChannelsPanel({client}:{client:EngineClient}) {
     <div className="controls"><button type="button" onClick={()=>void createWebhookRoute()} disabled={busy||!webhookRouteId.trim()||!webhookRouteName.trim()||!webhookCallbackUrl.trim()}>Add webhook route</button></div>
     {webhookRoutes.length>0&&<ul aria-label="Configured webhook routes">{webhookRoutes.map(route=><li key={route.id}><strong>{route.name}</strong> ({route.id}) — {route.callback_url} <span>{route.configured?'credential ready':'credential missing'}</span> <button type="button" onClick={()=>void rotateWebhookRouteCredential(route.id)} disabled={busy}>Rotate route secret</button> <button type="button" onClick={()=>void deleteWebhookRoute(route.id)} disabled={busy}>Remove route</button></li>)}</ul>}
     {webhookRouteSecret&&<div aria-label="New webhook route secret"><p>Copy this route secret to its sender now; it is shown once.</p><code>{webhookRouteSecret}</code><button type="button" onClick={()=>void navigator.clipboard.writeText(webhookRouteSecret).catch(()=>setError('Clipboard access failed; copy the displayed route secret manually.'))} disabled={busy}>Copy route secret</button></div>}
+    <h3>LINE (signed text ingress)</h3>
+    <p>Only allowlisted LINE user IDs can start Observe-mode runs. This slice accepts private text messages; group/room events, media and LINE replies are not enabled. Configure your LINE webhook to reach <code>/webhooks/line</code> through an owner-managed HTTPS reverse proxy that exposes only this path; X.A.A. does not provide a public relay.</p>
+    <label htmlFor="line-channel-secret">LINE channel secret</label><input id="line-channel-secret" type="password" autoComplete="new-password" value={lineChannelSecret} onChange={event=>setLineChannelSecret(event.target.value)} disabled={busy}/>
+    <label htmlFor="line-allowed-user-ids">Authorized LINE user IDs (comma separated)</label><input id="line-allowed-user-ids" value={lineAllowedUserIds} onChange={event=>setLineAllowedUserIds(event.target.value)} placeholder="U followed by 32 lowercase hexadecimal characters" disabled={busy}/>
+    <div className="controls"><button type="button" onClick={()=>void saveLineChannel()} disabled={busy||!lineChannelSecret||!lineAllowedUserIds.trim()}>Save LINE settings</button>{lineStatus?.configured&&<button type="button" onClick={()=>void clearLineChannel()} disabled={busy}>Clear LINE credentials</button>}</div>
+    {lineStatus&&<p role="status">{lineStatus.configured?`LINE is configured for ${lineStatus.allowed_user_count} allowlisted user(s). Webhook path: ${lineStatus.webhook_path}`:'LINE is not configured.'}</p>}
     <h3>Email (authorized senders)</h3>
     <p>Email uses IMAP over verified TLS and SMTP STARTTLS. Only exact allowed senders with a passing DMARC result from the configured receiving mail server can start Observe-mode runs. Replies are text only; ambiguous SMTP outcomes are never retried automatically.</p>
     <label htmlFor="email-address">Mailbox address</label><input id="email-address" type="email" autoComplete="username" value={emailAddress} onChange={event=>setEmailAddress(event.target.value)} disabled={busy}/>
