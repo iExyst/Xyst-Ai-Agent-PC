@@ -4,8 +4,8 @@ Windows-first desktop agent under development. The native app, local engine and 
 
 ## Status
 
-- Current work: durable execution, workspace tools, desktop workflows, and a partial ACP stdio bridge; several phase gates remain incomplete
-- Completion is not expressed as a single percentage until the broad phase gates can be weighted defensibly; see the phase assessment in `docs/progress.md`.
+- Current work: closing audited Hermes parity gaps and the remaining Windows release criteria; the core desktop, engine, orchestration, storage, and installer workflows are implemented and covered by deterministic acceptance.
+- Estimated project completion: approximately **74%**. This is a progress estimate, not a claim that release gates are complete; see `docs/progress.md` and the parity matrix for current evidence and remaining work.
 - Hermes audit pin: `1e208b280deb18f01d015b0acdf3ef3552d08039` (official `NousResearch/hermes-agent`, audited 2026-11-03)
 - See the [user guide](docs/user-guide.md) for operating instructions, and `docs/progress.md` for evidence and next gates.
 - The initial editor integration uses the authenticated run API over ACP stdio; see [ACP integration](docs/integrations/acp.md) for its scope and current token handoff limitation.

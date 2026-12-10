@@ -465,6 +465,15 @@ class HermesSessionProtocolMessage(BaseModel):
     tool_calls: list[HermesSessionProtocolToolCall] | None = None
 
 
+class HermesSessionAttachmentRecord(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    artifact_id: str
+    filename: str
+    media_type: str
+    size_bytes: int
+
+
 class HermesSessionMessageRecord(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -474,7 +483,7 @@ class HermesSessionMessageRecord(BaseModel):
     content: str
     timestamp: str
     run_id: str | None = None
-    attachments: list[dict[str, Any]] | None = None
+    attachments: list[HermesSessionAttachmentRecord] | None = None
     compacted: bool | None = None
     protocol_messages: list[HermesSessionProtocolMessage] | None = None
     protocol_truncated: bool | None = None
@@ -487,6 +496,8 @@ class HermesSessionMessagePagination(BaseModel):
     offset: int
     order: Literal["oldest", "latest"]
     returned: int
+    include_compacted: bool | None = None
+    include_protocol: bool | None = None
 
 
 class HermesSessionMessagePage(BaseModel):

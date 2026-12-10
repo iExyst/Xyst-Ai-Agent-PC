@@ -5289,6 +5289,19 @@ export interface components {
             /** Status */
             status: string;
         };
+        /** HermesSessionAttachmentRecord */
+        HermesSessionAttachmentRecord: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Filename */
+            filename: string;
+            /** Media Type */
+            media_type: string;
+            /** Size Bytes */
+            size_bytes: number;
+        } & {
+            [key: string]: unknown;
+        };
         /** HermesSessionChatCompletionResponse */
         HermesSessionChatCompletionResponse: {
             /** Message */
@@ -5416,6 +5429,10 @@ export interface components {
         };
         /** HermesSessionMessagePagination */
         HermesSessionMessagePagination: {
+            /** Include Compacted */
+            include_compacted?: boolean | null;
+            /** Include Protocol */
+            include_protocol?: boolean | null;
             /** Limit */
             limit: number;
             /** Offset */
@@ -5433,9 +5450,7 @@ export interface components {
         /** HermesSessionMessageRecord */
         HermesSessionMessageRecord: {
             /** Attachments */
-            attachments?: {
-                [key: string]: unknown;
-            }[] | null;
+            attachments?: components["schemas"]["HermesSessionAttachmentRecord"][] | null;
             /** Compacted */
             compacted?: boolean | null;
             /** Content */

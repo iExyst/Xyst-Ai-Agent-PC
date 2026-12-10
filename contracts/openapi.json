@@ -3794,6 +3794,35 @@
         "title": "HermesRunSubmitResponse",
         "type": "object"
       },
+      "HermesSessionAttachmentRecord": {
+        "additionalProperties": true,
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "media_type": {
+            "title": "Media Type",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "filename",
+          "media_type",
+          "size_bytes"
+        ],
+        "title": "HermesSessionAttachmentRecord",
+        "type": "object"
+      },
       "HermesSessionChatCompletionResponse": {
         "additionalProperties": false,
         "properties": {
@@ -4167,6 +4196,28 @@
       "HermesSessionMessagePagination": {
         "additionalProperties": true,
         "properties": {
+          "include_compacted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Include Compacted"
+          },
+          "include_protocol": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Include Protocol"
+          },
           "limit": {
             "title": "Limit",
             "type": "integer"
@@ -4204,8 +4255,7 @@
             "anyOf": [
               {
                 "items": {
-                  "additionalProperties": true,
-                  "type": "object"
+                  "$ref": "#/components/schemas/HermesSessionAttachmentRecord"
                 },
                 "type": "array"
               },
