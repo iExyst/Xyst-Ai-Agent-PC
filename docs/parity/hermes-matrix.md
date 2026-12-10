@@ -1,6 +1,6 @@
 ## Filter IRC self echoes by authenticated account (2026-12-10)
 
-IRC now suppresses self echoes using the authenticated IRCv3 `account` tag matching the bot's SASL account. This covers networks that rewrite the displayed bot nickname and still rejects the bot account even if it appears in the human allowlist. The focused **16-test** IRC suite, Ruff, Pyright, and inventory audit pass locally. Hosted source verification is pending; `CHANNEL-IRC` remains partial pending live network interoperability and other IRCv3 behavior.
+IRC now suppresses self echoes using the authenticated IRCv3 `account` tag matching the bot's SASL account. This covers networks that rewrite the displayed bot nickname and still rejects the bot account even if it appears in the human allowlist. The focused **16-test** IRC suite, Ruff, Pyright, and inventory audit pass locally. Exact-head Windows source workflow [48591464889](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/48591464889) passed on `03dd07e612a090206d14f4bb5da3fda6b23b5e1c` after a transient Telegram fixture assertion passed on failed-job retry: **2,256 passed, 51 skipped in 910.07 seconds**. The synthetic WAV/Ogg acceptance passed without microphone input or model inference. All-platform verification is being rerun on this head; `CHANNEL-IRC` remains partial pending live network interoperability and other IRCv3 behavior.
 
 ## Full release acceptance with IRC reconciliation (2026-12-10)
 
