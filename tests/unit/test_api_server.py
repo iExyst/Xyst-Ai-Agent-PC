@@ -7277,6 +7277,21 @@ def test_hermes_session_import_round_trips_text_without_runtime_grants(
         assert imported_page["data"][0]["id"] == "imported-call-1"
         assert mixed_page["pagination"]["total"] == imported_page["pagination"]["total"] == 2
         with store.connection() as connection:
+            connection.execute(
+                "INSERT INTO session_message_archive(session_id,sequence,id,run_id,role,content,"
+                "protocol_data,created_at,archived_at) SELECT session_id,sequence,id,run_id,role,"
+                "content,protocol_data,created_at,'2026-12-10T12:00:00+00:00' FROM messages "
+                "WHERE session_id='import-tool-history' AND sequence IN (2,3,5)"
+            )
+            connection.execute(
+                "DELETE FROM messages WHERE session_id='import-tool-history' AND sequence IN (2,3,5)"
+            )
+        compacted_calls = client.get(
+            "/api/sessions/import-tool-history/tool-calls?limit=10", headers=HEADERS
+        ).json()["data"]
+        assert {item["id"] for item in compacted_calls} == {"local-call-id", "imported-call-1"}
+        assert all(item["compacted"] is True for item in compacted_calls)
+        with store.connection() as connection:
             config = connection.execute(
                 "SELECT model,workspace,mode FROM cli_chat_config WHERE session_id='import-copy'"
             ).fetchone()

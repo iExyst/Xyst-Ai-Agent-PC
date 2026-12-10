@@ -857,7 +857,9 @@ class CLIChatStore:
             eligible = (
                 "FROM tool_calls AS t WHERE t.provider_call_id IS NOT NULL "
                 "AND t.state IN ('completed','failed') "
-                "AND EXISTS (SELECT 1 FROM messages AS m WHERE m.session_id=? "
+                "AND EXISTS (SELECT 1 FROM (SELECT session_id,run_id,role FROM messages UNION ALL "
+                "SELECT session_id,run_id,role FROM session_message_archive) AS m "
+                "WHERE m.session_id=? "
                 "AND m.run_id=t.run_id AND m.role='assistant') "
                 "AND EXISTS (SELECT 1 FROM run_events AS e WHERE e.run_id=t.run_id "
                 "AND e.event_type='tool.intended' "
@@ -869,10 +871,14 @@ class CLIChatStore:
                 connection.execute("SELECT COUNT(*) " + eligible, parameters).fetchone()[0]
             )
             imported_rows = connection.execute(
-                "SELECT sequence,role,content,created_at,protocol_data FROM messages "
-                "WHERE session_id=? AND run_id IS NULL AND role IN ('assistant','tool') "
+                "SELECT sequence,role,content,created_at,protocol_data,compacted FROM ("
+                "SELECT sequence,role,content,created_at,protocol_data,0 AS compacted "
+                "FROM messages WHERE session_id=? AND run_id IS NULL "
+                "UNION ALL SELECT sequence,role,content,created_at,protocol_data,1 AS compacted "
+                "FROM session_message_archive WHERE session_id=? AND run_id IS NULL) "
+                "WHERE role IN ('assistant','tool') "
                 "ORDER BY sequence",
-                (session_id,),
+                (session_id, session_id),
             ).fetchall()
 
         imported_calls: list[dict[str, Any]] = []
@@ -936,6 +942,7 @@ class CLIChatStore:
                             "sequence": int(record["sequence"]),
                             "call_index": call_index,
                             "timestamp": record["created_at"],
+                            "compacted": bool(record["compacted"]),
                         }
                     )
 
@@ -945,10 +952,12 @@ class CLIChatStore:
             with self.runs.connection() as connection:
                 rows = connection.execute(
                     "SELECT t.provider_call_id,t.run_id,t.tool_name,t.tool_version,t.arguments,"
-                    "t.state,t.result,t.updated_at,t.created_at "
+                    "t.state,t.result,t.updated_at,t.created_at,EXISTS("
+                    "SELECT 1 FROM session_message_archive AS a WHERE a.session_id=? "
+                    "AND a.run_id=t.run_id AND a.role='assistant') AS compacted "
                     + eligible
                     + " ORDER BY t.created_at,t.id LIMIT ? OFFSET ?",
-                    (*parameters, actual_limit, actual_start),
+                    (session_id, *parameters, actual_limit, actual_start),
                 ).fetchall()
         else:
             rows = []
@@ -975,6 +984,7 @@ class CLIChatStore:
                 "state": row["state"],
                 "result": bounded_json(row["result"], 32 * 1024),
                 "timestamp": row["updated_at"],
+                **({"compacted": True} if row["compacted"] else {}),
                 "_sort": (str(row["created_at"]), 0, str(row["provider_call_id"])),
             }
             for row in rows
@@ -1006,6 +1016,7 @@ class CLIChatStore:
                     "result": bounded_json(imported_result, 32 * 1024),
                     "timestamp": call["timestamp"],
                     "source": "imported_transcript",
+                    **({"compacted": True} if call["compacted"] else {}),
                     "_sort": (
                         str(call["timestamp"]),
                         1,
