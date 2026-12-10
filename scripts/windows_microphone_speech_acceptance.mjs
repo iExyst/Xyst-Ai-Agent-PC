@@ -35,7 +35,7 @@ $audioHandlerBlock = {
 $audioHandler = [System.EventHandler[System.Speech.Recognition.AudioLevelUpdatedEventArgs]]$audioHandlerBlock
 $recognizer.add_AudioLevelUpdated($audioHandler)
     $recognizer.SetInputToDefaultAudioDevice()
-    [Console]::Error.WriteLine('Listening locally. Say: Hello world.')
+    [Console]::Error.WriteLine('Listening locally. Say: Hello XAA.')
     $result = $recognizer.Recognize([System.TimeSpan]::FromSeconds(35))
 if ($null -eq $result -or [string]::IsNullOrWhiteSpace($result.Text)) {
     $failure = if ($script:audioMetrics.peak_level -eq 0) { 'silent_input' } else { 'no_speech_recognized' }
@@ -47,7 +47,7 @@ if ($null -eq $result -or [string]::IsNullOrWhiteSpace($result.Text)) {
 finally { $recognizer.Dispose() }
 `;
 const encoded = Buffer.from(program, 'utf16le').toString('base64');
-console.log('The microphone will be listened to locally for up to 35 seconds. Say “Hello world” once the listening prompt appears. The report retains only the transcript, confidence, and aggregate input-level diagnostics, not microphone audio.');
+console.log('The microphone will be listened to locally for up to 35 seconds. Say “Hello XAA” once the listening prompt appears. The report retains only the transcript, confidence, and aggregate input-level diagnostics, not microphone audio.');
 
 let result;
 let failureCode;
@@ -93,12 +93,12 @@ if (failureCode === undefined && ['silent_input', 'no_speech_recognized'].includ
 const normalize = value => value.toLowerCase().replace(/[^a-z]+/g, ' ').trim();
 const transcript = result?.text;
 const report = {
-  passed: transcript !== undefined && normalize(transcript) === 'hello world',
+  passed: transcript !== undefined && normalize(transcript) === 'hello xaa',
   source: 'installed Windows default microphone',
   recognizer: 'installed Windows System.Speech recognizer',
-  expected_phrase: 'Hello world',
+  expected_phrase: 'Hello XAA',
   ...(transcript === undefined ? {} : { transcript }),
-  normalized_exact_match: transcript !== undefined && normalize(transcript) === 'hello world',
+  normalized_exact_match: transcript !== undefined && normalize(transcript) === 'hello xaa',
   ...(result === undefined ? {} : {
     audio_level_event_count: result.audio_events,
     peak_input_level_percent: result.peak_input_level,
