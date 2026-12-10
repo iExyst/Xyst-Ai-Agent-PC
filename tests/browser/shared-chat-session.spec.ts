@@ -153,8 +153,10 @@ test('desktop resumes a terminal chat session through coordinator runs and saves
   failProtocolHistory=true;
   await page.getByLabel('Saved terminal and desktop sessions').selectOption('terminal-chat');
   await expect(page.getByRole('list',{name:'Conversation messages'}).getByText('Earlier reply',{exact:true})).toBeVisible();
-  await expect(page.getByRole('status').getByText('Saved tool history could not be loaded. Reopen this conversation to try again.')).toBeVisible();
+  await expect(page.getByRole('status').getByText('Saved tool history could not be loaded. Try again.')).toBeVisible();
   failProtocolHistory=false;
+  await page.getByRole('button',{name:'Retry saved tool history'}).click();
+  await expect(page.getByRole('list',{name:'Conversation messages'}).getByText('Saved tool history (1 calls, 1 results)')).toBeVisible();
   await page.evaluate(()=>window.scrollTo(0,0));
   await page.screenshot({path:testInfo.outputPath('dark-conversation.png')});
   await page.getByLabel('Conversation title').fill('Research notes');
