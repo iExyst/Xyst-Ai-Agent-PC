@@ -4,7 +4,7 @@ X.A.A. implements a bounded local IRC slice with TLS certificate validation, SAS
 
 ## Correct the local API session-chat capability scope (2026-12-10)
 
-The pinned channel inventory now describes the already-implemented synchronous, durable async-submit, and SSE chat routes for owned local sessions. It retains `implemented_partial` because profile/channel chat identity, model locks, native message-row semantics, and other recorded gaps remain unsupported. Inventory regeneration and drift checking pass; this is a documentation correction, with no runtime change.
+The pinned channel inventory now describes the already-implemented synchronous, durable async-submit, and SSE chat routes for owned local sessions. It retains `implemented_partial` because profile/channel chat identity, model locks, native message-row semantics, and other recorded gaps remain unsupported. Inventory regeneration and drift checking pass. Exact-head Windows source run [48557367655](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/48557367655) passes **2,253 tests, 51 skipped** on `449d69f8d6ace92b73fc3de92bd2508c9cbf5585`, including desktop/browser, contracts, static/type, SDK, and recovery checks. This is an audit correction with no runtime change.
 
 ## Exact-head release acceptance through schema 69 (2026-12-10)
 

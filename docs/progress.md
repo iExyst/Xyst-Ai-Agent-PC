@@ -4,7 +4,7 @@ X.A.A. now has a TLS-only IRC client with certificate validation, SASL PLAIN, re
 
 ## Reconcile local session-chat parity inventory (2026-12-10)
 
-The generated `CHANNEL-API_SERVER` scope now records the implemented synchronous, durable async-submit, and SSE chat paths for owned local sessions, including validation of streamed output against the saved candidate. The remaining profile/channel identity and model-lock gaps stay explicit; overall API-server parity remains partial. Regenerating and checking the pinned channel inventory passes. This corrects the audit record without changing runtime behavior.
+The generated `CHANNEL-API_SERVER` scope now records the implemented synchronous, durable async-submit, and SSE chat paths for owned local sessions, including validation of streamed output against the saved candidate. The remaining profile/channel identity and model-lock gaps stay explicit; overall API-server parity remains partial. Regenerating and checking the pinned channel inventory passes. Exact-head Windows source workflow [48557367655](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/48557367655) also passes on `449d69f8d6ace92b73fc3de92bd2508c9cbf5585`: **2,253 passed, 51 skipped in 1,038.31 seconds**, with pinned inventory, static/type, desktop/browser, API-contract, and recovery checks green. This corrects the audit record without changing runtime behavior.
 
 ## Pass exact-head Phase 10 release acceptance with schema 69 (2026-12-10)
 
