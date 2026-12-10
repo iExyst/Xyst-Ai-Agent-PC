@@ -8,6 +8,7 @@ import os
 import re
 import sqlite3
 import unicodedata
+from collections import deque
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
@@ -882,7 +883,7 @@ class CLIChatStore:
             ).fetchall()
 
         imported_calls: list[dict[str, Any]] = []
-        imported_results: list[dict[str, Any]] = []
+        imported_results: dict[str, deque[dict[str, Any]]] = {}
         for record in imported_rows:
             try:
                 saved = json.loads(record["protocol_data"] or "{}")
@@ -901,9 +902,8 @@ class CLIChatStore:
                 if record["role"] == "tool" and message.get("role") == "tool":
                     call_id = message.get("tool_call_id")
                     if isinstance(call_id, str) and call_id:
-                        imported_results.append(
+                        imported_results.setdefault(call_id, deque()).append(
                             {
-                                "id": call_id,
                                 "sequence": int(record["sequence"]),
                                 "content": message.get("content", record["content"]),
                             }
@@ -989,22 +989,13 @@ class CLIChatStore:
             }
             for row in rows
         ]
-        claimed_results: set[int] = set()
         for call in imported_calls:
-            result_index = next(
-                (
-                    index
-                    for index, result in enumerate(imported_results)
-                    if index not in claimed_results
-                    and result["id"] == call["id"]
-                    and result["sequence"] > call["sequence"]
-                ),
-                None,
-            )
             imported_result = None
-            if result_index is not None:
-                claimed_results.add(result_index)
-                imported_result = imported_results[result_index]["content"]
+            results_for_call = imported_results.get(call["id"])
+            while results_for_call and results_for_call[0]["sequence"] <= call["sequence"]:
+                results_for_call.popleft()
+            if results_for_call:
+                imported_result = results_for_call.popleft()["content"]
             combined.append(
                 {
                     "id": call["id"],
