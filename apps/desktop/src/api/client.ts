@@ -229,8 +229,17 @@ export class EngineClient {
   appendChatTurn(sessionId: string, input: components['schemas']['CLIChatTurnRequest']): Promise<ChatSession> {
     return this.#request(`/chat/sessions/${encodeURIComponent(sessionId)}/turn`, {method:'POST',body:JSON.stringify(input)});
   }
-  deleteChatSession(sessionId: string): Promise<void> {
-    return this.#request(`/chat/sessions/${encodeURIComponent(sessionId)}`, {method:'DELETE'});
+  async deleteChatSession(sessionId: string): Promise<void> {
+    const encodedId = encodeURIComponent(sessionId);
+    const snapshot = await this.#sessionMutationIdentity(encodedId);
+    await this.#request(`/api/sessions/${encodedId}`, {
+      method:'DELETE',
+      body:JSON.stringify({
+        request_id:crypto.randomUUID(),
+        expected_revision:snapshot.runtime_revision,
+        ...(snapshot.runtime_generation ? {expected_generation:snapshot.runtime_generation} : {}),
+      }),
+    });
   }
 
   usage(id: string, signal?: AbortSignal): Promise<components['schemas']['UsageReport']> {

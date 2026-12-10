@@ -20,6 +20,7 @@ test('desktop resumes a terminal chat session through coordinator runs and saves
   let savedAssistantMessage='';
   let sessionTitle='Project conversation';
   let renameRequestWasFenced=false;
+  let deleteRequestWasFenced=false;
   let sessionReads=0;
   let markSecondSessionReadStarted:()=>void=()=>{};
   const secondSessionReadStarted=new Promise<void>(resolve=>{markSecondSessionReadStarted=resolve;});
@@ -65,6 +66,10 @@ test('desktop resumes a terminal chat session through coordinator runs and saves
       const payload=request.postDataJSON();renameRequestWasFenced=typeof payload.request_id==='string'&&payload.expected_revision===4&&payload.expected_generation==='generation-1';
       sessionTitle=payload.title;return route.fulfill({json:{ok:true,session_id:path.split('/').at(-1),revision:5,replayed:false},headers});
     }
+    if(path==='/api/sessions/terminal-chat'&&request.method()==='DELETE'){
+      const payload=request.postDataJSON();deleteRequestWasFenced=typeof payload.request_id==='string'&&payload.expected_revision===4&&payload.expected_generation==='generation-1';
+      deleted=true;messages=[];return route.fulfill({json:{id:'terminal-chat',object:'hermes.session',deleted:true,revision:5,replayed:false},headers});
+    }
     if(path==='/api/sessions/terminal-chat/fork'&&request.method()==='POST'){
       const payload=request.postDataJSON();forkRequestWasFenced=typeof payload.request_id==='string'&&payload.expected_revision===4&&payload.expected_generation==='generation-1';
       forkChildId='terminal-chat-fork';
@@ -80,7 +85,6 @@ test('desktop resumes a terminal chat session through coordinator runs and saves
     if(path==='/artifacts/chat-document')return route.fulfill({status:200,headers:{...headers,'content-type':'application/pdf'},body:Buffer.from('%PDF-1.4 fixture')});
     if(path==='/artifacts/chat-csv')return route.fulfill({status:200,headers:{...headers,'content-type':'text/csv'},body:Buffer.from('name,quantity\nbolts,4\n')});
     if(path==='/chat/sessions/terminal-chat'&&request.method()==='GET')return route.fulfill({json:{session_id:'terminal-chat',title:sessionTitle,model:'fixture/model',workspace:'C:\\fixture',mode:'observe',messages,has_older_compacted_messages:true},headers});
-    if(path==='/chat/sessions/terminal-chat'&&request.method()==='DELETE'){deleted=true;messages=[];return route.fulfill({status:204,headers});}
     if(path==='/chat/sessions/terminal-chat/turn'&&request.method()==='POST'){
       const turn=request.postDataJSON();savedUserMessage=turn.user_message;savedAssistantMessage=turn.assistant_message;
       const attachment=submittedImage?[{artifact_id:'chat-image',filename:'chat-image.png',media_type:'image/png',size_bytes:32}]:submittedDocument?[{artifact_id:'chat-document',filename:'chat-document.pdf',media_type:'application/pdf',size_bytes:32}]:undefined;
@@ -211,6 +215,7 @@ test('desktop resumes a terminal chat session through coordinator runs and saves
   await expect(page.getByRole('list',{name:'Conversation messages'}).getByText('Earlier reply',{exact:true})).toBeVisible();
   page.once('dialog',dialog=>void dialog.accept());
   await page.getByRole('button',{name:'Delete shared conversation'}).click();
+  await expect.poll(()=>deleteRequestWasFenced).toBe(true);
   await expect.poll(()=>deleted).toBe(true);
   await expect(page.getByRole('list',{name:'Conversation messages'})).toHaveCount(0);
 });

@@ -231,12 +231,19 @@ try {
   await expect(conversations.getByRole('alert')).toHaveCount(0);
   const renamedChat = await (await fetch(`${connection.base_url}/chat/sessions/${sharedChatSessionId}`, { headers })).json();
   if (renamedChat.title !== 'Native chat acceptance') throw new Error('The native desktop did not persist the conversation title.');
+  const deleteSnapshot = await (await fetch(`${connection.base_url}/api/sessions/${sharedChatSessionId}/mutation-snapshot`, { headers })).json();
   page.once('dialog', (dialog) => void dialog.accept());
   const chatDeletion = await clickForResponse(page, conversations.getByRole('button', { name: 'Delete shared conversation' }), (response) =>
-    new URL(response.url()).pathname === `/chat/sessions/${sharedChatSessionId}`
+    new URL(response.url()).pathname === `/api/sessions/${sharedChatSessionId}`
       && response.request().method() === 'DELETE',
   );
-  if (chatDeletion.status() !== 204) throw new Error('The native desktop conversation delete request failed.');
+  if (!chatDeletion.ok()) throw new Error('The native desktop conversation delete request failed.');
+  const chatDeletionRequest = chatDeletion.request().postDataJSON();
+  if (typeof chatDeletionRequest.request_id !== 'string'
+      || chatDeletionRequest.expected_revision !== deleteSnapshot.runtime_revision
+      || chatDeletionRequest.expected_generation !== deleteSnapshot.runtime_generation) {
+    throw new Error('The native desktop conversation delete request did not include its revision/generation fence.');
+  }
   await expect(conversations.getByLabel('Saved terminal and desktop sessions')).not.toContainText(sharedChatSessionId);
   const deletedChat = await fetch(`${connection.base_url}/chat/sessions/${sharedChatSessionId}`, { headers });
   if (deletedChat.status !== 404) throw new Error('The native desktop did not remove the shared conversation.');

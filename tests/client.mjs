@@ -160,6 +160,7 @@ test('desktop uses the authenticated shared chat-session API', async () => {
   const requests=[];
   const client=new EngineClient('http://127.0.0.1:8765','x'.repeat(32),async(url,init)=>{
     requests.push({url:new URL(url).pathname,method:init.method??'GET',authorization:init.headers.get('Authorization'),body:init.body?JSON.parse(init.body):undefined});
+    if(new URL(url).pathname==='/api/sessions/shared/mutation-snapshot')return Response.json({exists:true,runtime_revision:8,runtime_generation:'generation-1'});
     return new Response(JSON.stringify({session_id:'shared',model:'fixture/model',workspace:'C:\\fixture',mode:'observe',messages:[]}),{headers:{'content-type':'application/json'}});
   });
   await client.chatSessions();
@@ -172,11 +173,15 @@ test('desktop uses the authenticated shared chat-session API', async () => {
     ['/chat/sessions/shared','POST'],
     ['/chat/sessions/shared','GET'],
     ['/chat/sessions/shared/turn','POST'],
-    ['/chat/sessions/shared','DELETE'],
+    ['/api/sessions/shared/mutation-snapshot','GET'],
+    ['/api/sessions/shared','DELETE'],
   ]);
   assert.ok(requests.every(item=>item.authorization===`Bearer ${'x'.repeat(32)}`));
   assert.deepEqual(requests[1].body,{model:'fixture/model',workspace:'C:\\fixture',mode:'observe'});
   assert.equal(requests[3].body.user_message,'Continue');
+  assert.equal(typeof requests[5].body.request_id,'string');
+  assert.equal(requests[5].body.expected_revision,8);
+  assert.equal(requests[5].body.expected_generation,'generation-1');
 });
 
 test('procedure package export is authenticated and remains binary', async () => {
