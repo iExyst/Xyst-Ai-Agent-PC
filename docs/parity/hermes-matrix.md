@@ -2,9 +2,9 @@
 
 X.A.A. implements a bounded local IRC slice with TLS certificate validation, SASL PLAIN, server-authenticated account tags and allowlisting, stable message-ID deduplication, isolated account/channel sessions, Observe-mode runs, safe reply splitting, and no automatic replay after ambiguous delivery. Local TLS/SASL fixture coverage and the desktop configuration flow are verified. `CHANNEL-IRC` remains `implemented_partial`: no live network interoperability or broad IRCv3 feature parity has been verified.
 
-## Correct the local API session-chat capability scope (2026-12-10)
+## Correct the local API session-chat and model-lock scope (2026-12-10)
 
-The pinned channel inventory now describes the already-implemented synchronous, durable async-submit, and SSE chat routes for owned local sessions. It retains `implemented_partial` because profile/channel chat identity, model locks, native message-row semantics, and other recorded gaps remain unsupported. Inventory regeneration and drift checking pass. Exact-head Windows source run [48557367655](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/48557367655) passes **2,253 tests, 51 skipped** on `449d69f8d6ace92b73fc3de92bd2508c9cbf5585`, including desktop/browser, contracts, static/type, SDK, and recovery checks. This is an audit correction with no runtime change.
+The pinned channel inventory now describes the synchronous, durable async-submit, and SSE chat routes for owned local sessions, plus bounded model locking for available provider/model pairs and its active-run/ended-session guards. It retains `implemented_partial` because profile/channel chat identity, richer model routing, native message-row semantics, and other recorded gaps remain unsupported. The focused model-lock regression passes (**1 test**), and inventory regeneration/drift checking pass. Exact-head Windows source run [48557367655](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/48557367655) passed **2,253 tests, 51 skipped** on `449d69f8d6ace92b73fc3de92bd2508c9cbf5585`, including desktop/browser, contracts, static/type, SDK, and recovery checks. This is an audit correction with no runtime change.
 
 ## Exact-head release acceptance through schema 69 (2026-12-10)
 
