@@ -211,13 +211,15 @@ def parse_irc_message(line: bytes, config: IrcConfig) -> IrcMessage | None:
     sender_nick, bang, _ = prefix.partition("!")
     if not bang or _NICK.fullmatch(sender_nick) is None:
         raise ValueError("IRC PRIVMSG has an invalid sender prefix.")
-    if _irc_casefold(sender_nick) == _irc_casefold(config.nickname):
-        return None
     target, separator, text = rest.partition(" :")
     if not separator or not target or not text:
         raise ValueError("IRC PRIVMSG has no target or text.")
     account, msgid = tags.get("account"), tags.get("msgid")
     if not isinstance(account, str) or _ACCOUNT.fullmatch(account) is None:
+        return None
+    if account.casefold() == config.sasl_account.casefold():
+        return None
+    if _irc_casefold(sender_nick) == _irc_casefold(config.nickname):
         return None
     if account.casefold() not in config.allowed_accounts:
         return None

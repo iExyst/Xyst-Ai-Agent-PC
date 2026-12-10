@@ -92,6 +92,22 @@ def test_irc_message_requires_tls_server_account_tag_allowlist_and_stable_id() -
         )
         is None
     )
+    renamed_bot = IrcConfig.parse(
+        "irc.example",
+        6697,
+        "XaaBot",
+        "xaa-bot",
+        "bot-password",
+        ["#xaa", "#help"],
+        ["Alice", "Bob", "xaa-bot"],
+    )
+    assert (
+        parse_irc_message(
+            b"@account=XAA-BOT;msgid=message-6 :GhostBot!bot@host PRIVMSG #xaa :own echo\r\n",
+            renamed_bot,
+        )
+        is None
+    )
 
 
 def test_irc_parser_rejects_oversized_and_malformed_lines() -> None:

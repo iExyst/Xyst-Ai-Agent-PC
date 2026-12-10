@@ -1,3 +1,7 @@
+## Filter IRC self echoes by authenticated account (2026-12-10)
+
+IRC now suppresses self echoes using the authenticated IRCv3 `account` tag matching the bot's SASL account. This covers networks that rewrite the displayed bot nickname and still rejects the bot account even if it appears in the human allowlist. The focused **16-test** IRC suite, Ruff, Pyright, and inventory audit pass locally. Hosted source verification is pending; `CHANNEL-IRC` remains partial pending live network interoperability and other IRCv3 behavior.
+
 ## Full release acceptance with IRC reconciliation (2026-12-10)
 
 All five lanes in [full acceptance run 48585372092](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/48585372092) passed on `7d191ee5d9633529ba1f5c8ca72c5d21106ddccd`: Windows **2,256 passed, 51 skipped**, installed-package lifecycle, populated schema-1/schema-35 migrations to schema 69, WSL, and Docker (**21 passed**). Migration integrity is `ok`, with no foreign-key violations and retained records/artifacts. The unsigned x64 installer is **80,683,392 bytes**, SHA-256 `b044d2a1c41191e7aaff18725cd9363fbb5243abbefa2a8a0b08f7de9d44eb89`. Evidence is preserved in [hosted acceptance artifacts](../../.acceptance/hosted-full-48585372092/). IRC remains `implemented_partial`: full local release acceptance does not establish live network interoperability or broad IRCv3 parity.
