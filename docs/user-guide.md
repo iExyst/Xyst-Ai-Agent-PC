@@ -1,6 +1,6 @@
 # Xyst AI Agent user guide
 
-**Development preview · updated 2026-12-04**
+**Development preview · updated 2026-12-10**
 
 Xyst AI Agent (X.A.A.) is a Windows-first local agent application. It sends model requests to the LM Studio server you configure, records runs in SQLite, and requires explicit review before accepting agent results. The product is still under development; this guide describes behavior currently present in the repository and does not claim full Hermes parity or production release readiness.
 
@@ -111,6 +111,8 @@ uv run xaa chat --model MODEL_ID --session project-notes
 Each turn creates a durable run. A live one-turn acceptance on qwen/qwen3.5-9b read a generated workspace marker and persisted the chat session; broader live model reliability is not established. The named session stores up to six recent user/assistant pairs in the local database, bounded to 8 KiB of context. The session is tied to its model, workspace and mode. Use `/reset` or restart with `--reset` to clear session context; saved runs remain. Ctrl+C requests cancellation of the current run. Full candidate text remains in the run history when saved chat context is clipped.
 
 List and rename saved terminal or desktop conversations with `xaa sessions list` and `xaa sessions rename SESSION_ID "New title"`. Both clients use the same saved session. Permanent deletion requires the explicit `xaa sessions delete SESSION_ID --yes` command.
+
+In the desktop, open **Chats**, load shared conversations, select a session, and choose **Continue in workspace**. The saved transcript appears above the composer. Use **New conversation** to start separately. The conversation controls also let you rename it, fork it into a separate copy, start an empty child while keeping the source, or delete it after confirmation. Earlier compacted messages are reference history and are not automatically sent back to the model. Saved tool calls and results appear collapsed under their assistant turn when available; calls are labeled as recorded, and results as untrusted. Viewing imported or saved tool history never executes those calls.
 
 ## Pause, cancel and recover
 
