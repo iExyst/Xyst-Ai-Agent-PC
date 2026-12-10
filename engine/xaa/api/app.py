@@ -576,13 +576,63 @@ class HermesSessionPruneRequest(BaseModel):
 
 
 class HermesSessionImportMessage(BaseModel):
-    """Plain text transcript row accepted by the bounded session importer."""
+    """Bounded text or tool-protocol transcript row accepted by session import."""
 
     model_config = ConfigDict(extra="ignore", strict=True)
 
-    role: Literal["user", "assistant"]
-    content: StrictStr = Field(max_length=65_536)
+    role: Literal["user", "assistant", "tool"]
+    content: StrictStr | None = Field(default=None, max_length=65_536)
     timestamp: StrictStr | None = Field(default=None, max_length=64)
+    tool_call_id: StrictStr | None = Field(default=None, min_length=1, max_length=256)
+    tool_calls: list[dict[str, Any]] | None = Field(default=None, max_length=128)
+
+    @model_validator(mode="after")
+    def validate_transcript_shape(self) -> HermesSessionImportMessage:
+        if self.role == "user":
+            if self.content is None or self.tool_call_id is not None or self.tool_calls is not None:
+                raise ValueError("Imported user messages require text content only.")
+        elif self.role == "tool":
+            if self.content is None or self.tool_call_id is None or self.tool_calls is not None:
+                raise ValueError("Imported tool results require text and a tool_call_id.")
+        else:
+            if self.tool_call_id is not None or (self.content is None and not self.tool_calls):
+                raise ValueError("Imported assistant messages require content or tool calls.")
+            for call in self.tool_calls or ():
+                function = call.get("function")
+                call_id = call.get("id")
+                if (
+                    not isinstance(call_id, str)
+                    or not call_id.strip()
+                    or len(call_id) > 256
+                    or not isinstance(function, dict)
+                ):
+                    raise ValueError(
+                        "Imported assistant tool calls must include an id, function name, and arguments."
+                    )
+                function_fields = cast(dict[str, Any], function)
+                function_name = function_fields.get("name")
+                function_arguments = function_fields.get("arguments")
+                if (
+                    not isinstance(function_name, str)
+                    or not function_name.strip()
+                    or len(function_name) > 256
+                    or not isinstance(function_arguments, (str, dict))
+                ):
+                    raise ValueError(
+                        "Imported assistant tool calls must include an id, function name, and arguments."
+                    )
+            if self.tool_calls is not None:
+                try:
+                    encoded_tool_calls = json.dumps(self.tool_calls, ensure_ascii=False).encode(
+                        "utf-8"
+                    )
+                except (RecursionError, TypeError, ValueError) as exc:
+                    raise ValueError(
+                        "Imported assistant tool calls must be JSON-compatible."
+                    ) from exc
+                if len(encoded_tool_calls) > 65_536:
+                    raise ValueError("Imported assistant tool calls exceed 65,536 UTF-8 bytes.")
+        return self
 
 
 class HermesSessionImportDocument(BaseModel):
@@ -1020,11 +1070,17 @@ MAX_OPENAI_FILE_REQUEST_BYTES = MAX_OPENAI_FILE_BYTES + 64 * 1024
 MAX_SESSION_IMPORT_REQUEST_BYTES = 4 * 1024 * 1024
 _SESSION_IMPORT_MESSAGE_SCHEMA = {
     "type": "object",
-    "required": ["role", "content"],
+    "required": ["role"],
     "properties": {
-        "role": {"type": "string", "enum": ["user", "assistant"]},
-        "content": {"type": "string", "maxLength": 65536},
+        "role": {"type": "string", "enum": ["user", "assistant", "tool"]},
+        "content": {"type": ["string", "null"], "maxLength": 65536},
         "timestamp": {"type": "string", "maxLength": 64},
+        "tool_call_id": {"type": "string", "minLength": 1, "maxLength": 256},
+        "tool_calls": {
+            "type": "array",
+            "maxItems": 128,
+            "items": {"type": "object", "additionalProperties": True},
+        },
     },
     "additionalProperties": True,
 }
@@ -13002,7 +13058,9 @@ def create_app(
                 "id": document.id or document.session_id,
                 "model": document.model,
                 "title": document.title,
-                "messages": [message.model_dump() for message in document.messages],
+                "messages": [
+                    message.model_dump(exclude_unset=True) for message in document.messages
+                ],
             }
             for document in payload.sessions
         ]

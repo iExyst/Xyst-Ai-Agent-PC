@@ -7136,6 +7136,85 @@ def test_hermes_session_import_round_trips_text_without_runtime_grants(
             "Imported question",
             "Imported answer",
         ]
+
+        tool_protocol = [
+            {
+                "role": "user",
+                "content": "List the files.",
+                "timestamp": "2026-12-07T12:00:01+00:00",
+            },
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {
+                        "id": "imported-call-1",
+                        "type": "function",
+                        "function": {"name": "workspace.list_files", "arguments": "{}"},
+                    }
+                ],
+                "timestamp": "2026-12-07T12:00:02+00:00",
+            },
+            {
+                "role": "tool",
+                "tool_call_id": "imported-call-1",
+                "content": '{"items":["README.md"]}',
+                "timestamp": "2026-12-07T12:00:03+00:00",
+            },
+            {
+                "role": "assistant",
+                "content": "Found README.md.",
+                "timestamp": "2026-12-07T12:00:04+00:00",
+            },
+        ]
+        imported_tool_history = client.post(
+            "/api/sessions/import",
+            headers=HEADERS,
+            json={
+                "sessions": [
+                    {
+                        "id": "import-tool-history",
+                        "model": "fixture/model",
+                        "messages": tool_protocol,
+                    }
+                ]
+            },
+        )
+        assert imported_tool_history.status_code == 201
+        tool_history = client.get(
+            "/api/sessions/import-tool-history/messages?order=oldest&include_protocol=true",
+            headers=HEADERS,
+        ).json()["messages"]
+        assert [item["role"] for item in tool_history] == [
+            "user",
+            "assistant",
+            "tool",
+            "assistant",
+        ]
+        assert tool_history[1]["protocol_messages"] == [
+            {key: tool_protocol[1][key] for key in ("role", "content", "tool_calls")}
+        ]
+        assert tool_history[2]["protocol_messages"] == [
+            {key: tool_protocol[2][key] for key in ("role", "content", "tool_call_id")}
+        ]
+        exported_tool_history = client.get(
+            "/api/sessions/import-tool-history/export", headers=HEADERS
+        ).json()["messages"]
+        assert [
+            {
+                key: item[key]
+                for key in ("role", "content", "tool_calls", "tool_call_id")
+                if key in item
+            }
+            for item in exported_tool_history
+        ] == [
+            {
+                key: item[key]
+                for key in ("role", "content", "tool_calls", "tool_call_id")
+                if key in item
+            }
+            for item in tool_protocol
+        ]
         with store.connection() as connection:
             config = connection.execute(
                 "SELECT model,workspace,mode FROM cli_chat_config WHERE session_id='import-copy'"

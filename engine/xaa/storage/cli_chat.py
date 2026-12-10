@@ -834,7 +834,7 @@ class CLIChatStore:
                     if record["role"] == "user"
                     else []
                 )
-            if include_protocol and record["role"] == "assistant":
+            if include_protocol and record["role"] in {"assistant", "tool"}:
                 item.update(self._public_protocol_projection(record["protocol_data"]))
             result.append(item)
         return result
@@ -1147,7 +1147,7 @@ class CLIChatStore:
                 **({"compacted": True} if row["compacted"] else {}),
                 **(
                     self._public_protocol_projection(row["protocol_data"])
-                    if include_protocol and row["role"] == "assistant"
+                    if include_protocol and row["role"] in {"assistant", "tool"}
                     else {}
                 ),
             }
@@ -1251,7 +1251,11 @@ class CLIChatStore:
                             if isinstance(saved, dict)
                             else None
                         )
-                    if row["role"] == "assistant" and isinstance(protocol, list) and protocol:
+                    if (
+                        row["role"] in {"assistant", "tool"}
+                        and isinstance(protocol, list)
+                        and protocol
+                    ):
                         for index, raw_message in enumerate(cast(list[Any], protocol), start=1):
                             if not isinstance(raw_message, dict):
                                 continue
@@ -1391,10 +1395,31 @@ class CLIChatStore:
                 raise ValueError("Imported chat title must contain 1–80 printable characters.")
             if len(messages) > 500:
                 raise ValueError("Each imported session may contain at most 500 messages.")
-            normalized_messages: list[tuple[int, str, str, str]] = []
+            normalized_messages: list[tuple[int, str, str, str, str | None]] = []
             for sequence, message in enumerate(messages, start=1):
-                role, content = message["role"], message["content"]
-                total_bytes += len(content.encode("utf-8"))
+                role, content = message["role"], message.get("content")
+                content = content or ""
+                protocol_message: dict[str, Any] | None = None
+                if role == "assistant" and message.get("tool_calls") is not None:
+                    protocol_message = {"role": "assistant", "tool_calls": message["tool_calls"]}
+                    if "content" in message:
+                        protocol_message["content"] = message["content"]
+                elif role == "tool":
+                    protocol_message = {
+                        "role": "tool",
+                        "tool_call_id": message["tool_call_id"],
+                        "content": content,
+                    }
+                protocol_data = (
+                    json.dumps(
+                        {"messages": [protocol_message]}, ensure_ascii=False, separators=(",", ":")
+                    )
+                    if protocol_message is not None
+                    else None
+                )
+                total_bytes += len(content.encode("utf-8")) + (
+                    len(protocol_data.encode("utf-8")) if protocol_data is not None else 0
+                )
                 if total_bytes > 2 * 1024 * 1024:
                     raise ValueError("Imported transcripts exceed the 2 MiB total limit.")
                 timestamp = message.get("timestamp")
@@ -1408,7 +1433,7 @@ class CLIChatStore:
                     if parsed.tzinfo is None:
                         raise ValueError("Imported message timestamps must include a timezone.")
                     created_at = parsed.astimezone(UTC).isoformat(timespec="microseconds")
-                normalized_messages.append((sequence, role, content, created_at))
+                normalized_messages.append((sequence, role, content, created_at, protocol_data))
             prepared.append(
                 {"id": session_id, "model": model, "title": title, "messages": normalized_messages}
             )
@@ -1435,8 +1460,8 @@ class CLIChatStore:
                     (session_id, session["model"]),
                 )
                 connection.executemany(
-                    "INSERT INTO messages(id,session_id,run_id,sequence,role,content,created_at) "
-                    "VALUES(?,?,NULL,?,?,?,?)",
+                    "INSERT INTO messages(id,session_id,run_id,sequence,role,content,created_at,protocol_data) "
+                    "VALUES(?,?,NULL,?,?,?,?,?)",
                     [
                         (
                             f"{session_id}:{sequence}",
@@ -1445,8 +1470,11 @@ class CLIChatStore:
                             role,
                             content,
                             created_at,
+                            protocol_data,
                         )
-                        for sequence, role, content, created_at in session["messages"]
+                        for sequence, role, content, created_at, protocol_data in session[
+                            "messages"
+                        ]
                     ],
                 )
         records = [self.get_session_summary(session["id"]) for session in prepared]
