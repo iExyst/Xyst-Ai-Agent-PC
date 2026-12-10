@@ -591,15 +591,27 @@ def test_line_channel_config_and_signed_direct_message_are_allowlisted_and_idemp
     secret = "line-channel-secret-" + "a" * 32
     allowed_user = "U" + "a" * 32
     denied_user = "U" + "b" * 32
+    allowed_group = "C" + "c" * 32
+    denied_group = "C" + "d" * 32
 
-    def request_body(user_id: str, text: str = "Help me") -> bytes:
+    def request_body(
+        user_id: str,
+        text: str = "Help me",
+        *,
+        source_type: str = "user",
+        group_id: str | None = None,
+        event_id: str = "line-event-1",
+    ) -> bytes:
+        source = {"type": source_type, "userId": user_id}
+        if group_id is not None:
+            source["groupId"] = group_id
         return json.dumps(
             {
                 "events": [
                     {
                         "type": "message",
-                        "webhookEventId": "line-event-1",
-                        "source": {"type": "user", "userId": user_id},
+                        "webhookEventId": event_id,
+                        "source": source,
                         "message": {"type": "text", "id": "line-message-1", "text": text},
                     }
                 ]
@@ -617,17 +629,43 @@ def test_line_channel_config_and_signed_direct_message_are_allowlisted_and_idemp
         assert initial.json() == {
             "configured": False,
             "allowed_user_count": 0,
+            "allowed_group_count": 0,
             "webhook_path": "/webhooks/line",
         }
+        credentials.set(
+            json.dumps({"channel_secret": secret, "allowed_user_ids": [allowed_user]}),
+            "line-channel-config",
+        )
+        legacy_config = client.get("/channels/line", headers=headers)
+        assert legacy_config.status_code == 200
+        assert legacy_config.json()["allowed_group_count"] == 0
+
         configured = client.put(
             "/channels/line",
             headers=headers,
-            json={"channel_secret": secret, "allowed_user_ids": [allowed_user]},
+            json={
+                "channel_secret": secret,
+                "allowed_user_ids": [allowed_user],
+                "allowed_group_ids": [allowed_group],
+            },
         )
         assert configured.status_code == 200, configured.text
         assert configured.json()["allowed_user_count"] == 1
+        assert configured.json()["allowed_group_count"] == 1
         assert "channel_secret" not in configured.text
         assert client.get("/channels/line", headers=headers).json()["configured"] is True
+
+        invalid_group_config = client.put(
+            "/channels/line",
+            headers=headers,
+            json={
+                "channel_secret": secret,
+                "allowed_user_ids": [allowed_user],
+                "allowed_group_ids": ["not-a-line-group-id"],
+            },
+        )
+        assert invalid_group_config.status_code == 422
+        assert client.get("/channels/line", headers=headers).json()["allowed_group_count"] == 1
 
         rejected = request_body(denied_user)
         denied = client.post(
@@ -637,6 +675,53 @@ def test_line_channel_config_and_signed_direct_message_are_allowlisted_and_idemp
         )
         assert denied.status_code == 202
         assert denied.json() == {"accepted_events": 0, "ignored_events": 1, "runs": []}
+
+        rejected_group = request_body(
+            allowed_user,
+            "Group message",
+            source_type="group",
+            group_id=denied_group,
+            event_id="line-group-denied",
+        )
+        denied_group_response = client.post(
+            "/webhooks/line",
+            content=rejected_group,
+            headers={"X-Line-Signature": signature(rejected_group)},
+        )
+        assert denied_group_response.json() == {
+            "accepted_events": 0,
+            "ignored_events": 1,
+            "runs": [],
+        }
+
+        rejected_member = request_body(
+            denied_user,
+            "Group message",
+            source_type="group",
+            group_id=allowed_group,
+            event_id="line-group-member-denied",
+        )
+        denied_member_response = client.post(
+            "/webhooks/line",
+            content=rejected_member,
+            headers={"X-Line-Signature": signature(rejected_member)},
+        )
+        assert denied_member_response.json()["accepted_events"] == 0
+
+        allowed_group_body = request_body(
+            allowed_user,
+            "Group message",
+            source_type="group",
+            group_id=allowed_group,
+            event_id="line-group-accepted",
+        )
+        accepted_group_response = client.post(
+            "/webhooks/line",
+            content=allowed_group_body,
+            headers={"X-Line-Signature": signature(allowed_group_body)},
+        )
+        assert accepted_group_response.status_code == 202
+        assert accepted_group_response.json()["accepted_events"] == 1
 
         body = request_body(allowed_user)
         unsigned = client.post("/webhooks/line", content=body)

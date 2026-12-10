@@ -5662,6 +5662,14 @@
       "LineChannelConfig": {
         "additionalProperties": false,
         "properties": {
+          "allowed_group_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Allowed Group Ids",
+            "type": "array"
+          },
           "allowed_user_ids": {
             "items": {
               "type": "string"
@@ -5689,6 +5697,13 @@
       },
       "LineChannelStatus": {
         "properties": {
+          "allowed_group_count": {
+            "default": 0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Allowed Group Count",
+            "type": "integer"
+          },
           "allowed_user_count": {
             "maximum": 100.0,
             "minimum": 0.0,

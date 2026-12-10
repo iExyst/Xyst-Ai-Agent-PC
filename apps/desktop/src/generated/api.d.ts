@@ -5943,6 +5943,8 @@ export interface components {
         };
         /** LineChannelConfig */
         LineChannelConfig: {
+            /** Allowed Group Ids */
+            allowed_group_ids?: string[];
             /** Allowed User Ids */
             allowed_user_ids: string[];
             /**
@@ -5953,6 +5955,11 @@ export interface components {
         };
         /** LineChannelStatus */
         LineChannelStatus: {
+            /**
+             * Allowed Group Count
+             * @default 0
+             */
+            allowed_group_count: number;
             /** Allowed User Count */
             allowed_user_count: number;
             /** Configured */

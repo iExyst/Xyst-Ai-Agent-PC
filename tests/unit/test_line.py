@@ -56,21 +56,38 @@ def test_line_signature_rejects_tampered_body_and_non_ascii_header() -> None:
         parse_line_webhook(secret=CHANNEL_SECRET, signature="invalid", body=body)
 
 
-def test_line_parser_excludes_group_media_and_lifecycle_events() -> None:
+def test_line_parser_normalizes_allowlistable_group_text_and_excludes_other_events() -> None:
     group = _text_event(event_id="evt-group")
-    group["source"] = {"type": "group", "groupId": "C" + "b" * 32, "userId": LINE_USER_ID}
+    group_id = "C" + "b" * 32
+    group["source"] = {"type": "group", "groupId": group_id, "userId": LINE_USER_ID}
+    room = _text_event(event_id="evt-room")
+    room["source"] = {"type": "room", "roomId": "R" + "c" * 32, "userId": LINE_USER_ID}
     media = _text_event(event_id="evt-image")
     media["message"] = {"type": "image", "id": "msg-image"}
     payload = {
         "events": [
             group,
+            room,
             media,
             {"type": "follow", "webhookEventId": "evt-follow", "source": {"type": "user"}},
         ]
     }
     body, signature = _signed(payload)
 
-    assert parse_line_webhook(secret=CHANNEL_SECRET, signature=signature, body=body) == []
+    events = parse_line_webhook(secret=CHANNEL_SECRET, signature=signature, body=body)
+    assert len(events) == 1
+    assert events[0].event_id == "evt-group"
+    assert events[0].user_id == LINE_USER_ID
+    assert events[0].group_id == group_id
+
+
+def test_line_parser_rejects_group_message_without_valid_group_id() -> None:
+    event = _text_event()
+    event["source"] = {"type": "group", "groupId": "invalid", "userId": LINE_USER_ID}
+    body, signature = _signed({"events": [event]})
+
+    with pytest.raises(InvalidLineWebhook, match="groupId"):
+        parse_line_webhook(secret=CHANNEL_SECRET, signature=signature, body=body)
 
 
 @pytest.mark.parametrize(

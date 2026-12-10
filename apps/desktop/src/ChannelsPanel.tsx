@@ -79,6 +79,7 @@ export function ChannelsPanel({client}:{client:EngineClient}) {
   const [webhookSecret,setWebhookSecret]=useState('');
   const [lineChannelSecret,setLineChannelSecret]=useState('');
   const [lineAllowedUserIds,setLineAllowedUserIds]=useState('');
+  const [lineAllowedGroupIds,setLineAllowedGroupIds]=useState('');
   const [emailAddress,setEmailAddress]=useState('');
   const [emailPassword,setEmailPassword]=useState('');
   const [imapHost,setImapHost]=useState('');
@@ -182,7 +183,7 @@ export function ChannelsPanel({client}:{client:EngineClient}) {
   async function saveLineChannel() {
     setBusy(true);setError('');
     try {
-      setLineStatus(await client.setLineChannel({channel_secret:lineChannelSecret,allowed_user_ids:lineAllowedUserIds.split(',').map(value=>value.trim()).filter(Boolean)}));
+      setLineStatus(await client.setLineChannel({channel_secret:lineChannelSecret,allowed_user_ids:lineAllowedUserIds.split(',').map(value=>value.trim()).filter(Boolean),allowed_group_ids:lineAllowedGroupIds.split(',').map(value=>value.trim()).filter(Boolean)}));
       setLineChannelSecret('');
     }
     catch(failure) {setError(failure instanceof Error?failure.message:'Could not save LINE settings.');}
@@ -191,7 +192,7 @@ export function ChannelsPanel({client}:{client:EngineClient}) {
 
   async function clearLineChannel() {
     setBusy(true);setError('');
-    try {setLineStatus(await client.clearLineChannel());setLineChannelSecret('');setLineAllowedUserIds('');}
+    try {setLineStatus(await client.clearLineChannel());setLineChannelSecret('');setLineAllowedUserIds('');setLineAllowedGroupIds('');}
     catch(failure) {setError(failure instanceof Error?failure.message:'Could not clear LINE settings.');}
     finally {setBusy(false);}
   }
@@ -568,11 +569,12 @@ export function ChannelsPanel({client}:{client:EngineClient}) {
     {webhookRoutes.length>0&&<ul aria-label="Configured webhook routes">{webhookRoutes.map(route=><li key={route.id}><strong>{route.name}</strong> ({route.id}) — {route.callback_url} <span>{route.configured?'credential ready':'credential missing'}</span> <button type="button" onClick={()=>void rotateWebhookRouteCredential(route.id)} disabled={busy}>Rotate route secret</button> <button type="button" onClick={()=>void deleteWebhookRoute(route.id)} disabled={busy}>Remove route</button></li>)}</ul>}
     {webhookRouteSecret&&<div aria-label="New webhook route secret"><p>Copy this route secret to its sender now; it is shown once.</p><code>{webhookRouteSecret}</code><button type="button" onClick={()=>void navigator.clipboard.writeText(webhookRouteSecret).catch(()=>setError('Clipboard access failed; copy the displayed route secret manually.'))} disabled={busy}>Copy route secret</button></div>}
     <h3>LINE (signed text ingress)</h3>
-    <p>Only allowlisted LINE user IDs can start Observe-mode runs. This slice accepts private text messages; group/room events, media and LINE replies are not enabled. Configure your LINE webhook to reach <code>/webhooks/line</code> through an owner-managed HTTPS reverse proxy that exposes only this path; X.A.A. does not provide a public relay.</p>
+    <p>Only allowlisted LINE users can start Observe-mode runs. Group text also requires the group ID to be allowlisted; room events, media and LINE replies are not enabled. IDs and the channel secret are not read back, so re-enter the complete allowlists when changing settings. Configure your LINE webhook to reach <code>/webhooks/line</code> through an owner-managed HTTPS reverse proxy that exposes only this path; X.A.A. does not provide a public relay.</p>
     <label htmlFor="line-channel-secret">LINE channel secret</label><input id="line-channel-secret" type="password" autoComplete="new-password" value={lineChannelSecret} onChange={event=>setLineChannelSecret(event.target.value)} disabled={busy}/>
     <label htmlFor="line-allowed-user-ids">Authorized LINE user IDs (comma separated)</label><input id="line-allowed-user-ids" value={lineAllowedUserIds} onChange={event=>setLineAllowedUserIds(event.target.value)} placeholder="U followed by 32 lowercase hexadecimal characters" disabled={busy}/>
+    <label htmlFor="line-allowed-group-ids">Authorized LINE group IDs (optional, comma separated)</label><input id="line-allowed-group-ids" value={lineAllowedGroupIds} onChange={event=>setLineAllowedGroupIds(event.target.value)} placeholder="C followed by 32 lowercase hexadecimal characters" disabled={busy}/>
     <div className="controls"><button type="button" onClick={()=>void saveLineChannel()} disabled={busy||!lineChannelSecret||!lineAllowedUserIds.trim()}>Save LINE settings</button>{lineStatus?.configured&&<button type="button" onClick={()=>void clearLineChannel()} disabled={busy}>Clear LINE credentials</button>}</div>
-    {lineStatus&&<p role="status">{lineStatus.configured?`LINE is configured for ${lineStatus.allowed_user_count} allowlisted user(s). Webhook path: ${lineStatus.webhook_path}`:'LINE is not configured.'}</p>}
+    {lineStatus&&<p role="status">{lineStatus.configured?`LINE is configured for ${lineStatus.allowed_user_count} allowlisted user(s) and ${lineStatus.allowed_group_count} allowlisted group(s). Webhook path: ${lineStatus.webhook_path}`:'LINE is not configured.'}</p>}
     <h3>Email (authorized senders)</h3>
     <p>Email uses IMAP over verified TLS and SMTP STARTTLS. Only exact allowed senders with a passing DMARC result from the configured receiving mail server can start Observe-mode runs. Replies are text only; ambiguous SMTP outcomes are never retried automatically.</p>
     <label htmlFor="email-address">Mailbox address</label><input id="email-address" type="email" autoComplete="username" value={emailAddress} onChange={event=>setEmailAddress(event.target.value)} disabled={busy}/>

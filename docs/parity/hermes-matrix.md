@@ -1,3 +1,7 @@
+## Accept LINE group text with two allowlists (2026-12-10)
+
+The owner can optionally store group IDs alongside LINE's required user-ID allowlist. X.A.A. accepts a signed group text message only if the event includes a valid sender user ID and both that sender and the group are allowed. Events without user identity are ignored; room events, media, postbacks, replies and push remain unsupported. Prior saved LINE settings remain private-user-only because a missing group list defaults to empty. This matches LINE's documented group source fields and ID formats ([group chat events](https://developers.line.biz/en/docs/messaging-api/group-chats/), [ID formats](https://developers.line.biz/en/faq/)). The local API tests pass (**16 focused tests**), the Channels browser flow passes (**1 test**), and Ruff, strict Pyright, OpenAPI audit (**290 operations, 259 schemas**), contract generation/check, channel inventory audit, desktop typecheck/build pass. No live LINE group or HTTPS proxy was used; `CHANNEL-LINE` remains partial and exact-head acceptance is pending.
+
 ## Record the one-time offline speech retry (2026-12-10)
 
 The user-authorized two-second Windows `System.Speech` retry returned no transcript for “Hello XAA.” The recognizer retained no microphone audio and used no network or model inference. Physical speech capture remains unverified and voice parity remains partial. Evidence: [report](../../.acceptance/physical-microphone-retry-2026-12-10/report.json). Further microphone acceptance is deferred until the final release gate.

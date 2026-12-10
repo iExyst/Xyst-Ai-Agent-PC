@@ -44,7 +44,7 @@ XAA_CHANNEL_SLICES: dict[str, XaaChannelSlice] = {
             "apps/desktop/src/api/client.ts",
         ],
         "status": "implemented_partial",
-        "scope": "The owner stores the LINE channel secret and explicit user-ID allowlist in Windows Credential Manager. The webhook verifies X-Line-Signature over the exact bounded request body, accepts at most 100 events and 5,000 characters per text, and starts idempotent LM Studio-only Observe-mode runs for allowlisted private-user messages. Group/room events, media, postbacks, reply-token sends and push are not implemented. A public HTTPS reverse proxy is required to reach the loopback API; no live LINE account or reverse proxy has been tested.",
+        "scope": "The owner stores the LINE channel secret, explicit user-ID allowlist, and optional group-ID allowlist in Windows Credential Manager. The webhook verifies X-Line-Signature over the exact bounded request body, accepts at most 100 events and 5,000 characters per text, and starts idempotent LM Studio-only Observe-mode runs for allowlisted private-user messages or group messages whose sender and group are both allowlisted. Room events, media, postbacks, reply-token sends and push are not implemented. A public HTTPS reverse proxy is required to reach the loopback API; no live LINE account or reverse proxy has been tested.",
     },
     "irc": {
         "module": "TLS/SASL IRC text client and durable run/reply channel",

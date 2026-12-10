@@ -1,3 +1,7 @@
+## Accept LINE group text with two allowlists (2026-12-10)
+
+Signed LINE text ingress now accepts a group message only when both the sender's user ID and the group ID are explicitly allowlisted. Legacy credential records without a group list continue to load with no groups enabled. Missing sender IDs, unlisted groups/users, rooms, non-text events, and media do not start runs. API/LINE focused tests pass (**16 passed**), the Channels UI flow passes (**1 browser test**), and Ruff, strict Pyright, OpenAPI audit (**290 operations, 259 schemas**), generated API types, channel inventory, desktop typecheck, and production build pass. No live LINE group or webhook proxy was used; `CHANNEL-LINE` remains partial and exact-head source acceptance is pending.
+
 ## Record the one-time offline speech retry (2026-12-10)
 
 The user-authorized two-second Windows `System.Speech` retry returned no transcript for “Hello XAA.” No microphone audio was retained, no network was used, and no model inference was requested. This attempt does not verify physical speech capture; voice parity remains partial. Evidence: [report](../.acceptance/physical-microphone-retry-2026-12-10/report.json). No further microphone retry is planned before the final acceptance stage.

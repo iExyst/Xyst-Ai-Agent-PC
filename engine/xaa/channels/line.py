@@ -15,6 +15,7 @@ MAX_LINE_EVENTS = 100
 MAX_LINE_TEXT_CHARS = 5_000
 _EVENT_ID = re.compile(r"[A-Za-z0-9._:-]{1,128}\Z")
 _USER_ID = re.compile(r"U[0-9a-f]{32}\Z")
+_GROUP_ID = re.compile(r"C[0-9a-f]{32}\Z")
 
 
 class InvalidLineWebhook(ValueError):
@@ -25,6 +26,7 @@ class InvalidLineWebhook(ValueError):
 class LineTextEvent:
     event_id: str
     user_id: str
+    group_id: str | None
     text: str
     request_digest: str
 
@@ -45,8 +47,9 @@ def verify_line_signature(*, secret: str, signature: str | None, body: bytes) ->
 def parse_line_webhook(*, secret: str, signature: str | None, body: bytes) -> list[LineTextEvent]:
     """Authenticate and normalize at most 100 user-authored text events.
 
-    Group/room, postback, lifecycle, and media events are deliberately excluded from this
-    first bounded slice. Non-text event types are ignored; malformed message events fail closed.
+    Room, postback, lifecycle, and media events are deliberately excluded from this bounded
+    slice. Group text is normalized but only admitted later when both source IDs are allowlisted.
+    Non-text event types are ignored; malformed supported message events fail closed.
     """
     if len(body) > MAX_LINE_WEBHOOK_BYTES:
         raise InvalidLineWebhook("LINE webhook body exceeds 1 MiB.")
@@ -89,11 +92,19 @@ def parse_line_webhook(*, secret: str, signature: str | None, body: bytes) -> li
         text = message.get("text")
         if not isinstance(event_id, str) or _EVENT_ID.fullmatch(event_id) is None:
             raise InvalidLineWebhook("LINE text event is missing a valid webhookEventId.")
-        if (
-            source.get("type") != "user"
-            or not isinstance(user_id, str)
-            or _USER_ID.fullmatch(user_id) is None
-        ):
+        if not isinstance(user_id, str) or _USER_ID.fullmatch(user_id) is None:
+            continue
+        source_type = source.get("type")
+        group_id: str | None = None
+        if source_type == "group":
+            candidate_group_id = source.get("groupId")
+            if (
+                not isinstance(candidate_group_id, str)
+                or _GROUP_ID.fullmatch(candidate_group_id) is None
+            ):
+                raise InvalidLineWebhook("LINE group text event is missing a valid groupId.")
+            group_id = candidate_group_id
+        elif source_type != "user":
             continue
         if not isinstance(text, str) or not text.strip() or len(text) > MAX_LINE_TEXT_CHARS:
             raise InvalidLineWebhook("LINE text message is empty or exceeds 5,000 characters.")
@@ -102,6 +113,7 @@ def parse_line_webhook(*, secret: str, signature: str | None, body: bytes) -> li
             LineTextEvent(
                 event_id=event_id,
                 user_id=user_id,
+                group_id=group_id,
                 text=text,
                 request_digest=hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
             )
