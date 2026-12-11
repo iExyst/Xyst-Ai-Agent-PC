@@ -1,6 +1,6 @@
 # Locked dependency and license metadata inventory
 
-Snapshot date: 2026-12-04. This is an inventory of the current lockfiles and build environment, not a legal opinion or a complete third-party notice bundle.
+Snapshot date: 2026-12-10. This is an inventory of the current lockfiles and build environment, not a legal opinion or a complete third-party notice bundle.
 
 ## Scope and collection
 
@@ -12,6 +12,8 @@ Snapshot date: 2026-12-04. This is an inventory of the current lockfiles and bui
 License expressions below are copied from package metadata without normalization. A package expression such as `MIT OR Apache-2.0` must be reviewed with the package license text; it is not a substitute for that text.
 
 ## Release review findings
+
+- Rechecked on 2026-12-10 with `uv run python scripts/verify_release_notice_coverage.py`: the notice verifier passed for all scoped locked packages (Python=83, npm=5, Windows-target Cargo=247), and the complete lock-resolution inventory matched (Python=84 including X.A.A., npm=61, Cargo=411). This verifies package/version coverage and its documented set of selected license texts; it does not complete full-text, copyright, compatibility, or legal review.
 
 - The Windows installer workflow runs `scripts/verify_release_notice_coverage.py` after restoring Python, npm, and Rust tooling. It compares all locked Python third-party packages, the resolved npm production tree, and Cargo's `x86_64-pc-windows-msvc` dependency graph with explicit package/version attribution lists and verified-source records in `THIRD_PARTY_NOTICES.md`; names appearing only in license text or SPDX metadata do not count as attributed packages. It also checks that those scoped lock packages appear in this inventory. The verifier compares all displayed PDFium license texts with the locked pypdfium2 wheel; the license source files for PyInstaller, PyInstaller hooks, Pillow, Playwright, Agent Client Protocol, PyYAML, uritemplate, tzdata and packaging with their pinned installed wheels; all five shipped npm runtime package notices with their installed sources; and the bundled SoundFile/NumPy audio license files plus SoundFile's native codec copyright/source inventory with their locked wheel sources. Other license text accuracy, copyright notices, license compatibility, and legal completeness remain unverified.
 - The same Windows installer check compares the complete Python lock, Windows-installed npm dependency tree, and full Cargo lock against the inventory and rejects both missing and stale rows. This catches retired packages as well as additions. The current resolution-source counts are Python=84, npm=61, and Rust/Cargo=411 (the Python count includes the first-party X.A.A. package; 83 are third-party). Notice attribution remains scoped to shipped production npm dependencies and Windows-target Cargo dependencies.
