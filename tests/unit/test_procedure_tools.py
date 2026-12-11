@@ -34,7 +34,7 @@ from xaa.storage.skills import (
 def test_procedure_catalog_contract_declares_bounded_read() -> None:
     contract = PROCEDURE_CATALOG_CONTRACT
     assert contract["name"] == "procedure.catalog"
-    assert contract["version"] == "4"
+    assert contract["version"] == "5"
     assert contract["permissions"] == ["procedure.catalog.read"]
     assert contract["effect"] == "read"
     assert contract["input_schema"] == ProcedureCatalogArguments.model_json_schema()
@@ -52,11 +52,10 @@ def test_procedure_catalog_keeps_external_pagination_independent_and_bounded() -
     with pytest.raises(ValueError):
         ProcedureCatalogArguments.model_validate({"offset": 100})
     assert (
-        ProcedureCatalogArguments.model_validate({"external_offset": 139263}).external_offset
-        == 139263
+        ProcedureCatalogArguments.model_validate({"external_offset": 1087}).external_offset == 1087
     )
     with pytest.raises(ValueError):
-        ProcedureCatalogArguments.model_validate({"external_offset": 139264})
+        ProcedureCatalogArguments.model_validate({"external_offset": 1088})
 
     scan = ProcedureSearchRootScan(
         root_id="root-id",
@@ -79,7 +78,22 @@ def test_procedure_catalog_keeps_external_pagination_independent_and_bounded() -
                         }
                         for index in range(64)
                     ],
-                }
+                },
+                {
+                    "name": "second-package",
+                    "package_path": "second",
+                    "source_format": "hermes_skill",
+                    "skills": [
+                        {
+                            "name": "beyond-root-cap",
+                            "path": "SKILL.md",
+                            "description": "must not exceed the saved 64-skill root cap",
+                            "category": "",
+                            "allowed_tools": [],
+                            "declared_requirements": {},
+                        }
+                    ],
+                },
             ]
         },
         catalog_sha256="0" * 64,
@@ -221,6 +235,73 @@ def test_procedure_catalog_applies_source_precedence_and_reports_same_tier_colli
         ]
         == 17
     )
+
+
+def test_procedure_catalog_resolves_declared_directory_and_relative_path_aliases():
+    def scan(root_id: str, package_path: str, skill_name: str, skill_path: str):
+        return ProcedureSearchRootScan(
+            root_id=root_id,
+            root_path=f"C:/private/{root_id}",
+            root_kind="creation_directory" if root_id == "create" else "external",
+            scanned_at="2026-12-11T00:00:00Z",
+            catalog={
+                "packages": [
+                    {
+                        "name": "package",
+                        "package_path": package_path,
+                        "source_format": "hermes_skill",
+                        "skills": [
+                            {
+                                "name": skill_name,
+                                "path": skill_path,
+                                "description": "metadata only",
+                                "category": "",
+                                "allowed_tools": [],
+                                "declared_requirements": {},
+                            }
+                        ],
+                    }
+                ]
+            },
+            catalog_sha256="0" * 64,
+        )
+
+    result = external_procedure_catalog_page(
+        [
+            scan("create", "group/plugin", "declared-a", "skills/shared/SKILL.md"),
+            scan("external-a", "other/plugin", "declared-b", "skills/shared/SKILL.md"),
+            scan("external-b", "third/plugin", "declared-c", "skills/shared/SKILL.md"),
+            scan("external-c", "fourth/plugin", "declared-d", "skills/collision/SKILL.md"),
+            scan("external-d", "fifth/plugin", "declared-e", "skills/collision/SKILL.md"),
+        ],
+        limit=20,
+        offset=0,
+        category=None,
+        available_tools=set(),
+        toolsets=set(),
+        current_platform="windows",
+    )
+    entries = {item["skill_name"]: item for item in result["external_procedures"]}
+    assert entries["declared-a"]["resolution"] == "unique"
+    assert entries["declared-b"]["resolution"] == "unique"
+    assert entries["declared-c"]["resolution"] == "unique"
+    aliases_a = {item["name"]: item["resolution"] for item in entries["declared-a"]["aliases"]}
+    aliases_b = {item["name"]: item["resolution"] for item in entries["declared-b"]["aliases"]}
+    assert aliases_a == {
+        "declared-a": "unique",
+        "shared": "unique",
+        "group/plugin/skills/shared": "unique",
+    }
+    assert aliases_b["shared"] == "shadowed"
+    aliases_c = {item["name"]: item["resolution"] for item in entries["declared-c"]["aliases"]}
+    assert aliases_c["shared"] == "shadowed"
+    aliases_d = {item["name"]: item["resolution"] for item in entries["declared-d"]["aliases"]}
+    aliases_e = {item["name"]: item["resolution"] for item in entries["declared-e"]["aliases"]}
+    assert aliases_d["collision"] == "ambiguous"
+    assert aliases_e["collision"] == "ambiguous"
+    assert all("C:/private" not in str(item) for item in entries.values())
+    alias_schema = PROCEDURE_CATALOG_CONTRACT["output_schema"]["oneOf"][0]["properties"]
+    assert alias_schema["external_procedures"]["items"]["properties"]["aliases"]["maxItems"] == 3
 
 
 def test_procedure_catalog_schema_is_used_by_coordinator(workspace_tmp_path) -> None:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Set as AbstractSet
+from pathlib import PurePosixPath
 from typing import Any, cast
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -25,11 +26,8 @@ PROCEDURE_WRITE_RESULT_BYTES = MODEL_PROCEDURE_RESULT_BYTES
 MAX_EXTERNAL_CATALOG_ROOTS = 17  # 16 owner roots plus the configured creation directory.
 MAX_EXTERNAL_CATALOG_PACKAGES_PER_ROOT = 128
 MAX_EXTERNAL_CATALOG_SKILLS_PER_PACKAGE = 64
-MAX_EXTERNAL_CATALOG_ENTRIES = (
-    MAX_EXTERNAL_CATALOG_ROOTS
-    * MAX_EXTERNAL_CATALOG_PACKAGES_PER_ROOT
-    * MAX_EXTERNAL_CATALOG_SKILLS_PER_PACKAGE
-)
+MAX_EXTERNAL_CATALOG_SKILLS_PER_ROOT = 64
+MAX_EXTERNAL_CATALOG_ENTRIES = MAX_EXTERNAL_CATALOG_ROOTS * MAX_EXTERNAL_CATALOG_SKILLS_PER_ROOT
 
 
 class ProcedureCatalogArguments(BaseModel):
@@ -105,6 +103,7 @@ _EXTERNAL_PROCEDURE_ITEM = {
         "declared_requirements",
         "availability",
         "resolution",
+        "aliases",
     ],
     "properties": {
         "id": {"type": "string", "maxLength": 64},
@@ -126,9 +125,47 @@ _EXTERNAL_PROCEDURE_ITEM = {
         "declared_requirements": {"type": "object", "additionalProperties": True},
         "availability": {"const": "import_required_before_review"},
         "resolution": {"enum": ["unique", "shadowed", "ambiguous"]},
+        "aliases": {
+            "type": "array",
+            "maxItems": 3,
+            "items": {
+                "type": "object",
+                "required": ["name", "resolution"],
+                "properties": {
+                    "name": {"type": "string", "maxLength": 512},
+                    "resolution": {"enum": ["unique", "shadowed", "ambiguous"]},
+                },
+                "additionalProperties": False,
+            },
+        },
     },
     "additionalProperties": False,
 }
+
+
+def _external_procedure_aliases(
+    declared_name: str, package_path: str, skill_path: str
+) -> list[dict[str, str]]:
+    """Return bounded Hermes identifiers without exposing the absolute owner root."""
+    package = PurePosixPath(package_path)
+    skill = PurePosixPath(skill_path)
+    if package.is_absolute() or skill.is_absolute() or ".." in package.parts or ".." in skill.parts:
+        return [{"name": declared_name[:512], "resolution": "unique"}]
+    skill_directory = skill.parent
+    relative_directory = package / skill_directory
+    if relative_directory == PurePosixPath("."):
+        relative_directory = PurePosixPath()
+    possible = [declared_name, skill_directory.name, relative_directory.as_posix()]
+    aliases: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for raw_alias in possible:
+        alias = raw_alias.strip("/") if raw_alias not in {"", "."} else ""
+        folded = alias.casefold()
+        if not alias or len(alias) > 512 or folded in seen:
+            continue
+        seen.add(folded)
+        aliases.append({"name": alias, "resolution": "unique"})
+    return aliases
 
 
 def external_procedure_catalog_page(
@@ -163,6 +200,7 @@ def external_procedure_catalog_page(
             )
             continue
         packages = cast(list[Any], raw_packages)
+        remaining_skills = MAX_EXTERNAL_CATALOG_SKILLS_PER_ROOT
         for raw_package in packages[:MAX_EXTERNAL_CATALOG_PACKAGES_PER_ROOT]:
             if not isinstance(raw_package, dict):
                 continue
@@ -180,6 +218,8 @@ def external_procedure_catalog_page(
             ):
                 continue
             for raw_skill in cast(list[Any], skills)[:MAX_EXTERNAL_CATALOG_SKILLS_PER_PACKAGE]:
+                if remaining_skills <= 0:
+                    break
                 if not isinstance(raw_skill, dict):
                     continue
                 skill = cast(dict[str, Any], raw_skill)
@@ -232,8 +272,14 @@ def external_procedure_catalog_page(
                         "declared_requirements": requirements,
                         "availability": "import_required_before_review",
                         "resolution": "unique",
+                        "aliases": _external_procedure_aliases(
+                            skill_name, package_path, skill_path
+                        ),
                     }
                 )
+                remaining_skills -= 1
+            if remaining_skills <= 0:
+                break
         raw_diagnostics: Any = catalog.get("diagnostics", [])
         if isinstance(raw_diagnostics, list):
             for raw_item in cast(list[Any], raw_diagnostics)[:128]:
@@ -245,36 +291,47 @@ def external_procedure_catalog_page(
                         diagnostics.append(
                             {"root_id": scan.root_id, "path": path[:512], "message": message[:240]}
                         )
-    by_name: dict[str, list[dict[str, Any]]] = {}
-    for entry in entries:
-        by_name.setdefault(entry["skill_name"].casefold(), []).append(entry)
     higher_names = {name.casefold() for name in higher_precedence_names}
-    for name, candidates in by_name.items():
-        if name in higher_names:
-            for candidate in candidates:
-                candidate["resolution"] = "shadowed"
+    alias_owners: dict[str, list[tuple[int, int]]] = {}
+    for index, entry in enumerate(entries):
+        for alias_index, alias in enumerate(entry["aliases"]):
+            alias_owners.setdefault(alias["name"].casefold(), []).append((index, alias_index))
+    ambiguous_diagnostics: set[tuple[str, str]] = set()
+    for alias, owners in alias_owners.items():
+        if alias in higher_names:
+            for entry_index, alias_index in owners:
+                entries[entry_index]["aliases"][alias_index]["resolution"] = "shadowed"
             continue
+        candidates = [entries[index] for index, _ in owners]
         tiers = [2 if item["root_kind"] == "creation_directory" else 3 for item in candidates]
         winning_tier = min(tiers)
-        winning = [
-            item for item, tier in zip(candidates, tiers, strict=True) if tier == winning_tier
-        ]
-        if len(winning) == 1:
-            winning[0]["resolution"] = "unique"
-        else:
-            for candidate in winning:
-                candidate["resolution"] = "ambiguous"
-            for root_id in sorted({item["root_id"] for item in winning}):
-                diagnostics.append(
-                    {
-                        "root_id": root_id,
-                        "path": ".",
-                        "message": "Same-tier procedure names collide across scanned sources; import requires owner disambiguation.",
-                    }
-                )
-        for candidate, tier in zip(candidates, tiers, strict=True):
-            if tier > winning_tier:
-                candidate["resolution"] = "shadowed"
+        winning_positions = [i for i, tier in enumerate(tiers) if tier == winning_tier]
+        alias_resolution = "unique" if len(winning_positions) == 1 else "ambiguous"
+        for position, (entry_index, alias_index) in enumerate(owners):
+            resolution = alias_resolution if tiers[position] == winning_tier else "shadowed"
+            entries[entry_index]["aliases"][alias_index]["resolution"] = resolution
+        if alias_resolution == "ambiguous":
+            for position in winning_positions:
+                root_id = candidates[position]["root_id"]
+                diagnostic_key = (root_id, alias)
+                if diagnostic_key not in ambiguous_diagnostics:
+                    ambiguous_diagnostics.add(diagnostic_key)
+                    diagnostics.append(
+                        {
+                            "root_id": root_id,
+                            "path": ".",
+                            "message": "Same-tier procedure aliases collide across scanned sources; import requires owner disambiguation.",
+                        }
+                    )
+    for entry in entries:
+        declared_name = entry["skill_name"].casefold()
+        declared_alias = next(
+            (alias for alias in entry["aliases"] if alias["name"].casefold() == declared_name),
+            None,
+        )
+        entry["resolution"] = (
+            declared_alias["resolution"] if declared_alias is not None else "unique"
+        )
 
     entries.sort(
         key=lambda item: (
@@ -297,7 +354,7 @@ def external_procedure_catalog_page(
 
 PROCEDURE_CATALOG_CONTRACT: dict[str, Any] = {
     "name": "procedure.catalog",
-    "version": "4",
+    "version": "5",
     "operation": "list_saved_and_owner_scanned_procedure_metadata",
     "permissions": ["procedure.catalog.read"],
     "effect": "read",
