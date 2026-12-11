@@ -125,9 +125,9 @@ export function AgentPluginsPanel({client,onImported}:{client:EngineClient;onImp
     catch (failure) {setError(failure instanceof Error?failure.message:String(failure));}
     finally {setBusy(false);}
   }
-  async function discoverRoot(path:string) {
+  async function discoverRoot(path:string,savedRootId?:string) {
     setBusy(true);setError('');setNotice('');
-    try {setRoot(path);setManagedRoot('');setResult(await client.discoverAgentPlugins(path));}
+    try {setRoot(path);setManagedRoot('');setResult(await (savedRootId?client.scanExternalSkillRoot(savedRootId):client.discoverAgentPlugins(path)));}
     catch (failure) {setError(failure instanceof Error?failure.message:String(failure));}
     finally {setBusy(false);}
   }
@@ -229,7 +229,7 @@ export function AgentPluginsPanel({client,onImported}:{client:EngineClient;onImp
   return <section aria-label="Agent plugin package discovery">
     <h2>Agent plugin packages</h2>
     <p>Discovery does not run commands, connect servers, or register tools. Importing a skill reads its bounded text into an inactive candidate for review.</p>
-    <section aria-label="Saved external procedure roots"><h3>External procedure roots</h3><p>Saved roots are scanned only when selected. Discovery does not execute files; imported procedures remain candidates until reviewed and activated.</p><button disabled={busy} onClick={()=>void addExternalRoots()}>Add external roots</button>{externalRoots.length===0?<p>No external roots saved.</p>:<ul>{externalRoots.map(item=><li key={item.id}><code>{item.root_path}</code> <button disabled={busy} onClick={()=>void discoverRoot(item.root_path)}>Discover this root</button> <button disabled={busy} onClick={()=>void forgetExternalRoot(item)}>Forget root</button></li>)}</ul>}</section>
+    <section aria-label="Saved external procedure roots"><h3>External procedure roots</h3><p>Saved roots are scanned only when selected. Discovery does not execute files; imported procedures remain candidates until reviewed and activated.</p><button disabled={busy} onClick={()=>void addExternalRoots()}>Add external roots</button>{externalRoots.length===0?<p>No external roots saved.</p>:<ul>{externalRoots.map(item=><li key={item.id}><code>{item.root_path}</code> <button disabled={busy} onClick={()=>void discoverRoot(item.root_path,item.id)}>Discover this root</button> <button disabled={busy} onClick={()=>void forgetExternalRoot(item)}>Forget root</button></li>)}</ul>}</section>
     <button disabled={busy} onClick={()=>void installArchive()}>{busy?'Installing…':'Install plugin ZIP'}</button>
     <button disabled={busy} onClick={()=>void discoverInstalled()}>Show installed packages</button>
     <button disabled={busy} onClick={()=>void discoverPackageData()}>Show retained package data</button>

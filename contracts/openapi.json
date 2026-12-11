@@ -19321,6 +19321,50 @@
         "summary": "Remove External Skill Root"
       }
     },
+    "/extensions/skill-roots/{root_id}/scan": {
+      "post": {
+        "operationId": "scan_external_skill_root_extensions_skill_roots__root_id__scan_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "root_id",
+            "required": true,
+            "schema": {
+              "title": "Root Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginDiscovery"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Scan External Skill Root"
+      }
+    },
     "/health": {
       "get": {
         "operationId": "health_health_get",

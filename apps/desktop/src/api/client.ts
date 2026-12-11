@@ -295,6 +295,7 @@ export class EngineClient {
   discoverAgentPlugins(root:string):Promise<PluginDiscovery>{return this.#request('/extensions/packages/discover',{method:'POST',body:JSON.stringify({root})});}
   listExternalSkillRoots():Promise<ProcedureSearchRoot[]>{return this.#request('/extensions/skill-roots');}
   addExternalSkillRoot(root_path:string):Promise<ProcedureSearchRoot>{return this.#request('/extensions/skill-roots',{method:'POST',body:JSON.stringify({root_path})});}
+  scanExternalSkillRoot(rootId:string):Promise<PluginDiscovery>{return this.#request(`/extensions/skill-roots/${encodeURIComponent(rootId)}/scan`,{method:'POST'});}
   removeExternalSkillRoot(rootId:string):Promise<void>{return this.#request(`/extensions/skill-roots/${encodeURIComponent(rootId)}`,{method:'DELETE'});}
   listInstalledAgentPlugins():Promise<PluginDiscovery>{return this.#request('/extensions/packages/installed',{method:'GET'});}
   installAgentPluginArchive(archive_path:string):Promise<PluginInstallResult>{return this.#request('/extensions/packages/install',{method:'POST',body:JSON.stringify({archive_path})});}

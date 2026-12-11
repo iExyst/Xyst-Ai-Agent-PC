@@ -1646,6 +1646,113 @@ def _qualified_plugin_skill_name(package_name: str, skill_name: str, root_scope:
     return f"{prefix}-{digest}"
 
 
+def _procedure_search_catalog_snapshot(
+    root_path: str, discovery: PluginDiscovery
+) -> dict[str, Any]:
+    """Keep bounded, root-relative procedure metadata for model catalog reads."""
+    root = Path(root_path).resolve(strict=True)
+    packages: list[dict[str, Any]] = []
+    diagnostics: list[dict[str, str]] = []
+    for item in discovery.diagnostics[:128]:
+        diagnostic_path = "."
+        try:
+            raw_path = Path(item.path)
+            candidate = (
+                raw_path.resolve(strict=False)
+                if raw_path.is_absolute()
+                else (root / raw_path).resolve(strict=False)
+            )
+            diagnostic_path = candidate.relative_to(root).as_posix() or "."
+        except (OSError, RuntimeError, ValueError):
+            pass
+        if Path(diagnostic_path).is_absolute() or ".." in Path(diagnostic_path).parts:
+            diagnostic_path = "."
+        diagnostics.append(
+            {
+                "path": diagnostic_path[:512],
+                "message": "Owner scan reported an issue; inspect Integrations for full details.",
+            }
+        )
+    remaining_skills = 64
+    truncated = False
+    for package in discovery.packages:
+        package_path = Path(package.path).resolve(strict=True)
+        try:
+            relative_package = package_path.relative_to(root).as_posix()
+        except ValueError:
+            diagnostics.append(
+                {
+                    "path": ".",
+                    "message": "discovered package escaped its saved root and was omitted",
+                }
+            )
+            continue
+        skills: list[dict[str, Any]] = []
+        for skill in package.skills:
+            if remaining_skills <= 0:
+                truncated = True
+                break
+            relative_skill = Path(skill.path).as_posix()
+            if Path(relative_skill).is_absolute() or ".." in Path(relative_skill).parts:
+                diagnostics.append(
+                    {
+                        "path": relative_package[:512],
+                        "message": "discovered skill path was invalid and was omitted",
+                    }
+                )
+                continue
+            declared_requirements: dict[str, Any] = {}
+            requirements_truncated = False
+            for key, value in sorted(skill.declared_requirements.items()):
+                if isinstance(value, list):
+                    values = cast(list[Any], value)
+                    bounded_value: Any = values[:16]
+                    requirements_truncated = requirements_truncated or len(values) > 16
+                elif isinstance(value, (str, bool, int)):
+                    bounded_value = value[:256] if isinstance(value, str) else value
+                else:
+                    continue
+                candidate = {**declared_requirements, key[:64]: bounded_value}
+                if len(json.dumps(candidate, ensure_ascii=True).encode("ascii")) > 2048:
+                    requirements_truncated = True
+                    break
+                declared_requirements = candidate
+            if requirements_truncated:
+                declared_requirements["truncated"] = True
+            skills.append(
+                {
+                    "name": skill.name[:128],
+                    "path": relative_skill[:512],
+                    "description": skill.description[:256],
+                    "category": (skill.category or "")[:64],
+                    "allowed_tools": skill.allowed_tools[:16],
+                    "declared_requirements": declared_requirements,
+                }
+            )
+            remaining_skills -= 1
+        packages.append(
+            {
+                "name": package.name[:64],
+                "version": (package.version or "")[:128],
+                "description": (package.description or "")[:256],
+                "package_path": relative_package[:512],
+                "source_format": (
+                    "agent_plugins_v1"
+                    if (package_path / "plugin.json").is_file()
+                    else "hermes_skill"
+                ),
+                "skills": skills,
+            }
+        )
+        if truncated:
+            break
+    if truncated:
+        diagnostics.append(
+            {"path": ".", "message": "external catalog snapshot capped at 64 procedures"}
+        )
+    return {"packages": packages[:128], "diagnostics": diagnostics}
+
+
 class PluginMCPImportRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     root: str = Field(min_length=1, max_length=2048)
@@ -2692,6 +2799,28 @@ def create_app(
         if not procedure_search_roots.remove(root_id):
             raise HTTPException(status_code=404, detail="External skill root not found.")
         return Response(status_code=204)
+
+    @app.post("/extensions/skill-roots/{root_id}/scan", response_model=PluginDiscovery)
+    def scan_external_skill_root(root_id: str, _: None = Depends(authenticate)) -> PluginDiscovery:
+        saved_root = procedure_search_roots.get(root_id)
+        if saved_root is None:
+            raise HTTPException(status_code=404, detail="External skill root not found.")
+        try:
+            canonical_root = ProcedureSearchRootStore.canonical_root(saved_root.root_path)
+            if canonical_root != saved_root.root_path:
+                raise ValueError("saved external skill root changed identity")
+            discovery = discover_agent_plugins(saved_root.root_path)
+            snapshot = _procedure_search_catalog_snapshot(saved_root.root_path, discovery)
+            procedure_search_roots.save_scan(root_id, snapshot)
+            return discovery
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="External skill root was removed.") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except OSError as exc:
+            raise HTTPException(
+                status_code=400, detail="Saved external skill root could not be scanned."
+            ) from exc
 
     @app.get("/extensions/packages/installed", response_model=PluginDiscovery)
     def discover_installed_extension_packages(

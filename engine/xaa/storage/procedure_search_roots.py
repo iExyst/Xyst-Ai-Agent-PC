@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import sqlite3
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict
@@ -13,6 +15,7 @@ from pydantic import BaseModel, ConfigDict
 from xaa.storage.runs import RunStore, utc_now
 
 MAX_PROCEDURE_SEARCH_ROOTS = 16
+MAX_PROCEDURE_SEARCH_CATALOG_BYTES = 512 * 1024
 
 
 class ProcedureSearchRoot(BaseModel):
@@ -21,6 +24,16 @@ class ProcedureSearchRoot(BaseModel):
     id: str
     root_path: str
     created_at: str
+
+
+class ProcedureSearchRootScan(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    root_id: str
+    root_path: str
+    scanned_at: str
+    catalog: dict[str, Any]
+    catalog_sha256: str
 
 
 class ProcedureSearchRootConflict(ValueError):
@@ -32,7 +45,7 @@ class ProcedureSearchRootStore:
         self.runs = runs
 
     @staticmethod
-    def _canonical_root(value: str) -> str:
+    def canonical_root(value: str) -> str:
         try:
             root = Path(value).expanduser().resolve(strict=True)
         except (OSError, RuntimeError) as exc:
@@ -55,8 +68,82 @@ class ProcedureSearchRootStore:
             ).fetchall()
         return [self._record(row) for row in rows]
 
+    def get(self, identity: str) -> ProcedureSearchRoot | None:
+        with self.runs.connection() as connection:
+            row = connection.execute(
+                "SELECT id,root_path,created_at FROM procedure_search_roots WHERE id=?",
+                (identity,),
+            ).fetchone()
+        return self._record(row) if row is not None else None
+
+    def list_scans(self) -> list[ProcedureSearchRootScan]:
+        with self.runs.connection() as connection:
+            rows = connection.execute(
+                "SELECT roots.id,roots.root_path,roots.created_at,scans.scanned_at,"
+                "scans.catalog_json,scans.catalog_sha256 FROM procedure_search_roots roots "
+                "JOIN procedure_search_root_scans scans ON scans.root_id=roots.id "
+                "ORDER BY roots.root_path COLLATE NOCASE,roots.id"
+            ).fetchall()
+        result: list[ProcedureSearchRootScan] = []
+        for row in rows:
+            encoded = row["catalog_json"]
+            if not isinstance(encoded, str):
+                continue
+            try:
+                encoded_bytes = encoded.encode("ascii")
+            except UnicodeEncodeError:
+                continue
+            if hashlib.sha256(encoded_bytes).hexdigest() != str(row["catalog_sha256"]):
+                continue
+            try:
+                catalog: Any = json.loads(encoded)
+            except (TypeError, json.JSONDecodeError):
+                continue
+            if not isinstance(catalog, dict):
+                continue
+            catalog = cast(dict[str, Any], catalog)
+            result.append(
+                ProcedureSearchRootScan(
+                    root_id=str(row["id"]),
+                    root_path=str(row["root_path"]),
+                    scanned_at=str(row["scanned_at"]),
+                    catalog=catalog,
+                    catalog_sha256=str(row["catalog_sha256"]),
+                )
+            )
+        return result
+
+    def save_scan(self, identity: str, catalog: dict[str, Any]) -> ProcedureSearchRootScan:
+        encoded = json.dumps(catalog, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
+        raw = encoded.encode("ascii")
+        if len(raw) > MAX_PROCEDURE_SEARCH_CATALOG_BYTES:
+            raise ValueError("External procedure scan metadata exceeds the 512 KiB limit.")
+        scanned_at = utc_now()
+        catalog_sha256 = hashlib.sha256(raw).hexdigest()
+        with self.runs.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            root = connection.execute(
+                "SELECT id,root_path FROM procedure_search_roots WHERE id=?", (identity,)
+            ).fetchone()
+            if root is None:
+                raise KeyError(identity)
+            connection.execute(
+                "INSERT INTO procedure_search_root_scans(root_id,scanned_at,catalog_json,catalog_sha256) "
+                "VALUES(?,?,?,?) ON CONFLICT(root_id) DO UPDATE SET scanned_at=excluded.scanned_at,"
+                "catalog_json=excluded.catalog_json,catalog_sha256=excluded.catalog_sha256",
+                (identity, scanned_at, encoded, catalog_sha256),
+            )
+            root_path = str(root["root_path"])
+        return ProcedureSearchRootScan(
+            root_id=identity,
+            root_path=root_path,
+            scanned_at=scanned_at,
+            catalog=catalog,
+            catalog_sha256=catalog_sha256,
+        )
+
     def add(self, value: str) -> ProcedureSearchRoot:
-        root_path = self._canonical_root(value)
+        root_path = self.canonical_root(value)
         with self.runs.connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             existing = connection.execute(

@@ -11,6 +11,7 @@ from xaa.providers.lm_studio import LMStudioProvider
 from xaa.runtime.coordinator import Coordinator
 from xaa.runtime.states import RunState
 from xaa.storage.cli_chat import ChatSessionActiveError, CLIChatStore
+from xaa.storage.procedure_search_roots import ProcedureSearchRootStore
 from xaa.storage.runs import RunStore
 from xaa.storage.skills import SkillDraft, SkillStore
 
@@ -1358,6 +1359,43 @@ async def test_model_catalog_lists_untrusted_metadata_without_selecting_procedur
     add_imported("Current platform", {"platforms": [current_platform]})
     add_imported("Other platform", {"platforms": [other_platform]})
 
+    external_root = workspace_tmp_path / "external-procedures"
+    external_root.mkdir()
+    root_record = ProcedureSearchRootStore(store).add(str(external_root))
+    ProcedureSearchRootStore(store).save_scan(
+        root_record.id,
+        {
+            "packages": [
+                {
+                    "name": "external-tools",
+                    "version": "1.0.0",
+                    "description": "Untrusted package description.",
+                    "package_path": "nested/package",
+                    "source_format": "agent_plugins_v1",
+                    "skills": [
+                        {
+                            "name": "external-summary",
+                            "path": "skills/external-summary/SKILL.md",
+                            "description": "External summary metadata.",
+                            "category": "engineering",
+                            "allowed_tools": ["read_file"],
+                            "declared_requirements": {"hermes_toolsets": ["files"]},
+                        },
+                        {
+                            "name": "external-other",
+                            "path": "skills/external-other/SKILL.md",
+                            "description": "Wrong category.",
+                            "category": "writing",
+                            "allowed_tools": [],
+                            "declared_requirements": {},
+                        },
+                    ],
+                }
+            ],
+            "diagnostics": [{"path": "broken", "message": "Unreadable package."}],
+        },
+    )
+
     run_id = store.create_run(
         objective="Find a reusable procedure",
         acceptance_criteria=[],
@@ -1411,6 +1449,21 @@ async def test_model_catalog_lists_untrusted_metadata_without_selecting_procedur
             assert catalog_fixture["id"] == procedure["id"]
             assert catalog_fixture["category"] == "engineering"
             assert any(item["id"] == project_visible["id"] for item in result["procedures"])
+            assert len(result["external_procedures"]) == 1
+            external = result["external_procedures"][0]
+            assert external["root_id"] == root_record.id
+            assert external["package_path"] == "nested/package"
+            assert external["availability"] == "import_required_before_review"
+            assert str(external_root) not in json.dumps(result)
+            assert result["external_diagnostics"] == [
+                {
+                    "root_id": root_record.id,
+                    "path": "broken",
+                    "message": "Unreadable package.",
+                }
+            ]
+            assert result["external_roots"][0]["root_id"] == root_record.id
+            assert result["external_next_offset"] is None
             return {
                 "choices": [
                     {"message": {"role": "assistant", "content": "Ask the user to select it."}}
@@ -1432,6 +1485,7 @@ async def test_model_catalog_lists_untrusted_metadata_without_selecting_procedur
     saved = json.loads(result["result"])
     assert saved["selection"] == "explicit_user_only"
     assert {item["name"] for item in saved["procedures"]} == expected_visible
+    assert [item["skill_name"] for item in saved["external_procedures"]] == ["external-summary"]
 
 
 async def test_recovery_blocks_unconfirmed_tool_request(workspace_tmp_path):

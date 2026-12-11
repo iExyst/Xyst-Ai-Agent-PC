@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from xaa.api.app import create_app
+from xaa.extensions.agent_plugins import PluginDiagnostic, PluginDiscovery
 from xaa.providers.lm_studio import LMStudioProvider, ModelInfo
 from xaa.storage.procedure_search_roots import (
     MAX_PROCEDURE_SEARCH_ROOTS,
@@ -35,7 +36,7 @@ def test_schema_seventy_four_upgrade_creates_external_search_root_registry(works
     upgraded = RunStore(database)
     with upgraded.connection() as connection:
         assert (
-            connection.execute("PRAGMA user_version").fetchone()[0] == DATABASE_SCHEMA_VERSION == 75
+            connection.execute("PRAGMA user_version").fetchone()[0] == DATABASE_SCHEMA_VERSION == 76
         )
         assert (
             connection.execute(
@@ -43,7 +44,34 @@ def test_schema_seventy_four_upgrade_creates_external_search_root_registry(works
             ).fetchone()
             is not None
         )
+        assert (
+            connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' "
+                "AND name='procedure_search_root_scans'"
+            ).fetchone()
+            is not None
+        )
         assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+
+
+def test_schema_seventy_five_upgrade_adds_external_scan_cache_and_preserves_roots(
+    workspace_tmp_path,
+):
+    database = workspace_tmp_path / "schema-75.sqlite3"
+    before = RunStore(database)
+    root_path = workspace_tmp_path / "saved-root"
+    root_path.mkdir()
+    saved_root = ProcedureSearchRootStore(before).add(str(root_path))
+    with before.connection() as connection:
+        connection.execute("DROP TABLE procedure_search_root_scans")
+        connection.execute("PRAGMA user_version=75")
+
+    after = RunStore(database)
+    with after.connection() as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 76
+        assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    assert ProcedureSearchRootStore(after).get(saved_root.id) == saved_root
+    assert ProcedureSearchRootStore(after).list_scans() == []
 
 
 def test_external_search_roots_are_canonical_persistent_and_removable(workspace_tmp_path):
@@ -61,6 +89,51 @@ def test_external_search_roots_are_canonical_persistent_and_removable(workspace_
     assert store.remove(saved.id)
     assert store.list() == []
     assert root.is_dir()
+
+
+def test_external_root_scan_snapshot_is_persistent_bounded_and_deleted_with_root(
+    workspace_tmp_path,
+):
+    store = ProcedureSearchRootStore(RunStore(workspace_tmp_path / "root-scan.sqlite3"))
+    root = workspace_tmp_path / "external"
+    root.mkdir()
+    saved = store.add(str(root))
+    snapshot = {
+        "packages": [
+            {
+                "name": "sample",
+                "package_path": "nested/sample",
+                "skills": [{"name": "summarize", "description": "Untrusted metadata."}],
+            }
+        ],
+        "diagnostics": [],
+    }
+
+    written = store.save_scan(saved.id, snapshot)
+    reopened = ProcedureSearchRootStore(RunStore(workspace_tmp_path / "root-scan.sqlite3"))
+    scans = reopened.list_scans()
+
+    assert written.catalog == snapshot
+    assert written.root_path == saved.root_path
+    assert len(written.catalog_sha256) == 64
+    assert len(scans) == 1
+    assert scans[0].catalog == snapshot
+    assert scans[0].catalog_sha256 == written.catalog_sha256
+    refreshed = {"packages": [], "diagnostics": []}
+    second = reopened.save_scan(saved.id, refreshed)
+    assert second.catalog == refreshed
+    assert second.catalog_sha256 != written.catalog_sha256
+    assert len(reopened.list_scans()) == 1
+    with reopened.runs.connection() as connection:
+        connection.execute(
+            "UPDATE procedure_search_root_scans SET catalog_json=? WHERE root_id=?",
+            ('{"packages":[],"diagnostics":[{"path":"corrupt"}]}', saved.id),
+        )
+    assert reopened.list_scans() == []
+    with pytest.raises(ValueError, match="512 KiB"):
+        reopened.save_scan(saved.id, {"large": "x" * (512 * 1024)})
+    assert reopened.remove(saved.id)
+    assert reopened.list_scans() == []
 
 
 def test_external_search_roots_require_existing_directories_and_are_bounded(workspace_tmp_path):
@@ -88,11 +161,18 @@ def test_external_search_roots_require_existing_directories_and_are_bounded(work
 
 
 def test_external_search_root_api_authenticates_persists_and_forgets_without_deleting_files(
-    workspace_tmp_path,
+    workspace_tmp_path, monkeypatch
 ):
     database = workspace_tmp_path / "api.sqlite3"
     root = workspace_tmp_path / "external-skills"
     root.mkdir()
+    skill = root / "nested" / "summarize"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text(
+        "---\nname: summarize\ndescription: Summarize selected material.\n---\n\n"
+        "Read the selected input and summarize it.\n",
+        encoding="utf-8",
+    )
     headers = {"Authorization": f"Bearer {TOKEN}"}
     app = create_app(FakeProvider(), SecretStr(TOKEN), store=RunStore(database))
 
@@ -101,19 +181,50 @@ def test_external_search_root_api_authenticates_persists_and_forgets_without_del
         assert (
             client.post("/extensions/skill-roots", json={"root_path": str(root)}).status_code == 401
         )
+        assert client.post("/extensions/skill-roots/missing/scan").status_code == 401
         saved = client.post(
             "/extensions/skill-roots", headers=headers, json={"root_path": str(root)}
         )
         duplicate = client.post(
             "/extensions/skill-roots", headers=headers, json={"root_path": str(root / ".")}
         )
+        scan = client.post(f"/extensions/skill-roots/{saved.json()['id']}/scan", headers=headers)
         listing = client.get("/extensions/skill-roots", headers=headers)
 
     assert saved.status_code == 201
     assert duplicate.status_code == 201
     assert duplicate.json()["id"] == saved.json()["id"]
     assert saved.json()["root_path"] == os.path.normcase(str(root.resolve()))
+    assert scan.status_code == 200
+    assert scan.json()["packages"][0]["skills"][0]["name"] == "summarize"
     assert listing.json() == [saved.json()]
+
+    saved_scans = ProcedureSearchRootStore(RunStore(database)).list_scans()
+    assert len(saved_scans) == 1
+    assert saved_scans[0].catalog["packages"][0]["package_path"] == "nested/summarize"
+    assert saved_scans[0].catalog["packages"][0]["skills"][0]["path"] == "SKILL.md"
+    assert str(root) not in str(saved_scans[0].catalog)
+
+    def diagnostic_with_local_path(directory: str) -> PluginDiscovery:
+        return PluginDiscovery(
+            root=directory,
+            packages=[],
+            diagnostics=[PluginDiagnostic(path=str(root / "nested"), message=f"denied: {root}")],
+        )
+
+    monkeypatch.setattr("xaa.api.app.discover_agent_plugins", diagnostic_with_local_path)
+    with TestClient(app) as client:
+        rescanned = client.post(
+            f"/extensions/skill-roots/{saved.json()['id']}/scan", headers=headers
+        )
+    assert rescanned.status_code == 200
+    sanitized_scans = ProcedureSearchRootStore(RunStore(database)).list_scans()
+    assert len(sanitized_scans) == 1
+    assert str(root) not in str(sanitized_scans[0].catalog)
+    assert sanitized_scans[0].catalog["diagnostics"][0]["message"] == (
+        "Owner scan reported an issue; inspect Integrations for full details."
+    )
+    assert sanitized_scans[0].catalog["diagnostics"][0]["path"] == "nested"
 
     reopened = create_app(FakeProvider(), SecretStr(TOKEN), store=RunStore(database))
     with TestClient(reopened) as client:
@@ -122,4 +233,5 @@ def test_external_search_root_api_authenticates_persists_and_forgets_without_del
         missing = client.delete(f"/extensions/skill-roots/{saved.json()['id']}", headers=headers)
     assert removed.status_code == 204
     assert missing.status_code == 404
+    assert ProcedureSearchRootStore(RunStore(database)).list_scans() == []
     assert root.is_dir()

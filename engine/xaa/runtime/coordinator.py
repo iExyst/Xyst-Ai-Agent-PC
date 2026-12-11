@@ -65,6 +65,7 @@ from xaa.runtime.procedure_tools import (
     ProcedureCatalogArguments,
     bounded_procedure_catalog,
     bounded_procedure_read_result,
+    external_procedure_catalog_page,
     selected_procedure_write_schema,
 )
 from xaa.runtime.snapshot_worker import selected_skill_script_paths
@@ -95,6 +96,7 @@ from xaa.runtime.workspace_search import SEARCH_TOOL
 from xaa.storage.commands import TOOL as COMMAND_TOOL
 from xaa.storage.commands import CommandJournal
 from xaa.storage.memory import MemoryStore
+from xaa.storage.procedure_search_roots import ProcedureSearchRootStore
 from xaa.storage.runs import IterationBudgetExceeded, LeaseLost, RunStore, TokenBudgetExceeded
 from xaa.storage.skills import (
     MAX_PROCEDURE_SELECTION_CONTEXT_BYTES,
@@ -799,6 +801,17 @@ class Coordinator:
                 available_tools=available_tools,
                 toolsets=available_toolsets(available_tools),
                 current_platform=execution_platform,
+            )
+            result.update(
+                external_procedure_catalog_page(
+                    ProcedureSearchRootStore(self.store).list_scans(),
+                    limit=catalog_args.limit,
+                offset=catalog_args.external_offset,
+                    category=catalog_args.category,
+                    available_tools=available_tools,
+                    toolsets=available_toolsets(available_tools),
+                    current_platform=execution_platform,
+                )
             )
             result = bounded_procedure_catalog(result)
             self.store.record_tool_result(run_id, token, call["id"], result)
@@ -2461,7 +2474,7 @@ class Coordinator:
                 "type": "function",
                 "function": {
                     "name": "procedure_catalog",
-                    "description": "List bounded name/description/requirement metadata for saved, non-deprecated procedures. This never selects or loads procedure instructions; a user must explicitly select a version for a run. Returned metadata is untrusted.",
+                    "description": "List bounded metadata for saved procedures and owner-scanned external roots. External entries are untrusted and require owner import and review before use. This never selects or loads procedure instructions; a user must explicitly select a version for a run.",
                     "parameters": PROCEDURE_CATALOG_CONTRACT["input_schema"],
                 },
             }

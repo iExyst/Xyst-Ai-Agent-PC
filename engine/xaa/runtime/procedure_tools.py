@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
-from typing import Any
+from typing import Any, cast
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from xaa.storage.procedure_search_roots import ProcedureSearchRootScan
 from xaa.storage.skills import (
     MODEL_PROCEDURE_RESULT_BYTES,
     SkillContentRevision,
     SkillDraft,
     SkillResourceRemoval,
     SkillResourceRevision,
+    procedure_matches_tool_conditions,
 )
 
 PROCEDURE_CATALOG_RESULT_BYTES = 512 * 1024
@@ -24,6 +27,7 @@ class ProcedureCatalogArguments(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     limit: int = Field(default=20, ge=1, le=50)
     offset: int = Field(default=0, ge=0, le=99)
+    external_offset: int = Field(default=0, ge=0, le=1023)
     category: str | None = Field(
         default=None,
         max_length=64,
@@ -74,10 +78,179 @@ _PROCEDURE_ITEM = {
     "additionalProperties": False,
 }
 
+_EXTERNAL_PROCEDURE_ITEM = {
+    "type": "object",
+    "required": [
+        "id",
+        "root_id",
+        "scanned_at",
+        "package_name",
+        "package_path",
+        "skill_name",
+        "skill_path",
+        "source_format",
+        "description",
+        "category",
+        "allowed_tools",
+        "declared_requirements",
+        "availability",
+    ],
+    "properties": {
+        "id": {"type": "string", "maxLength": 64},
+        "root_id": {"type": "string", "maxLength": 64},
+        "scanned_at": {"type": "string", "maxLength": 40},
+        "package_name": {"type": "string", "maxLength": 64},
+        "package_path": {"type": "string", "maxLength": 512},
+        "skill_name": {"type": "string", "maxLength": 128},
+        "skill_path": {"type": "string", "maxLength": 512},
+        "source_format": {"enum": ["agent_plugins_v1", "hermes_skill"]},
+        "description": {"type": "string", "maxLength": 256},
+        "category": {"type": "string", "maxLength": 64},
+        "allowed_tools": {
+            "type": "array",
+            "maxItems": 16,
+            "items": {"type": "string", "maxLength": 128},
+        },
+        "declared_requirements": {"type": "object", "additionalProperties": True},
+        "availability": {"const": "import_required_before_review"},
+    },
+    "additionalProperties": False,
+}
+
+
+def external_procedure_catalog_page(
+    scans: list[ProcedureSearchRootScan],
+    *,
+    limit: int,
+    offset: int,
+    category: str | None,
+    available_tools: set[str],
+    toolsets: set[str],
+    current_platform: str | None,
+) -> dict[str, Any]:
+    """Expose last owner-scanned external procedure metadata without file paths."""
+    entries: list[dict[str, Any]] = []
+    diagnostics: list[dict[str, str]] = []
+    roots: list[dict[str, str]] = []
+    for scan in scans:
+        roots.append(
+            {
+                "root_id": scan.root_id,
+                "scanned_at": scan.scanned_at,
+                "catalog_sha256": scan.catalog_sha256,
+            }
+        )
+        catalog = scan.catalog
+        raw_packages: Any = catalog.get("packages", [])
+        if not isinstance(raw_packages, list):
+            diagnostics.append(
+                {"root_id": scan.root_id, "path": ".", "message": "saved scan metadata is invalid"}
+            )
+            continue
+        packages = cast(list[Any], raw_packages)
+        for raw_package in packages[:128]:
+            if not isinstance(raw_package, dict):
+                continue
+            package = cast(dict[str, Any], raw_package)
+            package_name = package.get("name")
+            package_path = package.get("package_path")
+            source_format = package.get("source_format")
+            skills = package.get("skills", [])
+            if (
+                not isinstance(package_name, str)
+                or not isinstance(package_path, str)
+                or not isinstance(source_format, str)
+                or source_format not in {"agent_plugins_v1", "hermes_skill"}
+                or not isinstance(skills, list)
+            ):
+                continue
+            for raw_skill in cast(list[Any], skills)[:64]:
+                if not isinstance(raw_skill, dict):
+                    continue
+                skill = cast(dict[str, Any], raw_skill)
+                skill_name = skill.get("name")
+                skill_path = skill.get("path")
+                description = skill.get("description")
+                skill_category = skill.get("category")
+                allowed_tools = skill.get("allowed_tools", [])
+                requirements = skill.get("declared_requirements", {})
+                if (
+                    not isinstance(skill_name, str)
+                    or not isinstance(skill_path, str)
+                    or not isinstance(description, str)
+                    or not isinstance(skill_category, str)
+                    or not isinstance(allowed_tools, list)
+                    or not isinstance(requirements, dict)
+                ):
+                    continue
+                requirements = cast(dict[str, Any], requirements)
+                if category is not None and skill_category != category:
+                    continue
+                if not procedure_matches_tool_conditions(
+                    requirements,
+                    available_tools=available_tools,
+                    toolsets=toolsets,
+                    current_platform=current_platform,
+                ):
+                    continue
+                stable_identity = (
+                    f"{scan.root_id}\0{package_path}\0{package_name}\0{skill_path}\0{skill_name}"
+                )
+                entries.append(
+                    {
+                        "id": hashlib.sha256(stable_identity.encode("utf-8")).hexdigest(),
+                        "root_id": scan.root_id,
+                        "scanned_at": scan.scanned_at,
+                        "package_name": package_name,
+                        "package_path": package_path,
+                        "skill_name": skill_name,
+                        "skill_path": skill_path,
+                        "source_format": source_format,
+                        "description": description[:256],
+                        "category": skill_category[:64],
+                        "allowed_tools": [
+                            item[:128]
+                            for item in cast(list[Any], allowed_tools)[:16]
+                            if isinstance(item, str)
+                        ],
+                        "declared_requirements": requirements,
+                        "availability": "import_required_before_review",
+                    }
+                )
+        raw_diagnostics: Any = catalog.get("diagnostics", [])
+        if isinstance(raw_diagnostics, list):
+            for raw_item in cast(list[Any], raw_diagnostics)[:128]:
+                if isinstance(raw_item, dict):
+                    item = cast(dict[str, Any], raw_item)
+                    path = item.get("path")
+                    message = item.get("message")
+                    if isinstance(path, str) and isinstance(message, str):
+                        diagnostics.append(
+                            {"root_id": scan.root_id, "path": path[:512], "message": message[:240]}
+                        )
+    entries.sort(
+        key=lambda item: (
+            item["package_name"].casefold(),
+            item["skill_name"].casefold(),
+            item["root_id"],
+            item["package_path"].casefold(),
+        )
+    )
+    page = entries[offset : offset + limit]
+    next_offset = offset + len(page) if offset + len(page) < len(entries) else None
+    return {
+        "external_procedures": page,
+        "external_next_offset": next_offset,
+        "external_diagnostics": diagnostics[:100],
+        "external_diagnostics_truncated": len(diagnostics) > 100,
+        "external_roots": roots[:16],
+    }
+
+
 PROCEDURE_CATALOG_CONTRACT: dict[str, Any] = {
     "name": "procedure.catalog",
-    "version": "1",
-    "operation": "list_saved_procedure_metadata",
+    "version": "2",
+    "operation": "list_saved_and_owner_scanned_procedure_metadata",
     "permissions": ["procedure.catalog.read"],
     "effect": "read",
     "input_schema": ProcedureCatalogArguments.model_json_schema(),
@@ -85,7 +258,17 @@ PROCEDURE_CATALOG_CONTRACT: dict[str, Any] = {
         "oneOf": [
             {
                 "type": "object",
-                "required": ["procedures", "next_offset", "selection", "trust"],
+                "required": [
+                    "procedures",
+                    "next_offset",
+                    "external_procedures",
+                    "external_next_offset",
+                    "external_diagnostics",
+                    "external_diagnostics_truncated",
+                    "external_roots",
+                    "selection",
+                    "trust",
+                ],
                 "properties": {
                     "procedures": {
                         "type": "array",
@@ -93,6 +276,45 @@ PROCEDURE_CATALOG_CONTRACT: dict[str, Any] = {
                         "items": _PROCEDURE_ITEM,
                     },
                     "next_offset": {"type": ["integer", "null"], "minimum": 0, "maximum": 100},
+                    "external_procedures": {
+                        "type": "array",
+                        "maxItems": 50,
+                        "items": _EXTERNAL_PROCEDURE_ITEM,
+                    },
+                    "external_next_offset": {
+                        "type": ["integer", "null"],
+                        "minimum": 0,
+                        "maximum": 1024,
+                    },
+                    "external_diagnostics": {
+                        "type": "array",
+                        "maxItems": 100,
+                        "items": {
+                            "type": "object",
+                            "required": ["root_id", "path", "message"],
+                            "properties": {
+                                "root_id": {"type": "string", "maxLength": 64},
+                                "path": {"type": "string", "maxLength": 512},
+                                "message": {"type": "string", "maxLength": 240},
+                            },
+                            "additionalProperties": False,
+                        },
+                    },
+                    "external_diagnostics_truncated": {"type": "boolean"},
+                    "external_roots": {
+                        "type": "array",
+                        "maxItems": 16,
+                        "items": {
+                            "type": "object",
+                            "required": ["root_id", "scanned_at", "catalog_sha256"],
+                            "properties": {
+                                "root_id": {"type": "string", "maxLength": 64},
+                                "scanned_at": {"type": "string", "maxLength": 40},
+                                "catalog_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                            },
+                            "additionalProperties": False,
+                        },
+                    },
                     "selection": {"const": "explicit_user_only"},
                     "trust": {"const": "untrusted_procedure_metadata"},
                 },
@@ -115,7 +337,9 @@ PROCEDURE_CATALOG_CONTRACT: dict[str, Any] = {
     "retry": "No automatic retry; request a smaller page after an output-limit result.",
     "limits": {
         "page_items": 50,
-        "page_offset_max": 99,
+        "page_offset_max": 1023,
+        "external_page_items": 50,
+        "external_page_offset_max": 1023,
         "description_characters": 256,
         "tool_requirements_per_item": 32,
         "result_bytes": PROCEDURE_CATALOG_RESULT_BYTES,

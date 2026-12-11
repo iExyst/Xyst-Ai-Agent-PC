@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import pytest
 from xaa.providers.lm_studio import LMStudioProvider
 from xaa.runtime.coordinator import Coordinator
 from xaa.runtime.procedure_tools import (
@@ -15,8 +16,10 @@ from xaa.runtime.procedure_tools import (
     ProcedureCatalogArguments,
     bounded_procedure_catalog,
     bounded_procedure_read_result,
+    external_procedure_catalog_page,
     selected_procedure_write_schema,
 )
+from xaa.storage.procedure_search_roots import ProcedureSearchRootScan
 from xaa.storage.runs import RunStore
 from xaa.storage.skills import (
     MODEL_PROCEDURE_RESULT_BYTES,
@@ -31,15 +34,64 @@ from xaa.storage.skills import (
 def test_procedure_catalog_contract_declares_bounded_read() -> None:
     contract = PROCEDURE_CATALOG_CONTRACT
     assert contract["name"] == "procedure.catalog"
-    assert contract["version"] == "1"
+    assert contract["version"] == "2"
     assert contract["permissions"] == ["procedure.catalog.read"]
     assert contract["effect"] == "read"
     assert contract["input_schema"] == ProcedureCatalogArguments.model_json_schema()
     assert contract["output_schema"]["oneOf"][0]["properties"]["procedures"]["maxItems"] == 50
+    assert "external_procedures" in contract["output_schema"]["oneOf"][0]["properties"]
     assert contract["limits"]["result_bytes"] == PROCEDURE_CATALOG_RESULT_BYTES
     assert contract["timeout_seconds"] == 10
     assert "No automatic retry" in contract["retry"]
     assert {"run_id", "call_id", "tool", "version"} <= set(contract["audit"])
+
+
+def test_procedure_catalog_keeps_external_pagination_independent_and_bounded() -> None:
+    assert ProcedureCatalogArguments.model_validate({"offset": 99}).external_offset == 0
+    assert ProcedureCatalogArguments.model_validate({"external_offset": 1023}).offset == 0
+    with pytest.raises(ValueError):
+        ProcedureCatalogArguments.model_validate({"offset": 100})
+    with pytest.raises(ValueError):
+        ProcedureCatalogArguments.model_validate({"external_offset": 1024})
+
+    scan = ProcedureSearchRootScan(
+        root_id="root-id",
+        root_path="C:/private/root",
+        scanned_at="2026-12-11T00:00:00Z",
+        catalog={
+            "packages": [
+                {
+                    "name": "package",
+                    "package_path": ".",
+                    "source_format": "hermes_skill",
+                    "skills": [
+                        {
+                            "name": f"skill-{index:02d}",
+                            "path": f"{index:02d}/SKILL.md",
+                            "description": "untrusted",
+                            "category": "",
+                            "allowed_tools": [],
+                            "declared_requirements": {},
+                        }
+                        for index in range(64)
+                    ],
+                }
+            ]
+        },
+        catalog_sha256="0" * 64,
+    )
+    first = external_procedure_catalog_page(
+        [scan], limit=50, offset=0, category=None,
+        available_tools=set(), toolsets=set(), current_platform="windows",
+    )
+    second = external_procedure_catalog_page(
+        [scan], limit=50, offset=50, category=None,
+        available_tools=set(), toolsets=set(), current_platform="windows",
+    )
+    assert len(first["external_procedures"]) == 50
+    assert first["external_next_offset"] == 50
+    assert len(second["external_procedures"]) == 14
+    assert second["external_next_offset"] is None
 
 
 def test_procedure_catalog_schema_is_used_by_coordinator(workspace_tmp_path) -> None:
