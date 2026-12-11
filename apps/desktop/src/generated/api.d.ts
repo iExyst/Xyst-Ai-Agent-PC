@@ -6879,9 +6879,13 @@ export interface components {
             requirement_readiness?: {
                 [key: string]: unknown;
             };
+            /** Source Sha256 */
+            source_sha256: string;
         };
         /** PluginSkillImportRequest */
         PluginSkillImportRequest: {
+            /** Expected Source Sha256 */
+            expected_source_sha256?: string | null;
             /** Package Name */
             package_name: string;
             /** Root */

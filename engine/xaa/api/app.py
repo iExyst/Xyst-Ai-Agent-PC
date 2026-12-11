@@ -160,6 +160,7 @@ from xaa.extensions.agent_plugins import (
     PluginDiscovery,
     PluginInstallResult,
     PluginRemovalResult,
+    PluginSkillSourceChanged,
     discover_agent_plugins,
     export_procedure_package,
     install_agent_plugin_archive,
@@ -1571,6 +1572,7 @@ class PluginSkillImportRequest(BaseModel):
     root: str = Field(min_length=1, max_length=2048)
     package_name: str = Field(min_length=1, max_length=128)
     skill_name: str = Field(min_length=1, max_length=80)
+    expected_source_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
 def _plugin_root_scope_sha256(root: str) -> str:
@@ -2992,7 +2994,12 @@ def create_app(
         payload: PluginSkillImportRequest, _: None = Depends(authenticate)
     ) -> dict[str, Any]:
         try:
-            imported = read_plugin_skill(payload.root, payload.package_name, payload.skill_name)
+            imported = read_plugin_skill(
+                payload.root,
+                payload.package_name,
+                payload.skill_name,
+                payload.expected_source_sha256,
+            )
             root_scope_sha256 = _plugin_root_scope_sha256(payload.root)
             mapped_tools = list(
                 dict.fromkeys(tool for tool in imported.allowed_tools if tool in TRIAL_TOOLS)
@@ -3033,6 +3040,8 @@ def create_app(
                 source_kind=imported.source_format,
             )
         except SkillConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except PluginSkillSourceChanged as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc

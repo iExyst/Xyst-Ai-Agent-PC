@@ -305,7 +305,7 @@ export class EngineClient {
   removeInstalledAgentPlugin(package_name:string):Promise<PluginRemovalResult>{return this.#request('/extensions/packages/remove',{method:'POST',body:JSON.stringify({package_name})});}
   listAgentPluginData():Promise<PluginDataListing>{return this.#request('/extensions/packages/data',{method:'GET'});}
   removeAgentPluginData(package_name:string):Promise<PluginDataRemovalResult>{return this.#request('/extensions/packages/data/remove',{method:'POST',body:JSON.stringify({package_name})});}
-  importAgentPluginSkill(input:{root:string;package_name:string;skill_name:string}):Promise<components['schemas']['SkillSummary']>{return this.#request('/extensions/packages/import-skill',{method:'POST',body:JSON.stringify(input)});}
+  importAgentPluginSkill(input:{root:string;package_name:string;skill_name:string;expected_source_sha256:string}):Promise<components['schemas']['SkillSummary']>{return this.#request('/extensions/packages/import-skill',{method:'POST',body:JSON.stringify(input)});}
   importAgentPluginMCPServer(input:{root:string;package_name:string;server_name:string}):Promise<{id:string;name:string;transport:'stdio';state:'disconnected';secret_env:string[]}>{return this.#request('/extensions/packages/import-mcp-server',{method:'POST',body:JSON.stringify(input)});}
   async exportSkillPackage(id:string,version:number):Promise<Blob>{
     const path=`/skills/${encodeURIComponent(id)}/versions/${version}/export`;

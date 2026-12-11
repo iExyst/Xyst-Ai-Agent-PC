@@ -439,6 +439,9 @@ def test_legacy_flat_markdown_discovery_imports_inactive_without_reading_links(
     summarized = next(skill for skill in package.skills if skill.name == "summarize")
     assert summarized.path == "summarize.md"
     assert summarized.category == "writing"
+    assert summarized.source_sha256 == hashlib.sha256(skill_path.read_bytes()).hexdigest()
+    model_catalog = api_module._procedure_search_catalog_snapshot(str(root), discovery)
+    assert summarized.source_sha256 not in json.dumps(model_catalog)
     plain = next(skill for skill in package.skills if skill.name == "plain")
     assert plain.description == ""
 
@@ -451,6 +454,11 @@ def test_legacy_flat_markdown_discovery_imports_inactive_without_reading_links(
     assert "../outside.md" in imported.content
     assert imported.manifest_sha256 == imported.content_sha256
     assert imported.content_sha256 == hashlib.sha256(skill_path.read_bytes()).hexdigest()
+
+    changed_content = skill_path.read_text(encoding="utf-8") + "\nChanged after discovery.\n"
+    skill_path.write_text(changed_content, encoding="utf-8")
+    with pytest.raises(agent_plugins.PluginSkillSourceChanged):
+        read_plugin_skill(str(root), package.name, "summarize", summarized.source_sha256)
 
     app = create_app(
         FakeProvider(), SecretStr(TOKEN), store=RunStore(tmp_path / "legacy-flat-import.sqlite3")
@@ -1436,6 +1444,41 @@ def test_hermes_skill_import_api_keeps_candidate_inactive_and_records_source(
     assert version["evaluation_evidence"]["provenance"] == "hermes_skill"
     assert version["evaluation_evidence"]["source"]["package_version"] == "0.2.0"
     assert version["evaluation_evidence"]["state"] == "candidate"
+
+
+def test_plugin_skill_import_rejects_stale_owner_selection_without_candidate(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "stale-skill"
+    package = make_package(root)
+    discovery = discover_agent_plugins(str(root))
+    source_sha256 = discovery.packages[0].skills[0].source_sha256
+    skill_file = package / "skills" / "summarize" / "SKILL.md"
+    skill_file.write_text(
+        skill_file.read_text(encoding="utf-8") + "\nChanged after owner review.\n",
+        encoding="utf-8",
+    )
+    app = create_app(
+        FakeProvider(), SecretStr(TOKEN), store=RunStore(tmp_path / "stale-import.sqlite3")
+    )
+    headers = {"Authorization": f"Bearer {TOKEN}"}
+    with TestClient(app) as client:
+        response = client.post(
+            "/extensions/packages/import-skill",
+            headers=headers,
+            json={
+                "root": str(root),
+                "package_name": "sample-package",
+                "skill_name": "summarize",
+                "expected_source_sha256": source_sha256,
+            },
+        )
+        library = client.get("/skills", headers=headers)
+
+    assert response.status_code == 409
+    assert "Rediscover" in response.json()["detail"]
+    assert library.status_code == 200
+    assert not any("sample-package@" in item["name"] for item in library.json())
 
 
 def test_plugin_skill_import_qualifies_same_skill_name_by_package(tmp_path: Path) -> None:

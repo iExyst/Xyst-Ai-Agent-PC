@@ -134,6 +134,11 @@ class PluginSkill(BaseModel):
     allowed_tools: list[str] = Field(default_factory=list)
     declared_requirements: dict[str, Any] = Field(default_factory=dict)
     requirement_readiness: dict[str, Any] = Field(default_factory=dict)
+    source_sha256: str
+
+
+class PluginSkillSourceChanged(ValueError):
+    """The owner selected a skill version that changed after discovery."""
 
 
 class PluginServer(BaseModel):
@@ -784,11 +789,37 @@ def _skill_summary(
         raise ValueError("skill file escapes package")
     if resolved.stat().st_size > MAX_MANIFEST_BYTES:
         raise ValueError("skill file exceeds size limit")
+    initial_stat = resolved.stat()
+    digest = hashlib.sha256()
+    prefix = bytearray()
+    total = 0
     with resolved.open("rb") as source:
-        prefix = source.read(16_384)
+        opened_stat = os.fstat(source.fileno())
+        while chunk := source.read(64 * 1024):
+            total += len(chunk)
+            if total > MAX_MANIFEST_BYTES:
+                raise ValueError("skill file exceeds size limit")
+            digest.update(chunk)
+            if len(prefix) < 16_384:
+                prefix.extend(chunk[: 16_384 - len(prefix)])
+        closed_stat = os.fstat(source.fileno())
+    final_stat = resolved.stat()
+
+    def file_identity(value: os.stat_result) -> tuple[int, int, int, int]:
+        return (value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns)
+
+    if (
+        total != initial_stat.st_size
+        or len(prefix) > 16_384
+        or any(
+            file_identity(value) != file_identity(initial_stat)
+            for value in (opened_stat, closed_stat, final_stat)
+        )
+    ):
+        raise ValueError("skill file changed while it was being inspected")
     name, description, allowed_tools, category, declared_requirements, version = (
         _parse_skill_frontmatter(
-            prefix,
+            bytes(prefix),
             skill_file.stem if legacy_flat else directory.name,
             legacy_flat=legacy_flat,
         )
@@ -801,6 +832,7 @@ def _skill_summary(
             category=category,
             allowed_tools=allowed_tools,
             declared_requirements=declared_requirements,
+            source_sha256=digest.hexdigest(),
             requirement_readiness=_assess_requirement_readiness(
                 declared_requirements, command_cache, dependency_cache
             ),
@@ -1763,7 +1795,12 @@ def remove_managed_plugin_data(data_root: Path, package_name: str) -> PluginData
     return PluginDataRemovalResult(removed=True, package_name=package_name)
 
 
-def read_plugin_skill(directory: str, package_name: str, skill_name: str) -> PluginSkillImport:
+def read_plugin_skill(
+    directory: str,
+    package_name: str,
+    skill_name: str,
+    expected_source_sha256: str | None = None,
+) -> PluginSkillImport:
     """Read one bounded in-root skill selected from a fresh static discovery result."""
     discovery = discover_agent_plugins(directory)
     package = next((item for item in discovery.packages if item.name == package_name), None)
@@ -1772,6 +1809,8 @@ def read_plugin_skill(directory: str, package_name: str, skill_name: str) -> Plu
     skill = next((item for item in package.skills if item.name == skill_name), None)
     if skill is None:
         raise ValueError("selected skill is not present in the discovered package")
+    if expected_source_sha256 is not None and skill.source_sha256 != expected_source_sha256:
+        raise PluginSkillSourceChanged("Selected skill changed. Rediscover it before importing.")
     package_root = Path(package.path)
     skill_path = (package_root / skill.path).resolve(strict=True)
     if not _inside(skill_path, package_root) or not skill_path.is_file():
@@ -1779,9 +1818,26 @@ def read_plugin_skill(directory: str, package_name: str, skill_name: str) -> Plu
     if skill_path.stat().st_size > MAX_PROCEDURE_TEXT_BYTES:
         raise ValueError("skill file exceeds the 80 KiB procedure candidate limit")
     with skill_path.open("rb") as source:
+        opened_stat = os.fstat(source.fileno())
         raw = source.read(MAX_PROCEDURE_TEXT_BYTES + 1)
+        closed_stat = os.fstat(source.fileno())
     if len(raw) > MAX_PROCEDURE_TEXT_BYTES:
         raise ValueError("skill file exceeds the 80 KiB procedure candidate limit")
+    if expected_source_sha256 is not None:
+        final_stat = skill_path.stat()
+
+        def file_identity(value: os.stat_result) -> tuple[int, int, int, int]:
+            return (value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns)
+
+        actual_digest = hashlib.sha256(raw).hexdigest()
+        if (
+            actual_digest != expected_source_sha256
+            or file_identity(opened_stat) != file_identity(closed_stat)
+            or file_identity(closed_stat) != file_identity(final_stat)
+        ):
+            raise PluginSkillSourceChanged(
+                "Selected skill changed. Rediscover it before importing."
+            )
     try:
         content = raw.decode("utf-8-sig")
     except UnicodeError as exc:
