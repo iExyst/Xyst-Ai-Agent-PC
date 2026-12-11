@@ -50,7 +50,7 @@ try{
   await page.locator('summary').filter({hasText:'Specialist identities and model routes'}).click();
   await expect(page.getByRole('heading',{name:'Specialist identities and model routes'})).toBeVisible();
   await page.locator('summary').filter({hasText:'Messaging channels'}).click();
-  await expect(page.getByRole('heading',{name:'Telegram (private chats)'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Telegram (private chats and approved groups)'})).toBeVisible();
   await page.locator('summary').filter({hasText:'MCP integrations'}).click();
   await expect(page.getByRole('heading',{name:'MCP servers'})).toBeVisible();
   await page.locator('summary').filter({hasText:'Agent plugin discovery'}).click();
