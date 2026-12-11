@@ -275,6 +275,11 @@ def external_procedure_catalog_page(
                         "aliases": _external_procedure_aliases(
                             skill_name, package_path, skill_path
                         ),
+                        "_identical_copy_group": skill.get("_identical_copy_group"),
+                        "_rank": (
+                            PurePosixPath(skill_path).name != "SKILL.md",
+                            len(PurePosixPath(package_path, skill_path).parts),
+                        ),
                     }
                 )
                 remaining_skills -= 1
@@ -306,9 +311,38 @@ def external_procedure_catalog_page(
         tiers = [2 if item["root_kind"] == "creation_directory" else 3 for item in candidates]
         winning_tier = min(tiers)
         winning_positions = [i for i, tier in enumerate(tiers) if tier == winning_tier]
-        alias_resolution = "unique" if len(winning_positions) == 1 else "ambiguous"
+        identical_winner: int | None = None
+        if len(winning_positions) > 1:
+            winning_candidates = [candidates[position] for position in winning_positions]
+            copy_groups = [
+                candidate.get("_identical_copy_group") for candidate in winning_candidates
+            ]
+            same_copy_group = (
+                isinstance(copy_groups[0], str)
+                and copy_groups[0].startswith("hermes-copy-")
+                and len(set(copy_groups)) == 1
+            )
+            same_hermes_root = all(
+                candidate["root_id"] == winning_candidates[0]["root_id"]
+                for candidate in winning_candidates
+            ) and all(
+                candidate["source_format"] == "hermes_skill" for candidate in winning_candidates
+            )
+            if same_copy_group and same_hermes_root:
+                ranks = [candidate["_rank"] for candidate in winning_candidates]
+                best_rank = min(ranks)
+                if ranks.count(best_rank) == 1:
+                    identical_winner = winning_positions[ranks.index(best_rank)]
+        alias_resolution = (
+            "unique" if len(winning_positions) == 1 or identical_winner is not None else "ambiguous"
+        )
         for position, (entry_index, alias_index) in enumerate(owners):
-            resolution = alias_resolution if tiers[position] == winning_tier else "shadowed"
+            if tiers[position] > winning_tier:
+                resolution = "shadowed"
+            elif identical_winner is not None:
+                resolution = "unique" if position == identical_winner else "shadowed"
+            else:
+                resolution = alias_resolution
             entries[entry_index]["aliases"][alias_index]["resolution"] = resolution
         if alias_resolution == "ambiguous":
             for position in winning_positions:
@@ -332,6 +366,8 @@ def external_procedure_catalog_page(
         entry["resolution"] = (
             declared_alias["resolution"] if declared_alias is not None else "unique"
         )
+        entry.pop("_identical_copy_group", None)
+        entry.pop("_rank", None)
 
     entries.sort(
         key=lambda item: (

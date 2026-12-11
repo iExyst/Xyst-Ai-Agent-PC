@@ -23,7 +23,7 @@ from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from io import BytesIO
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Annotated, Any, Literal, cast
 from urllib.parse import quote, urlsplit
 from uuid import uuid4
@@ -154,6 +154,7 @@ from xaa.channels.webhook import (
 )
 from xaa.credentials import CREDENTIAL_PROFILES_FOR_EXPORT_REDACTION, CredentialStore
 from xaa.extensions.agent_plugins import (
+    MAX_MANIFEST_BYTES,
     PluginDataListing,
     PluginDataRemovalResult,
     PluginDiscovery,
@@ -1701,6 +1702,57 @@ def _procedure_search_catalog_snapshot(
                     }
                 )
                 continue
+            content_sha256: str | None = None
+            if not (package_path / "plugin.json").is_file():
+                try:
+                    source_skill = (package_path / Path(relative_skill)).resolve(strict=True)
+                    if source_skill.is_relative_to(package_path) and source_skill.is_file():
+                        initial_stat = source_skill.stat()
+                        if initial_stat.st_size <= MAX_MANIFEST_BYTES:
+                            digest = hashlib.sha256()
+                            total = 0
+                            with source_skill.open("rb") as source:
+                                opened_stat = os.fstat(source.fileno())
+                                while chunk := source.read(64 * 1024):
+                                    total += len(chunk)
+                                    if total > MAX_MANIFEST_BYTES:
+                                        break
+                                    digest.update(chunk)
+                                closed_stat = os.fstat(source.fileno())
+                            final_stat = source_skill.stat()
+                            stable_identity = (
+                                opened_stat.st_dev,
+                                opened_stat.st_ino,
+                                opened_stat.st_size,
+                                opened_stat.st_mtime_ns,
+                            )
+                            if (
+                                total == initial_stat.st_size
+                                and stable_identity
+                                == (
+                                    initial_stat.st_dev,
+                                    initial_stat.st_ino,
+                                    initial_stat.st_size,
+                                    initial_stat.st_mtime_ns,
+                                )
+                                and stable_identity
+                                == (
+                                    closed_stat.st_dev,
+                                    closed_stat.st_ino,
+                                    closed_stat.st_size,
+                                    closed_stat.st_mtime_ns,
+                                )
+                                and stable_identity
+                                == (
+                                    final_stat.st_dev,
+                                    final_stat.st_ino,
+                                    final_stat.st_size,
+                                    final_stat.st_mtime_ns,
+                                )
+                            ):
+                                content_sha256 = digest.hexdigest()
+                except (OSError, RuntimeError, ValueError):
+                    pass
             declared_requirements: dict[str, Any] = {}
             requirements_truncated = False
             for key, value in sorted(skill.declared_requirements.items()):
@@ -1719,16 +1771,17 @@ def _procedure_search_catalog_snapshot(
                 declared_requirements = candidate
             if requirements_truncated:
                 declared_requirements["truncated"] = True
-            skills.append(
-                {
-                    "name": skill.name[:128],
-                    "path": relative_skill[:512],
-                    "description": skill.description[:256],
-                    "category": (skill.category or "")[:64],
-                    "allowed_tools": skill.allowed_tools[:16],
-                    "declared_requirements": declared_requirements,
-                }
-            )
+            skill_record: dict[str, Any] = {
+                "name": skill.name[:128],
+                "path": relative_skill[:512],
+                "description": skill.description[:256],
+                "category": (skill.category or "")[:64],
+                "allowed_tools": skill.allowed_tools[:16],
+                "declared_requirements": declared_requirements,
+            }
+            if content_sha256 is not None:
+                skill_record["_scan_content_sha256"] = content_sha256
+            skills.append(skill_record)
             remaining_skills -= 1
         packages.append(
             {
@@ -1746,6 +1799,28 @@ def _procedure_search_catalog_snapshot(
         )
         if truncated:
             break
+    content_groups: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+    for package in packages:
+        if package["source_format"] != "hermes_skill":
+            continue
+        package_path = str(package["package_path"])
+        for skill in cast(list[dict[str, Any]], package["skills"]):
+            content_sha256 = skill.pop("_scan_content_sha256", None)
+            if not isinstance(content_sha256, str):
+                continue
+            relative_path = PurePosixPath(package_path, str(skill["path"])).as_posix()
+            content_groups.setdefault(content_sha256, []).append((relative_path, skill))
+    duplicate_groups = [
+        sorted(members, key=lambda item: item[0])
+        for members in content_groups.values()
+        if len(members) > 1
+    ]
+    duplicate_groups.sort(key=lambda members: tuple(path for path, _ in members))
+    for group_index, members in enumerate(duplicate_groups, start=1):
+        group_id = f"hermes-copy-{group_index:03d}"
+        for _, skill in members:
+            skill["_identical_copy_group"] = group_id
+
     if truncated:
         diagnostics.append(
             {"path": ".", "message": "external catalog snapshot capped at 64 procedures"}

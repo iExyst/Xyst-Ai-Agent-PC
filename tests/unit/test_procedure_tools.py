@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 from xaa.providers.lm_studio import LMStudioProvider
 from xaa.runtime.coordinator import Coordinator
@@ -302,6 +304,94 @@ def test_procedure_catalog_resolves_declared_directory_and_relative_path_aliases
     assert all("C:/private" not in str(item) for item in entries.values())
     alias_schema = PROCEDURE_CATALOG_CONTRACT["output_schema"]["oneOf"][0]["properties"]
     assert alias_schema["external_procedures"]["items"]["properties"]["aliases"]["maxItems"] == 3
+
+
+def test_procedure_catalog_ranks_only_identical_hermes_copies_within_one_root():
+    scan = ProcedureSearchRootScan(
+        root_id="one-root",
+        root_path="C:/private/root",
+        scanned_at="2026-12-11T00:00:00Z",
+        catalog={
+            "packages": [
+                {
+                    "name": "package",
+                    "package_path": ".",
+                    "source_format": "hermes_skill",
+                    "skills": [
+                        {
+                            "name": "shared",
+                            "path": "one/SKILL.md",
+                            "description": "untrusted",
+                            "category": "",
+                            "allowed_tools": [],
+                            "declared_requirements": {},
+                            "_identical_copy_group": "hermes-copy-001",
+                        },
+                        {
+                            "name": "shared",
+                            "path": "deep/two/SKILL.md",
+                            "description": "untrusted",
+                            "category": "",
+                            "allowed_tools": [],
+                            "declared_requirements": {},
+                            "_identical_copy_group": "hermes-copy-001",
+                        },
+                    ],
+                }
+            ]
+        },
+        catalog_sha256="0" * 64,
+    )
+    result = external_procedure_catalog_page(
+        [scan],
+        limit=20,
+        offset=0,
+        category=None,
+        available_tools=set(),
+        toolsets=set(),
+        current_platform="windows",
+    )
+    entries = sorted(result["external_procedures"], key=lambda item: item["skill_path"])
+    assert [entry["resolution"] for entry in entries] == ["shadowed", "unique"]
+    assert "hermes-copy-001" not in json.dumps(result)
+
+
+def test_procedure_catalog_keeps_same_depth_identical_copies_ambiguous():
+    def skill(path: str) -> dict[str, str]:
+        return {
+            "name": "shared",
+            "path": path,
+            "description": "untrusted",
+            "category": "",
+            "_identical_copy_group": "hermes-copy-001",
+        }
+
+    scan = ProcedureSearchRootScan(
+        root_id="one-root",
+        root_path="C:/private/root",
+        scanned_at="2026-12-11T00:00:00Z",
+        catalog={
+            "packages": [
+                {
+                    "name": "package",
+                    "package_path": ".",
+                    "source_format": "hermes_skill",
+                    "skills": [skill("one/SKILL.md"), skill("two/SKILL.md")],
+                }
+            ]
+        },
+        catalog_sha256="0" * 64,
+    )
+    result = external_procedure_catalog_page(
+        [scan],
+        limit=20,
+        offset=0,
+        category=None,
+        available_tools=set(),
+        toolsets=set(),
+        current_platform="windows",
+    )
+    assert all(item["resolution"] == "ambiguous" for item in result["external_procedures"])
 
 
 def test_procedure_catalog_schema_is_used_by_coordinator(workspace_tmp_path) -> None:

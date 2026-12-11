@@ -1,16 +1,25 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
-from xaa.api.app import create_app
-from xaa.extensions.agent_plugins import PluginDiagnostic, PluginDiscovery
+from xaa.api.app import _procedure_search_catalog_snapshot, create_app
+from xaa.extensions.agent_plugins import (
+    PluginDiagnostic,
+    PluginDiscovery,
+    PluginSkill,
+    PluginSummary,
+)
 from xaa.providers.lm_studio import LMStudioProvider, ModelInfo
+from xaa.runtime.procedure_tools import external_procedure_catalog_page
 from xaa.storage.procedure_search_roots import (
     MAX_PROCEDURE_SEARCH_ROOTS,
     ProcedureSearchRootConflict,
+    ProcedureSearchRootScan,
     ProcedureSearchRootStore,
 )
 from xaa.storage.runs import DATABASE_SCHEMA_VERSION, RunStore
@@ -24,6 +33,65 @@ class FakeProvider(LMStudioProvider):
 
     async def close(self) -> None:
         return None
+
+
+def test_hermes_scan_caches_private_copy_group_for_identical_copy_resolution(
+    workspace_tmp_path,
+):
+    root = workspace_tmp_path / "external"
+    first_package = root / "one"
+    second_package = root / "nested" / "two"
+    first_package.mkdir(parents=True)
+    second_package.mkdir(parents=True)
+    content = b"---\nname: shared\ndescription: A shared skill.\n---\nSame body.\n"
+    (first_package / "SKILL.md").write_bytes(content)
+    (second_package / "SKILL.md").write_bytes(content)
+    packages = [
+        PluginSummary(
+            name=package.name,
+            version=None,
+            description=None,
+            path=str(package),
+            skills=[PluginSkill(name="shared", path="SKILL.md", description="A shared skill.")],
+            servers=[],
+        )
+        for package in (first_package, second_package)
+    ]
+    discovery = PluginDiscovery(root=str(root), packages=packages, diagnostics=[])
+    catalog = _procedure_search_catalog_snapshot(str(root), discovery)
+    stored_skills = [package["skills"][0] for package in catalog["packages"]]
+    expected_hash = hashlib.sha256(content).hexdigest()
+    assert [skill["_identical_copy_group"] for skill in stored_skills] == [
+        "hermes-copy-001",
+        "hermes-copy-001",
+    ]
+    assert expected_hash not in json.dumps(catalog)
+    assert "Same body." not in str(catalog)
+
+    result = external_procedure_catalog_page(
+        [
+            ProcedureSearchRootScan(
+                root_id="one-root",
+                root_path=str(root),
+                scanned_at="2026-12-11T00:00:00Z",
+                catalog=catalog,
+                catalog_sha256="0" * 64,
+            )
+        ],
+        limit=20,
+        offset=0,
+        category=None,
+        available_tools=set(),
+        toolsets=set(),
+        current_platform="windows",
+    )
+    entries = sorted(result["external_procedures"], key=lambda item: item["package_path"])
+    assert {entry["package_path"]: entry["resolution"] for entry in entries} == {
+        "nested/two": "shadowed",
+        "one": "unique",
+    }
+    assert expected_hash not in json.dumps(result)
+    assert str(root) not in json.dumps(result)
 
 
 def test_schema_seventy_four_upgrade_creates_external_search_root_registry(workspace_tmp_path):
