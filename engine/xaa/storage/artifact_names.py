@@ -17,6 +17,7 @@ _EXTENSIONS = {
     "text/csv": "csv",
     "audio/wav": "wav",
     "audio/ogg": "ogg",
+    "audio/mpeg": "mp3",
 }
 
 

@@ -1784,6 +1784,8 @@ class RunStore:
                 "text/markdown",
                 "text/csv",
                 "audio/wav",
+                "audio/ogg",
+                "audio/mpeg",
             }:
                 raise ValueError("Unsupported document media type.")
             if not document_bytes or len(document_bytes) > 4 * 1024 * 1024:
@@ -1945,6 +1947,8 @@ class RunStore:
                 "text/markdown": "md",
                 "text/csv": "csv",
                 "audio/wav": "wav",
+                "audio/ogg": "ogg",
+                "audio/mpeg": "mp3",
             }[media_type]
             filename = f"{uuid.uuid4().hex}.{extension}"
             artifact_directory = self.path.parent / "artifacts"
@@ -2439,6 +2443,7 @@ class RunStore:
             "text/csv": "csv",
             "audio/wav": "wav",
             "audio/ogg": "ogg",
+            "audio/mpeg": "mp3",
         }
         if media_type not in extensions or not content or len(content) > 4 * 1024 * 1024:
             raise ValueError("Document attachment is outside the supported size or media limits.")

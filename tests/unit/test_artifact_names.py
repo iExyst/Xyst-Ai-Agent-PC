@@ -20,3 +20,7 @@ def test_upload_filename_uses_a_bounded_fallback():
 
 def test_ogg_voice_notes_use_safe_ogg_extension():
     assert safe_upload_filename("voice-note.bin", "audio/ogg") == "voice-note.ogg"
+
+
+def test_mp3_audio_uses_safe_mp3_extension():
+    assert safe_upload_filename("../../briefing.exe", "audio/mpeg") == "briefing.mp3"

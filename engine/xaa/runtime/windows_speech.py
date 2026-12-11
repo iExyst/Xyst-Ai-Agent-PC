@@ -132,6 +132,11 @@ async def transcribe_windows_ogg_opus(audio: bytes) -> str:
     return await transcribe_windows_wav(decode_telegram_ogg_opus(audio))
 
 
+async def transcribe_windows_mp3(audio: bytes) -> str:
+    """Decode a bounded MP3 locally and pass PCM WAV to Windows SAPI."""
+    return await transcribe_windows_wav(decode_openai_audio_to_wav(audio, encoding="mp3"))
+
+
 def decode_openai_audio_to_wav(audio: bytes, *, encoding: str) -> bytes:
     """Decode bounded MP3 or FLAC input to mono 16 kHz PCM WAV."""
     formats = {

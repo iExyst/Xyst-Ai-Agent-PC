@@ -42,6 +42,7 @@ TELEGRAM_DOCUMENT_MEDIA_TYPES = {
     "text/csv",
     "audio/wav",
     "audio/ogg",
+    "audio/mpeg",
 }
 TELEGRAM_SEND_CONTRACT: dict[str, Any] = {
     "name": "telegram.send_message",
@@ -585,7 +586,7 @@ class TelegramStore:
         if document_bytes is not None and not content:
             content = (
                 "Transcribe and respond to the attached audio."
-                if document_media_type in {"audio/wav", "audio/ogg"}
+                if document_media_type in {"audio/wav", "audio/ogg", "audio/mpeg"}
                 else "Summarize the attached document."
             )
         with self.runs.connection() as connection:
@@ -1109,6 +1110,7 @@ class TelegramService:
         model_catalog: Callable[[], Awaitable[list[Any]]] | None = None,
         audio_transcriber: Callable[[bytes], Awaitable[str]] | None = None,
         ogg_transcriber: Callable[[bytes], Awaitable[str]] | None = None,
+        mp3_transcriber: Callable[[bytes], Awaitable[str]] | None = None,
     ) -> None:
         self.runs = runs
         self.store = TelegramStore(runs)
@@ -1124,8 +1126,13 @@ class TelegramService:
             from xaa.runtime.windows_speech import transcribe_windows_ogg_opus
 
             ogg_transcriber = transcribe_windows_ogg_opus
+        if mp3_transcriber is None and os.name == "nt":
+            from xaa.runtime.windows_speech import transcribe_windows_mp3
+
+            mp3_transcriber = transcribe_windows_mp3
         self.audio_transcriber = audio_transcriber
         self.ogg_transcriber = ogg_transcriber
+        self.mp3_transcriber = mp3_transcriber
         self.task: asyncio.Task[None] | None = None
 
     def start(self) -> None:
@@ -1238,8 +1245,10 @@ class TelegramService:
                             image_rejection = "image_invalid"
                 document = as_mapping(message.get("document")) if message else None
                 voice = as_mapping(message.get("voice")) if message else None
+                audio = as_mapping(message.get("audio")) if message else None
                 is_voice = document is None and voice is not None
-                media_input = voice if is_voice else document
+                is_audio = document is None and voice is None and audio is not None
+                media_input = voice if is_voice else audio if is_audio else document
                 if (
                     image_bytes is None
                     and media_input is not None
@@ -1254,12 +1263,17 @@ class TelegramService:
                         if is_voice
                         else self.audio_transcriber
                         if media_type == "audio/wav"
+                        else self.mp3_transcriber
+                        if media_type == "audio/mpeg"
                         else None
                     )
                     if (
                         isinstance(media_type, str)
                         and media_type.lower() in TELEGRAM_DOCUMENT_MEDIA_TYPES
-                        and (media_type.lower() not in {"audio/wav", "audio/ogg"} or transcriber)
+                        and (
+                            media_type.lower() not in {"audio/wav", "audio/ogg", "audio/mpeg"}
+                            or transcriber
+                        )
                         and (not is_voice or media_type.lower() == "audio/ogg")
                         and isinstance(file_id, str)
                         and (
@@ -1272,7 +1286,7 @@ class TelegramService:
                             path, max_bytes=MAX_TELEGRAM_DOCUMENT_BYTES
                         )
                         try:
-                            if media_type.lower() in {"audio/wav", "audio/ogg"}:
+                            if media_type.lower() in {"audio/wav", "audio/ogg", "audio/mpeg"}:
                                 from xaa.runtime.local_transcription import (
                                     MAX_TRANSCRIPT_BYTES,
                                 )

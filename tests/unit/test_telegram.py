@@ -1373,6 +1373,87 @@ def test_service_transcribes_bounded_ogg_voice_note_once_for_paired_private_user
     assert runs.document_text(row["run_id"]) == "Voice note transcript."
 
 
+def test_service_transcribes_bounded_mp3_audio_file_once_for_paired_private_user(
+    workspace_tmp_path: Path,
+) -> None:
+    import asyncio
+
+    runs = RunStore(workspace_tmp_path / "telegram-mp3-cycle.sqlite3")
+    store = TelegramStore(runs)
+    pair_user(store)
+    with runs.connection() as connection:
+        now = utc_now()
+        connection.execute(
+            "INSERT INTO provider_profiles VALUES ('lm-studio','lm-studio','http://127.0.0.1:1234','fixture/model',NULL,NULL,?,?)",
+            (now, now),
+        )
+    source = b"ID3\x04\x00\x00fixture-mp3-data"
+    update = {
+        "update_id": 5,
+        "message": {
+            "audio": {
+                "file_id": "fixture-mp3",
+                "file_name": "briefing.mp3",
+                "mime_type": "audio/mpeg",
+                "file_size": len(source),
+                "duration": 1,
+            },
+            "from": {"id": 123},
+            "chat": {"id": 123, "type": "private"},
+        },
+    }
+
+    class FixtureApi(FakeTelegramBotApi):
+        def __init__(self, token: str) -> None:
+            super().__init__(token)
+            self.fetched: list[str] = []
+
+        async def get_updates(self, _offset):
+            return [update, update]
+
+        async def get_file(self, file_id):
+            self.fetched.append(file_id)
+            return "audio/fixture.mp3"
+
+        async def download_file(self, _path, *, max_bytes):
+            assert max_bytes == MAX_TELEGRAM_DOCUMENT_BYTES
+            return source
+
+    class Credentials(MemoryCredentials):
+        def __init__(self) -> None:
+            super().__init__()
+            self.values["telegram-bot"] = "fixture-token"
+
+    transcribed: list[bytes] = []
+
+    async def transcriber(audio: bytes) -> str:
+        transcribed.append(audio)
+        return "Briefing transcript."
+
+    api = FixtureApi("fixture-token")
+    submitted: list[str] = []
+    service = TelegramService(
+        runs,
+        Credentials(),
+        submitted.append,
+        api_factory=lambda _token: api,
+        mp3_transcriber=transcriber,
+    )
+    asyncio.run(service.cycle())
+    with runs.connection() as connection:
+        row = connection.execute(
+            "SELECT run_id,state FROM telegram_updates WHERE account_id=? AND update_id=5",
+            (IDENTITY.account_id,),
+        ).fetchone()
+
+    assert row["state"] == "queued"
+    assert submitted == [row["run_id"]]
+    assert api.fetched == ["fixture-mp3"]
+    assert transcribed == [source]
+    assert runs.document_attachment(row["run_id"]) == (source, "audio/mpeg", "briefing.mp3")
+    assert runs.document_text(row["run_id"]) == "Briefing transcript."
+
+
 def test_telegram_rate_limit_above_policy_bound_is_not_retryable() -> None:
     async def scenario() -> None:
         async def handler(_request: httpx.Request) -> httpx.Response:
