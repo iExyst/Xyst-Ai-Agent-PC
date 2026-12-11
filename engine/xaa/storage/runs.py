@@ -273,13 +273,16 @@ SAFE_READ_TOOL_VERSIONS: dict[str, str] = {
     "workspace.search": "1",
     "procedure.read_resource": "1",
     "procedure.view": "1",
-    "procedure.catalog": "1",
+    "procedure.catalog": "4",
     "git.status": "2",
     "git.diff": "2",
     "git.staged_diff": "2",
     "git.branch": "2",
     "git.log": "2",
     "mcp.call": "2",
+}
+LEGACY_SAFE_READ_TOOL_VERSIONS: dict[str, frozenset[str]] = {
+    "procedure.catalog": frozenset({"1", "2", "3"}),
 }
 
 SAFE_READ_PROPOSALS: dict[str, set[str]] = {
@@ -326,7 +329,9 @@ def utc_now() -> str:
 
 
 def _is_safe_read_intent(tool_name: str, version: str, arguments: str) -> bool:
-    if SAFE_READ_TOOL_VERSIONS.get(tool_name) != version:
+    if SAFE_READ_TOOL_VERSIONS.get(
+        tool_name
+    ) != version and version not in LEGACY_SAFE_READ_TOOL_VERSIONS.get(tool_name, frozenset()):
         return False
     try:
         payload: Any = json.loads(arguments)

@@ -511,3 +511,50 @@ def test_skill_api_can_explicitly_remove_all_linked_resources(workspace_tmp_path
 
     assert [item["path"] for item in previous.json()["assets"]] == ["references/guide.txt"]
     assert current.json()["assets"] == []
+
+
+def test_catalog_precedence_names_include_only_active_profile_and_selected_project(
+    workspace_tmp_path,
+):
+    project = workspace_tmp_path / "precedence-project"
+    other_project = workspace_tmp_path / "other-precedence-project"
+    project.mkdir()
+    other_project.mkdir()
+    runs = RunStore(workspace_tmp_path / "precedence.sqlite3")
+    store = SkillStore(runs)
+    profile = store.create(
+        SkillDraft.model_validate({**draft().model_dump(), "name": "Profile procedure"})
+    )
+    project_procedure = store.create(
+        SkillDraft.model_validate({**draft().model_dump(), "name": "Project procedure"}),
+        scope_path=str(project),
+    )
+    other_procedure = store.create(
+        SkillDraft.model_validate({**draft().model_dump(), "name": "Other project procedure"}),
+        scope_path=str(other_project),
+    )
+    inactive = store.create(
+        SkillDraft.model_validate({**draft().model_dump(), "name": "Inactive candidate"})
+    )
+    with runs.connection() as connection:
+        for item in [profile, project_procedure, other_procedure]:
+            connection.execute(
+                "UPDATE skills SET lifecycle_state='active',active_version=1 WHERE id=?",
+                (item["id"],),
+            )
+
+    kwargs = {
+        "available_tools": {"procedure_catalog"},
+        "toolsets": {"skills"},
+        "current_platform": "windows",
+    }
+    assert store.catalog_precedence_names(workspace=str(project), **kwargs) == {
+        "Profile procedure",
+        "Project procedure",
+    }
+    assert store.catalog_precedence_names(workspace=str(other_project), **kwargs) == {
+        "Profile procedure",
+        "Other project procedure",
+    }
+    assert store.catalog_precedence_names(workspace=None, **kwargs) == {"Profile procedure"}
+    assert inactive["name"] not in store.catalog_precedence_names(workspace=str(project), **kwargs)

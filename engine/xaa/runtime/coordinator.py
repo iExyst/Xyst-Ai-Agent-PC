@@ -802,6 +802,12 @@ class Coordinator:
                 toolsets=available_toolsets(available_tools),
                 current_platform=execution_platform,
             )
+            higher_precedence_names = SkillStore(self.store).catalog_precedence_names(
+                workspace=run.get("workspace"),
+                available_tools=available_tools,
+                toolsets=available_toolsets(available_tools),
+                current_platform=execution_platform,
+            )
             result.update(
                 external_procedure_catalog_page(
                     ProcedureSearchRootStore(self.store).list_scans(),
@@ -811,6 +817,7 @@ class Coordinator:
                     available_tools=available_tools,
                     toolsets=available_toolsets(available_tools),
                     current_platform=execution_platform,
+                    higher_precedence_names=higher_precedence_names,
                 )
             )
             result = bounded_procedure_catalog(result)

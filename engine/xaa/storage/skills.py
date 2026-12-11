@@ -2525,6 +2525,57 @@ class SkillStore:
             "trust": "untrusted_procedure_metadata",
         }
 
+    def catalog_precedence_names(
+        self,
+        *,
+        workspace: str | None,
+        available_tools: set[str],
+        toolsets: set[str],
+        current_platform: str | None,
+    ) -> set[str]:
+        """Names owned by visible active profile/project procedures above filesystem roots."""
+        try:
+            normalized_workspace = normalize_procedure_scope_path(workspace)
+        except ValueError:
+            normalized_workspace = None
+        sql = (
+            "SELECT skills.name,skill_versions.evaluation_evidence FROM skills "
+            "JOIN skill_versions ON skills.id=skill_versions.skill_id "
+            "AND skills.active_version=skill_versions.version WHERE skills.lifecycle_state='active' "
+            "AND skills.active_version IS NOT NULL"
+        )
+        parameters: tuple[str, ...] = ()
+        if normalized_workspace is None:
+            sql += " AND skills.scope_path IS NULL"
+        else:
+            sql += " AND (skills.scope_path IS NULL OR skills.scope_path=?)"
+            parameters = (normalized_workspace,)
+        with self.runs.connection() as connection:
+            rows = connection.execute(sql, parameters).fetchall()
+        names: set[str] = set()
+        for row in rows:
+            try:
+                evidence = cast(dict[str, Any], json.loads(row["evaluation_evidence"]))
+            except (TypeError, json.JSONDecodeError):
+                continue
+            raw_source: Any = evidence.get("source", {})
+            source = cast(dict[str, Any], raw_source) if isinstance(raw_source, dict) else {}
+            raw_requirements: Any = source.get("declared_requirements")
+            if isinstance(raw_requirements, str) and len(raw_requirements) <= 8192:
+                try:
+                    decoded: Any = json.loads(raw_requirements)
+                except json.JSONDecodeError:
+                    decoded = {}
+                if isinstance(decoded, dict) and not procedure_matches_tool_conditions(
+                    cast(dict[str, Any], decoded),
+                    available_tools=available_tools,
+                    toolsets=toolsets,
+                    current_platform=current_platform,
+                ):
+                    continue
+            names.add(str(row["name"]))
+        return names
+
     def get(self, identity: str) -> dict[str, Any]:
         row = next((row for row in self.list() if row["id"] == identity), None)
         if row is None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Set as AbstractSet
 from typing import Any, cast
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -21,13 +22,21 @@ from xaa.storage.skills import (
 PROCEDURE_CATALOG_RESULT_BYTES = 512 * 1024
 PROCEDURE_READ_RESULT_BYTES = 512 * 1024
 PROCEDURE_WRITE_RESULT_BYTES = MODEL_PROCEDURE_RESULT_BYTES
+MAX_EXTERNAL_CATALOG_ROOTS = 17  # 16 owner roots plus the configured creation directory.
+MAX_EXTERNAL_CATALOG_PACKAGES_PER_ROOT = 128
+MAX_EXTERNAL_CATALOG_SKILLS_PER_PACKAGE = 64
+MAX_EXTERNAL_CATALOG_ENTRIES = (
+    MAX_EXTERNAL_CATALOG_ROOTS
+    * MAX_EXTERNAL_CATALOG_PACKAGES_PER_ROOT
+    * MAX_EXTERNAL_CATALOG_SKILLS_PER_PACKAGE
+)
 
 
 class ProcedureCatalogArguments(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     limit: int = Field(default=20, ge=1, le=50)
     offset: int = Field(default=0, ge=0, le=99)
-    external_offset: int = Field(default=0, ge=0, le=1023)
+    external_offset: int = Field(default=0, ge=0, le=MAX_EXTERNAL_CATALOG_ENTRIES - 1)
     category: str | None = Field(
         default=None,
         max_length=64,
@@ -95,6 +104,7 @@ _EXTERNAL_PROCEDURE_ITEM = {
         "allowed_tools",
         "declared_requirements",
         "availability",
+        "resolution",
     ],
     "properties": {
         "id": {"type": "string", "maxLength": 64},
@@ -115,6 +125,7 @@ _EXTERNAL_PROCEDURE_ITEM = {
         },
         "declared_requirements": {"type": "object", "additionalProperties": True},
         "availability": {"const": "import_required_before_review"},
+        "resolution": {"enum": ["unique", "shadowed", "ambiguous"]},
     },
     "additionalProperties": False,
 }
@@ -129,6 +140,7 @@ def external_procedure_catalog_page(
     available_tools: set[str],
     toolsets: set[str],
     current_platform: str | None,
+    higher_precedence_names: AbstractSet[str] = frozenset(),
 ) -> dict[str, Any]:
     """Expose last owner-scanned external procedure metadata without file paths."""
     entries: list[dict[str, Any]] = []
@@ -151,7 +163,7 @@ def external_procedure_catalog_page(
             )
             continue
         packages = cast(list[Any], raw_packages)
-        for raw_package in packages[:128]:
+        for raw_package in packages[:MAX_EXTERNAL_CATALOG_PACKAGES_PER_ROOT]:
             if not isinstance(raw_package, dict):
                 continue
             package = cast(dict[str, Any], raw_package)
@@ -167,7 +179,7 @@ def external_procedure_catalog_page(
                 or not isinstance(skills, list)
             ):
                 continue
-            for raw_skill in cast(list[Any], skills)[:64]:
+            for raw_skill in cast(list[Any], skills)[:MAX_EXTERNAL_CATALOG_SKILLS_PER_PACKAGE]:
                 if not isinstance(raw_skill, dict):
                     continue
                 skill = cast(dict[str, Any], raw_skill)
@@ -219,6 +231,7 @@ def external_procedure_catalog_page(
                         ],
                         "declared_requirements": requirements,
                         "availability": "import_required_before_review",
+                        "resolution": "unique",
                     }
                 )
         raw_diagnostics: Any = catalog.get("diagnostics", [])
@@ -232,6 +245,37 @@ def external_procedure_catalog_page(
                         diagnostics.append(
                             {"root_id": scan.root_id, "path": path[:512], "message": message[:240]}
                         )
+    by_name: dict[str, list[dict[str, Any]]] = {}
+    for entry in entries:
+        by_name.setdefault(entry["skill_name"].casefold(), []).append(entry)
+    higher_names = {name.casefold() for name in higher_precedence_names}
+    for name, candidates in by_name.items():
+        if name in higher_names:
+            for candidate in candidates:
+                candidate["resolution"] = "shadowed"
+            continue
+        tiers = [2 if item["root_kind"] == "creation_directory" else 3 for item in candidates]
+        winning_tier = min(tiers)
+        winning = [
+            item for item, tier in zip(candidates, tiers, strict=True) if tier == winning_tier
+        ]
+        if len(winning) == 1:
+            winning[0]["resolution"] = "unique"
+        else:
+            for candidate in winning:
+                candidate["resolution"] = "ambiguous"
+            for root_id in sorted({item["root_id"] for item in winning}):
+                diagnostics.append(
+                    {
+                        "root_id": root_id,
+                        "path": ".",
+                        "message": "Same-tier procedure names collide across scanned sources; import requires owner disambiguation.",
+                    }
+                )
+        for candidate, tier in zip(candidates, tiers, strict=True):
+            if tier > winning_tier:
+                candidate["resolution"] = "shadowed"
+
     entries.sort(
         key=lambda item: (
             item["package_name"].casefold(),
@@ -247,13 +291,13 @@ def external_procedure_catalog_page(
         "external_next_offset": next_offset,
         "external_diagnostics": diagnostics[:100],
         "external_diagnostics_truncated": len(diagnostics) > 100,
-        "external_roots": roots[:16],
+        "external_roots": roots[:MAX_EXTERNAL_CATALOG_ROOTS],
     }
 
 
 PROCEDURE_CATALOG_CONTRACT: dict[str, Any] = {
     "name": "procedure.catalog",
-    "version": "3",
+    "version": "4",
     "operation": "list_saved_and_owner_scanned_procedure_metadata",
     "permissions": ["procedure.catalog.read"],
     "effect": "read",
@@ -288,7 +332,7 @@ PROCEDURE_CATALOG_CONTRACT: dict[str, Any] = {
                     "external_next_offset": {
                         "type": ["integer", "null"],
                         "minimum": 0,
-                        "maximum": 1024,
+                        "maximum": MAX_EXTERNAL_CATALOG_ENTRIES - 1,
                     },
                     "external_diagnostics": {
                         "type": "array",
@@ -307,7 +351,7 @@ PROCEDURE_CATALOG_CONTRACT: dict[str, Any] = {
                     "external_diagnostics_truncated": {"type": "boolean"},
                     "external_roots": {
                         "type": "array",
-                        "maxItems": 16,
+                        "maxItems": MAX_EXTERNAL_CATALOG_ROOTS,
                         "items": {
                             "type": "object",
                             "required": ["root_id", "root_kind", "scanned_at", "catalog_sha256"],
@@ -342,9 +386,9 @@ PROCEDURE_CATALOG_CONTRACT: dict[str, Any] = {
     "retry": "No automatic retry; request a smaller page after an output-limit result.",
     "limits": {
         "page_items": 50,
-        "page_offset_max": 1023,
+        "page_offset_max": 99,
         "external_page_items": 50,
-        "external_page_offset_max": 1023,
+        "external_page_offset_max": MAX_EXTERNAL_CATALOG_ENTRIES - 1,
         "description_characters": 256,
         "tool_requirements_per_item": 32,
         "result_bytes": PROCEDURE_CATALOG_RESULT_BYTES,

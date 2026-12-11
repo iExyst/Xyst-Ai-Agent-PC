@@ -1299,6 +1299,21 @@ async def test_model_catalog_lists_untrusted_metadata_without_selecting_procedur
         ),
         scope_path=str(command_workspace),
     )
+    project_overrides_external = SkillStore(store).create(
+        SkillDraft(
+            name="external-summary",
+            content="The trusted project procedure has higher precedence.",
+            category="engineering",
+            required_tools=[],
+            required_permissions=[],
+        ),
+        scope_path=str(command_workspace),
+    )
+    with store.connection() as connection:
+        connection.execute(
+            "UPDATE skills SET lifecycle_state='active',active_version=1 WHERE id=?",
+            (project_overrides_external["id"],),
+        )
     SkillStore(store).create(
         SkillDraft(
             name="Project scoped hidden",
@@ -1347,6 +1362,7 @@ async def test_model_catalog_lists_untrusted_metadata_without_selecting_procedur
         "Always visible",
         "Current platform",
         "Project scoped visible",
+        "external-summary",
     }
     add_imported("Requires files", {"hermes_toolsets": ["files"]})
     add_imported("Requires read file", {"hermes_required_tools": ["read_file"]})
@@ -1454,6 +1470,7 @@ async def test_model_catalog_lists_untrusted_metadata_without_selecting_procedur
             assert external["root_id"] == root_record.id
             assert external["package_path"] == "nested/package"
             assert external["availability"] == "import_required_before_review"
+            assert external["resolution"] == "shadowed"
             assert str(external_root) not in json.dumps(result)
             assert result["external_diagnostics"] == [
                 {

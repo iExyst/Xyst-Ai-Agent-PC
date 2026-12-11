@@ -34,7 +34,7 @@ from xaa.storage.skills import (
 def test_procedure_catalog_contract_declares_bounded_read() -> None:
     contract = PROCEDURE_CATALOG_CONTRACT
     assert contract["name"] == "procedure.catalog"
-    assert contract["version"] == "3"
+    assert contract["version"] == "4"
     assert contract["permissions"] == ["procedure.catalog.read"]
     assert contract["effect"] == "read"
     assert contract["input_schema"] == ProcedureCatalogArguments.model_json_schema()
@@ -51,8 +51,12 @@ def test_procedure_catalog_keeps_external_pagination_independent_and_bounded() -
     assert ProcedureCatalogArguments.model_validate({"external_offset": 1023}).offset == 0
     with pytest.raises(ValueError):
         ProcedureCatalogArguments.model_validate({"offset": 100})
+    assert (
+        ProcedureCatalogArguments.model_validate({"external_offset": 139263}).external_offset
+        == 139263
+    )
     with pytest.raises(ValueError):
-        ProcedureCatalogArguments.model_validate({"external_offset": 1024})
+        ProcedureCatalogArguments.model_validate({"external_offset": 139264})
 
     scan = ProcedureSearchRootScan(
         root_id="root-id",
@@ -142,9 +146,81 @@ def test_creation_directory_source_is_distinguished_in_catalog():
         current_platform="windows",
     )
     assert page["external_procedures"][0]["root_kind"] == "creation_directory"
+    assert page["external_procedures"][0]["resolution"] == "unique"
     assert page["external_roots"][0]["root_kind"] == "creation_directory"
     schema = PROCEDURE_CATALOG_CONTRACT["output_schema"]["oneOf"][0]["properties"]
     assert "root_kind" in schema["external_procedures"]["items"]["properties"]
+    assert "resolution" in schema["external_procedures"]["items"]["properties"]
+
+
+def test_procedure_catalog_applies_source_precedence_and_reports_same_tier_collisions():
+    def scan(root_id: str, root_kind: str, *names: str) -> ProcedureSearchRootScan:
+        return ProcedureSearchRootScan(
+            root_id=root_id,
+            root_path=f"C:/private/{root_id}",
+            root_kind=root_kind,
+            scanned_at="2026-12-11T00:00:00Z",
+            catalog={
+                "packages": [
+                    {
+                        "name": "package",
+                        "package_path": ".",
+                        "source_format": "hermes_skill",
+                        "skills": [
+                            {
+                                "name": name,
+                                "path": f"{index}-{name}/SKILL.md",
+                                "description": "untrusted metadata",
+                                "category": "",
+                                "allowed_tools": [],
+                                "declared_requirements": {},
+                            }
+                            for index, name in enumerate(names)
+                        ],
+                    }
+                ]
+            },
+            catalog_sha256="0" * 64,
+        )
+
+    result = external_procedure_catalog_page(
+        [
+            scan("create", "creation_directory", "same", "local-only"),
+            scan("external-a", "external", "same", "collision", "collision", "saved"),
+            scan("external-b", "external", "collision"),
+        ],
+        limit=20,
+        offset=0,
+        category=None,
+        available_tools=set(),
+        toolsets=set(),
+        current_platform="windows",
+        higher_precedence_names={"saved"},
+    )
+    entries = result["external_procedures"]
+    same = [entry for entry in entries if entry["skill_name"] == "same"]
+    collision = [entry for entry in entries if entry["skill_name"] == "collision"]
+    assert [(entry["root_kind"], entry["resolution"]) for entry in same] == [
+        ("creation_directory", "unique"),
+        ("external", "shadowed"),
+    ]
+    assert len(collision) == 3
+    assert all(entry["resolution"] == "ambiguous" for entry in collision)
+    assert next(entry for entry in entries if entry["skill_name"] == "saved")["resolution"] == (
+        "shadowed"
+    )
+    assert (
+        next(entry for entry in entries if entry["skill_name"] == "local-only")["resolution"]
+        == "unique"
+    )
+    assert result["external_diagnostics"]
+    assert all("C:/private" not in str(item) for item in result["external_diagnostics"])
+    assert (
+        PROCEDURE_CATALOG_CONTRACT["output_schema"]["oneOf"][0]["properties"]["external_roots"][
+            "maxItems"
+        ]
+        == 17
+    )
 
 
 def test_procedure_catalog_schema_is_used_by_coordinator(workspace_tmp_path) -> None:

@@ -60,7 +60,13 @@ def test_interrupted_read_has_a_failed_result_without_reexecuting(
     store, run_id, token = setup(workspace_tmp_path)
     propose(store, run_id, token, "read", function)
     store.record_tool_intent(
-        run_id, token, call_id="read", tool=tool, version="1", arguments={}, idempotency_key="read"
+        run_id,
+        token,
+        call_id="read",
+        tool=tool,
+        version="4" if tool == "procedure.catalog" else "1",
+        arguments={},
+        idempotency_key="read",
     )
     assert store.resolve_interrupted_reads(run_id, token) == ["read"]
     assert store.resolve_interrupted_reads(run_id, token) == []
