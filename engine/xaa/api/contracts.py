@@ -2,7 +2,7 @@
 
 import re
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
@@ -203,6 +203,17 @@ class WebhookChannelStatus(BaseModel):
     configured: bool
 
 
+class LineUnknownReply(BaseModel):
+    event_key: str = Field(min_length=64, max_length=64)
+    run_id: str
+    updated_at: str
+
+
+class LineReplyReconciliationDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    confirmed_delivered: bool
+
+
 class LineChannelStatus(BaseModel):
     configured: bool
     image_ingress_configured: bool = False
@@ -210,6 +221,11 @@ class LineChannelStatus(BaseModel):
     allowed_user_count: int = Field(ge=0, le=100)
     allowed_group_count: int = Field(default=0, ge=0, le=100)
     allowed_room_count: int = Field(default=0, ge=0, le=100)
+    reply_enabled: bool = False
+    reply_delivery_counts: dict[str, int] = Field(default_factory=dict)
+    unknown_replies: list[LineUnknownReply] = Field(
+        default_factory=lambda: cast(list[LineUnknownReply], [])
+    )
     webhook_path: str = "/webhooks/line"
 
 
@@ -221,6 +237,13 @@ class LineChannelConfig(BaseModel):
     allowed_user_ids: list[str] = Field(min_length=1, max_length=100)
     allowed_group_ids: list[str] = Field(default_factory=list, max_length=100)
     allowed_room_ids: list[str] = Field(default_factory=list, max_length=100)
+    reply_enabled: bool = False
+
+    @model_validator(mode="after")
+    def require_access_token_for_replies(self) -> "LineChannelConfig":
+        if self.reply_enabled and self.channel_access_token is None:
+            raise ValueError("Enter a LINE channel access token before enabling replies.")
+        return self
 
     @field_validator("allowed_user_ids")
     @classmethod

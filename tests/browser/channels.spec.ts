@@ -26,7 +26,7 @@ test('save Telegram token securely, pair an account and clear the credential',as
   let ircStatus:any={configured:false,connected:false,server:null,port:null,nickname:null,sasl_account:null,channels:[],allowed_accounts:[],deliveries:{},unknown_deliveries:[]};
   let webhookStatus:any={configured:false};
   let webhookRoutes:any[]=[];
-  let lineStatus:any={configured:false,image_ingress_configured:false,media_ingress_configured:false,allowed_user_count:0,allowed_group_count:0,allowed_room_count:0,webhook_path:'/webhooks/line'};
+  let lineStatus:any={configured:false,image_ingress_configured:false,media_ingress_configured:false,allowed_user_count:0,allowed_group_count:0,allowed_room_count:0,reply_enabled:false,reply_delivery_counts:{},unknown_replies:[],webhook_path:'/webhooks/line'};
   let a2aStatus:any={configured:false};
   let a2aListener:any={enabled:false,bind_address:'127.0.0.1',port:8766,allow_network:false,listening:false};
   let a2aOutboundPeers:any[]=[];
@@ -154,11 +154,11 @@ test('save Telegram token securely, pair an account and clear the credential',as
     if(path==='/channels/webhook'&&request.method()==='GET')return route.fulfill({json:webhookStatus,headers});
     if(path==='/channels/line'&&request.method()==='GET')return route.fulfill({json:lineStatus,headers});
     if(path==='/channels/line'&&request.method()==='PUT'){
-      const body=request.postDataJSON();expect(body.channel_secret).toBe('line-channel-secret-that-is-long-enough');expect(body.channel_access_token).toBe('line-access-token-that-is-long-enough');expect(body.allowed_user_ids).toEqual(['Uaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa']);expect(body.allowed_group_ids).toEqual(['Cbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb']);expect(body.allowed_room_ids).toEqual(['Reeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee']);
-      lineStatus={configured:true,image_ingress_configured:true,media_ingress_configured:true,allowed_user_count:1,allowed_group_count:1,allowed_room_count:1,webhook_path:'/webhooks/line'};return route.fulfill({json:lineStatus,headers});
+      const body=request.postDataJSON();expect(body.channel_secret).toBe('line-channel-secret-that-is-long-enough');expect(body.channel_access_token).toBe('line-access-token-that-is-long-enough');expect(body.allowed_user_ids).toEqual(['Uaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa']);expect(body.allowed_group_ids).toEqual(['Cbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb']);expect(body.allowed_room_ids).toEqual(['Reeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee']);expect(body.reply_enabled).toBe(true);
+      lineStatus={configured:true,image_ingress_configured:true,media_ingress_configured:true,allowed_user_count:1,allowed_group_count:1,allowed_room_count:1,reply_enabled:true,reply_delivery_counts:{},unknown_replies:[],webhook_path:'/webhooks/line'};return route.fulfill({json:lineStatus,headers});
     }
     if(path==='/channels/line'&&request.method()==='DELETE'){
-      lineStatus={configured:false,image_ingress_configured:false,media_ingress_configured:false,allowed_user_count:0,allowed_group_count:0,allowed_room_count:0,webhook_path:'/webhooks/line'};return route.fulfill({json:lineStatus,headers});
+      lineStatus={configured:false,image_ingress_configured:false,media_ingress_configured:false,allowed_user_count:0,allowed_group_count:0,allowed_room_count:0,reply_enabled:false,reply_delivery_counts:{},unknown_replies:[],webhook_path:'/webhooks/line'};return route.fulfill({json:lineStatus,headers});
     }
     if(path==='/channels/webhook/routes'&&request.method()==='GET')return route.fulfill({json:webhookRoutes,headers});
     if(path==='/channels/webhook/routes'&&request.method()==='POST'){
@@ -371,14 +371,15 @@ test('save Telegram token securely, pair an account and clear the credential',as
   await panel.getByRole('button',{name:'Remove route',exact:true}).click();
   await expect(panel.getByRole('list',{name:'Configured webhook routes'})).toHaveCount(0);
   await panel.getByLabel('LINE channel secret').fill('line-channel-secret-that-is-long-enough');
-  await panel.getByLabel('LINE channel access token (optional, for image and document ingress)').fill('line-access-token-that-is-long-enough');
+  await panel.getByLabel('LINE channel access token (for media ingress and optional replies)').fill('line-access-token-that-is-long-enough');
   await panel.getByLabel('Authorized LINE user IDs (comma separated)').fill('Uaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
   await panel.getByLabel('Authorized LINE group IDs (optional, comma separated)').fill('Cbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb');
   await panel.getByLabel('Authorized LINE multi-person room IDs (optional, comma separated)').fill('Reeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee');
+  const lineReplies=panel.getByLabel('Enable one-shot replies to authorized LINE messages');await expect(lineReplies).not.toBeChecked();await lineReplies.check();
   await panel.getByRole('button',{name:'Save LINE settings',exact:true}).click();
   await expect(panel.getByLabel('LINE channel secret')).toHaveValue('');
-  await expect(panel.getByLabel('LINE channel access token (optional, for image and document ingress)')).toHaveValue('');
-  await expect(panel.getByText('LINE is configured for 1 allowlisted user(s), 1 group(s) and 1 multi-person room(s). Media ingress token: configured. Webhook path: /webhooks/line')).toBeVisible();
+  await expect(panel.getByLabel('LINE channel access token (for media ingress and optional replies)')).toHaveValue('');
+  await expect(panel.getByText(/LINE is configured for 1 allowlisted user\(s\), 1 group\(s\) and 1 multi-person room\(s\).*Replies: enabled/)).toBeVisible();
   await panel.getByRole('button',{name:'Clear LINE credentials',exact:true}).click();
   await expect(panel.getByText('LINE is not configured.')).toBeVisible();
   await panel.getByLabel('Mailbox address').fill('agent@example.test');

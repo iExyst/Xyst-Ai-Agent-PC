@@ -5709,6 +5709,11 @@
             "title": "Channel Secret",
             "type": "string",
             "writeOnly": true
+          },
+          "reply_enabled": {
+            "default": false,
+            "title": "Reply Enabled",
+            "type": "boolean"
           }
         },
         "required": [
@@ -5754,6 +5759,25 @@
             "title": "Media Ingress Configured",
             "type": "boolean"
           },
+          "reply_delivery_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Reply Delivery Counts",
+            "type": "object"
+          },
+          "reply_enabled": {
+            "default": false,
+            "title": "Reply Enabled",
+            "type": "boolean"
+          },
+          "unknown_replies": {
+            "items": {
+              "$ref": "#/components/schemas/LineUnknownReply"
+            },
+            "title": "Unknown Replies",
+            "type": "array"
+          },
           "webhook_path": {
             "default": "/webhooks/line",
             "title": "Webhook Path",
@@ -5765,6 +5789,45 @@
           "allowed_user_count"
         ],
         "title": "LineChannelStatus",
+        "type": "object"
+      },
+      "LineReplyReconciliationDecision": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmed_delivered": {
+            "title": "Confirmed Delivered",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "confirmed_delivered"
+        ],
+        "title": "LineReplyReconciliationDecision",
+        "type": "object"
+      },
+      "LineUnknownReply": {
+        "properties": {
+          "event_key": {
+            "maxLength": 64,
+            "minLength": 64,
+            "title": "Event Key",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "event_key",
+          "run_id",
+          "updated_at"
+        ],
+        "title": "LineUnknownReply",
         "type": "object"
       },
       "LineWebhookReceipt": {
@@ -17356,6 +17419,60 @@
           }
         ],
         "summary": "Configure Line Channel"
+      }
+    },
+    "/channels/line/replies/{event_key}/reconcile": {
+      "post": {
+        "operationId": "reconcile_line_reply_channels_line_replies__event_key__reconcile_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "event_key",
+            "required": true,
+            "schema": {
+              "title": "Event Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LineReplyReconciliationDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LineChannelStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reconcile Line Reply"
       }
     },
     "/channels/ntfy": {

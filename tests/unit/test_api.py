@@ -638,6 +638,9 @@ def test_line_channel_config_and_signed_direct_message_are_allowlisted_and_idemp
             "allowed_user_count": 0,
             "allowed_group_count": 0,
             "allowed_room_count": 0,
+            "reply_enabled": False,
+            "reply_delivery_counts": {},
+            "unknown_replies": [],
             "webhook_path": "/webhooks/line",
         }
         credentials.set(
@@ -650,6 +653,18 @@ def test_line_channel_config_and_signed_direct_message_are_allowlisted_and_idemp
         assert legacy_config.json()["media_ingress_configured"] is False
         assert legacy_config.json()["allowed_group_count"] == 0
         assert legacy_config.json()["allowed_room_count"] == 0
+        assert legacy_config.json()["reply_enabled"] is False
+
+        replies_without_token = client.put(
+            "/channels/line",
+            headers=headers,
+            json={
+                "channel_secret": secret,
+                "allowed_user_ids": [allowed_user],
+                "reply_enabled": True,
+            },
+        )
+        assert replies_without_token.status_code == 422
 
         configured = client.put(
             "/channels/line",
@@ -660,6 +675,7 @@ def test_line_channel_config_and_signed_direct_message_are_allowlisted_and_idemp
                 "allowed_user_ids": [allowed_user],
                 "allowed_group_ids": [allowed_group],
                 "allowed_room_ids": [allowed_room],
+                "reply_enabled": True,
             },
         )
         assert configured.status_code == 200, configured.text
@@ -668,6 +684,7 @@ def test_line_channel_config_and_signed_direct_message_are_allowlisted_and_idemp
         assert configured.json()["allowed_user_count"] == 1
         assert configured.json()["allowed_group_count"] == 1
         assert configured.json()["allowed_room_count"] == 1
+        assert configured.json()["reply_enabled"] is True
         assert "channel_secret" not in configured.text
         assert "channel_access_token" not in configured.text
         assert client.get("/channels/line", headers=headers).json()["configured"] is True

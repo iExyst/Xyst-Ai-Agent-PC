@@ -1124,6 +1124,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/channels/line/replies/{event_key}/reconcile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reconcile Line Reply */
+        post: operations["reconcile_line_reply_channels_line_replies__event_key__reconcile_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/channels/ntfy": {
         parameters: {
             query?: never;
@@ -5956,6 +5973,11 @@ export interface components {
              * Format: password
              */
             channel_secret: string;
+            /**
+             * Reply Enabled
+             * @default false
+             */
+            reply_enabled: boolean;
         };
         /** LineChannelStatus */
         LineChannelStatus: {
@@ -5983,11 +6005,36 @@ export interface components {
              * @default false
              */
             media_ingress_configured: boolean;
+            /** Reply Delivery Counts */
+            reply_delivery_counts?: {
+                [key: string]: number;
+            };
+            /**
+             * Reply Enabled
+             * @default false
+             */
+            reply_enabled: boolean;
+            /** Unknown Replies */
+            unknown_replies?: components["schemas"]["LineUnknownReply"][];
             /**
              * Webhook Path
              * @default /webhooks/line
              */
             webhook_path: string;
+        };
+        /** LineReplyReconciliationDecision */
+        LineReplyReconciliationDecision: {
+            /** Confirmed Delivered */
+            confirmed_delivered: boolean;
+        };
+        /** LineUnknownReply */
+        LineUnknownReply: {
+            /** Event Key */
+            event_key: string;
+            /** Run Id */
+            run_id: string;
+            /** Updated At */
+            updated_at: string;
         };
         /** LineWebhookReceipt */
         LineWebhookReceipt: {
@@ -11050,6 +11097,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LineChannelStatus"];
+                };
+            };
+        };
+    };
+    reconcile_line_reply_channels_line_replies__event_key__reconcile_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                event_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LineReplyReconciliationDecision"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LineChannelStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

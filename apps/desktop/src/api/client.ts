@@ -522,6 +522,10 @@ export class EngineClient {
 
   lineStatus(): Promise<LineChannelStatus> { return this.#request('/channels/line'); }
 
+  reconcileLineReply(eventKey:string): Promise<LineChannelStatus> {
+    return this.#request(`/channels/line/replies/${encodeURIComponent(eventKey)}/reconcile`,{method:'POST',body:JSON.stringify({confirmed_delivered:true})});
+  }
+
   setLineChannel(input:components['schemas']['LineChannelConfig']): Promise<LineChannelStatus> {
     return this.#request('/channels/line',{method:'PUT',body:JSON.stringify(input)});
   }

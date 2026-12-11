@@ -75,6 +75,8 @@ from xaa.api.contracts import (
     HermesSessionMessagesAroundPage,
     LineChannelConfig,
     LineChannelStatus,
+    LineReplyReconciliationDecision,
+    LineUnknownReply,
     LineWebhookReceipt,
     MCPReconciliationDecision,
     MCPReconciliationItem,
@@ -140,6 +142,7 @@ from xaa.channels.line import (
     line_request_identity,
     parse_line_webhook,
 )
+from xaa.channels.line_delivery import LineReplyService, LineReplyStore
 from xaa.channels.ntfy import NtfyConfig, NtfyService, NtfyStore
 from xaa.channels.telegram import TelegramApiError, TelegramBotApi, TelegramService, TelegramStore
 from xaa.channels.webhook import (
@@ -2440,6 +2443,12 @@ def create_app(
         ),
         on_run_finished=persist_hermes_session_turn,
     )
+    line_reply_store = LineReplyStore(run_store)
+    line_reply_service = (
+        LineReplyService(line_reply_store, credential_store)
+        if credential_store is not None
+        else None
+    )
     schedule_store = ScheduleStore(run_store)
     schedule_service = ScheduleService(run_store, supervisor.submit)
     telegram_store = TelegramStore(run_store)
@@ -2583,7 +2592,11 @@ def create_app(
             ntfy_service.start()
         if irc_service is not None:
             irc_service.start()
+        if line_reply_service is not None:
+            line_reply_service.start()
         yield
+        if line_reply_service is not None:
+            await line_reply_service.close()
         if telegram_service is not None:
             await telegram_service.close()
         if email_service is not None:
@@ -5283,6 +5296,11 @@ def create_app(
                 allowed_user_count=0,
                 allowed_group_count=0,
                 allowed_room_count=0,
+                reply_delivery_counts=line_reply_store.delivery_status()[0],
+                unknown_replies=[
+                    LineUnknownReply.model_validate(row)
+                    for row in line_reply_store.delivery_status()[1]
+                ],
             )
         try:
             saved_config = LineChannelConfig.model_validate_json(raw_config)
@@ -5297,6 +5315,12 @@ def create_app(
             allowed_user_count=len(saved_config.allowed_user_ids),
             allowed_group_count=len(saved_config.allowed_group_ids),
             allowed_room_count=len(saved_config.allowed_room_ids),
+            reply_enabled=saved_config.reply_enabled,
+            reply_delivery_counts=line_reply_store.delivery_status()[0],
+            unknown_replies=[
+                LineUnknownReply.model_validate(row)
+                for row in line_reply_store.delivery_status()[1]
+            ],
         )
 
     @app.put("/channels/line", response_model=LineChannelStatus)
@@ -5316,6 +5340,7 @@ def create_app(
                 "allowed_user_ids": payload.allowed_user_ids,
                 "allowed_group_ids": payload.allowed_group_ids,
                 "allowed_room_ids": payload.allowed_room_ids,
+                "reply_enabled": payload.reply_enabled,
             },
             separators=(",", ":"),
         )
@@ -5330,6 +5355,12 @@ def create_app(
             allowed_user_count=len(payload.allowed_user_ids),
             allowed_group_count=len(payload.allowed_group_ids),
             allowed_room_count=len(payload.allowed_room_ids),
+            reply_enabled=payload.reply_enabled,
+            reply_delivery_counts=line_reply_store.delivery_status()[0],
+            unknown_replies=[
+                LineUnknownReply.model_validate(row)
+                for row in line_reply_store.delivery_status()[1]
+            ],
         )
 
     @app.delete("/channels/line", response_model=LineChannelStatus)
@@ -5349,7 +5380,28 @@ def create_app(
             allowed_user_count=0,
             allowed_group_count=0,
             allowed_room_count=0,
+            reply_delivery_counts=line_reply_store.delivery_status()[0],
+            unknown_replies=[
+                LineUnknownReply.model_validate(row)
+                for row in line_reply_store.delivery_status()[1]
+            ],
         )
+
+    @app.post("/channels/line/replies/{event_key}/reconcile", response_model=LineChannelStatus)
+    def reconcile_line_reply(
+        event_key: str,
+        payload: LineReplyReconciliationDecision,
+        _: None = Depends(authenticate),
+    ) -> LineChannelStatus:
+        if re.fullmatch(r"[0-9a-f]{64}", event_key) is None:
+            raise HTTPException(status_code=422, detail="Invalid LINE reply event key.")
+        if not payload.confirmed_delivered:
+            raise HTTPException(
+                status_code=422, detail="Only owner-confirmed delivered replies can be reconciled."
+            )
+        if not line_reply_store.confirm_delivered(event_key):
+            raise HTTPException(status_code=409, detail="LINE reply is no longer awaiting review.")
+        return line_channel_status()
 
     @app.post(
         "/webhooks/line",
@@ -5588,6 +5640,19 @@ def create_app(
             for event in eligible:
                 existing_line = existing_line_runs.get(event.event_id)
                 if existing_line is not None:
+                    if saved_config.reply_enabled and event.reply_token is not None:
+                        try:
+                            line_reply_store.enqueue(
+                                event_id=event.event_id,
+                                run_id=str(existing_line["id"]),
+                                reply_token=event.reply_token,
+                                credentials=credential_store,
+                            )
+                        except (KeyringError, OSError, RuntimeError, ValueError) as exc:
+                            raise HTTPException(
+                                status_code=503,
+                                detail="Could not securely queue the LINE reply token.",
+                            ) from exc
                     receipts.append(
                         WebhookReceipt(
                             run_id=str(existing_line["id"]),
@@ -5649,6 +5714,19 @@ def create_app(
                         status_code=409,
                         detail="LINE webhookEventId was reused with different content.",
                     ) from exc
+                if saved_config.reply_enabled and event.reply_token is not None:
+                    try:
+                        line_reply_store.enqueue(
+                            event_id=event.event_id,
+                            run_id=str(record["id"]),
+                            reply_token=event.reply_token,
+                            credentials=credential_store,
+                        )
+                    except (KeyringError, OSError, RuntimeError, ValueError) as exc:
+                        raise HTTPException(
+                            status_code=503,
+                            detail="Could not securely queue the LINE reply token.",
+                        ) from exc
                 if record["state"] == RunState.QUEUED.value and record["model"]:
                     supervisor.submit(str(record["id"]))
                 receipts.append(
@@ -10083,9 +10161,16 @@ def create_app(
                         "WHERE adapter='openai-compatible' AND id<>'openai-compatible'"
                     ).fetchall()
                 ]
+                line_reply_profiles = [
+                    str(row["credential_profile"])
+                    for row in connection.execute(
+                        "SELECT credential_profile FROM line_reply_outbox"
+                    ).fetchall()
+                ]
             profiles = (
                 *CREDENTIAL_PROFILES_FOR_EXPORT_REDACTION,
                 *compatible_profile_secrets,
+                *line_reply_profiles,
                 *(a2a_outbound_profile(peer_id) for peer_id in a2a_peer_ids),
                 *(f"generic-webhook-route:{route_id}" for route_id in webhook_route_ids),
             )

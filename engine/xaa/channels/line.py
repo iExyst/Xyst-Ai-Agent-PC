@@ -21,6 +21,7 @@ MAX_LINE_LOCATION_FIELD_CHARS = 2_048
 MAX_LINE_STICKER_KEYWORDS = 15
 MAX_LINE_STICKER_KEYWORD_CHARS = 256
 MAX_LINE_STICKER_KEYWORDS_TOTAL_CHARS = 2_048
+LINE_REPLY_TOKEN_TTL_SECONDS = 50
 MAX_LINE_IMAGE_BYTES = 3 * 1024 * 1024
 MAX_LINE_IMAGES_PER_WEBHOOK = 2
 MAX_LINE_DOCUMENT_BYTES = 4 * 1024 * 1024
@@ -60,6 +61,7 @@ class LineInboundEvent:
     document_filename: str | None
     document_media_type: str | None
     document_size_bytes: int | None
+    reply_token: str | None
     text: str
     request_digest: str
 
@@ -235,6 +237,14 @@ def parse_line_webhook(
                 raise InvalidLineWebhook("LINE postback data is empty or exceeds 300 characters.")
             text = f"Postback action data: {postback_data}"
         event_id = event.get("webhookEventId")
+        reply_token_value = event.get("replyToken")
+        if reply_token_value is not None and (
+            not isinstance(reply_token_value, str)
+            or not reply_token_value
+            or len(reply_token_value) > 4_096
+            or any(ord(character) < 33 for character in reply_token_value)
+        ):
+            raise InvalidLineWebhook("LINE reply token is invalid.")
         user_id = source.get("userId")
         if not isinstance(event_id, str) or _EVENT_ID.fullmatch(event_id) is None:
             raise InvalidLineWebhook("LINE event is missing a valid webhookEventId.")
@@ -267,7 +277,10 @@ def parse_line_webhook(
             raise InvalidLineWebhook("LINE text or image caption exceeds 5,000 characters.")
         if not text.strip():
             raise InvalidLineWebhook("LINE text message is empty.")
-        canonical = json.dumps(event, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+        digest_event = {key: value for key, value in event.items() if key != "replyToken"}
+        canonical = json.dumps(
+            digest_event, sort_keys=True, ensure_ascii=False, separators=(",", ":")
+        )
         parsed.append(
             LineInboundEvent(
                 event_id=event_id,
@@ -279,6 +292,7 @@ def parse_line_webhook(
                 document_filename=document_filename,
                 document_media_type=document_media_type,
                 document_size_bytes=document_size_bytes,
+                reply_token=(reply_token_value if isinstance(reply_token_value, str) else None),
                 text=text,
                 request_digest=hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
             )

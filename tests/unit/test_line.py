@@ -47,6 +47,19 @@ def test_line_signature_and_direct_text_event_are_normalized() -> None:
     assert len(line_request_identity("evt-1")) == 69
 
 
+def test_reply_token_is_preserved_but_excluded_from_event_idempotency_digest() -> None:
+    first = _text_event()
+    first["replyToken"] = "reply-token-first"
+    second = {**first, "replyToken": "reply-token-redelivery"}
+    body, signature = _signed({"events": [first, second]})
+
+    events = parse_line_webhook(secret=CHANNEL_SECRET, signature=signature, body=body)
+
+    assert events[0].reply_token == "reply-token-first"
+    assert events[1].reply_token == "reply-token-redelivery"
+    assert events[0].request_digest == events[1].request_digest
+
+
 def test_line_signature_rejects_tampered_body_and_non_ascii_header() -> None:
     body, signature = _signed({"events": [_text_event()]})
 

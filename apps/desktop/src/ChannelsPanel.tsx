@@ -79,6 +79,8 @@ export function ChannelsPanel({client}:{client:EngineClient}) {
   const [webhookSecret,setWebhookSecret]=useState('');
   const [lineChannelSecret,setLineChannelSecret]=useState('');
   const [lineChannelAccessToken,setLineChannelAccessToken]=useState('');
+  const [lineReplyEnabled,setLineReplyEnabled]=useState(false);
+  const [lineReplyToReconcile,setLineReplyToReconcile]=useState<string>();
   const [lineAllowedUserIds,setLineAllowedUserIds]=useState('');
   const [lineAllowedGroupIds,setLineAllowedGroupIds]=useState('');
   const [lineAllowedRoomIds,setLineAllowedRoomIds]=useState('');
@@ -91,7 +93,7 @@ export function ChannelsPanel({client}:{client:EngineClient}) {
 
   async function refresh() {
     try {
-      setStatus(await client.telegramStatus());setWebhook(await client.webhookStatus());setLineStatus(await client.lineStatus());setWebhookRoutes(await client.webhookRoutes());setA2a(await client.a2aStatus());
+      setStatus(await client.telegramStatus());setWebhook(await client.webhookStatus());const currentLine=await client.lineStatus();setLineStatus(currentLine);setLineReplyEnabled(currentLine.reply_enabled);setWebhookRoutes(await client.webhookRoutes());setA2a(await client.a2aStatus());
       const listener=await client.a2aListenerStatus();setA2aListener(listener);setA2aNetwork(listener.allow_network);setA2aPort(String(listener.port));setA2aTlsCertPath(listener.tls_cert_path??'');setA2aTlsKeyPath(listener.tls_key_path??'');
       const peers=await client.a2aOutboundPeers();setA2aOutboundPeers(peers);setA2aSelectedPeerId(current=>peers.some(peer=>peer.id===current)?current:(peers[0]?.id??''));setA2aOutboundTasks(await client.a2aOutboundTasks());
       setIdentityBindings(await client.channelIdentityBindings());setError('');
@@ -185,7 +187,7 @@ export function ChannelsPanel({client}:{client:EngineClient}) {
   async function saveLineChannel() {
     setBusy(true);setError('');
     try {
-      setLineStatus(await client.setLineChannel({channel_secret:lineChannelSecret,channel_access_token:lineChannelAccessToken.trim()||null,allowed_user_ids:lineAllowedUserIds.split(',').map(value=>value.trim()).filter(Boolean),allowed_group_ids:lineAllowedGroupIds.split(',').map(value=>value.trim()).filter(Boolean),allowed_room_ids:lineAllowedRoomIds.split(',').map(value=>value.trim()).filter(Boolean)}));
+      const saved=await client.setLineChannel({channel_secret:lineChannelSecret,channel_access_token:lineChannelAccessToken.trim()||null,allowed_user_ids:lineAllowedUserIds.split(',').map(value=>value.trim()).filter(Boolean),allowed_group_ids:lineAllowedGroupIds.split(',').map(value=>value.trim()).filter(Boolean),allowed_room_ids:lineAllowedRoomIds.split(',').map(value=>value.trim()).filter(Boolean),reply_enabled:lineReplyEnabled});setLineStatus(saved);setLineReplyEnabled(saved.reply_enabled);
       setLineChannelSecret('');setLineChannelAccessToken('');
     }
     catch(failure) {setError(failure instanceof Error?failure.message:'Could not save LINE settings.');}
@@ -194,8 +196,16 @@ export function ChannelsPanel({client}:{client:EngineClient}) {
 
   async function clearLineChannel() {
     setBusy(true);setError('');
-    try {setLineStatus(await client.clearLineChannel());setLineChannelSecret('');setLineChannelAccessToken('');setLineAllowedUserIds('');setLineAllowedGroupIds('');setLineAllowedRoomIds('');}
+    try {setLineStatus(await client.clearLineChannel());setLineChannelSecret('');setLineChannelAccessToken('');setLineAllowedUserIds('');setLineAllowedGroupIds('');setLineAllowedRoomIds('');setLineReplyEnabled(false);}
     catch(failure) {setError(failure instanceof Error?failure.message:'Could not clear LINE settings.');}
+    finally {setBusy(false);}
+  }
+
+  async function reconcileLineReply() {
+    if(!lineReplyToReconcile)return;
+    setBusy(true);setError('');
+    try {setLineStatus(await client.reconcileLineReply(lineReplyToReconcile));setLineReplyToReconcile(undefined);}
+    catch(failure) {setError(failure instanceof Error?failure.message:'Could not reconcile the LINE reply.');}
     finally {setBusy(false);}
   }
 
@@ -571,14 +581,16 @@ export function ChannelsPanel({client}:{client:EngineClient}) {
     {webhookRoutes.length>0&&<ul aria-label="Configured webhook routes">{webhookRoutes.map(route=><li key={route.id}><strong>{route.name}</strong> ({route.id}) — {route.callback_url} <span>{route.configured?'credential ready':'credential missing'}</span> <button type="button" onClick={()=>void rotateWebhookRouteCredential(route.id)} disabled={busy}>Rotate route secret</button> <button type="button" onClick={()=>void deleteWebhookRoute(route.id)} disabled={busy}>Remove route</button></li>)}</ul>}
     {webhookRouteSecret&&<div aria-label="New webhook route secret"><p>Copy this route secret to its sender now; it is shown once.</p><code>{webhookRouteSecret}</code><button type="button" onClick={()=>void navigator.clipboard.writeText(webhookRouteSecret).catch(()=>setError('Clipboard access failed; copy the displayed route secret manually.'))} disabled={busy}>Copy route secret</button></div>}
     <h3>LINE (signed text, location, sticker, and attachment ingress)</h3>
-    <p>Only allowlisted LINE users can start Observe-mode runs. Group or multi-person room messages also require that conversation ID to be allowlisted. Optional LINE-hosted images require a channel access token and a vision-capable selected model; supported documents are limited to 4 MiB and extracted locally. Both media types are stored with the run as untrusted input. Other media and LINE replies are not enabled. Secrets and IDs are not read back, so re-enter the complete settings when changing them. Configure your LINE webhook to reach <code>/webhooks/line</code> through an owner-managed HTTPS reverse proxy that exposes only this path; X.A.A. does not provide a public relay.</p>
+    <p>Only allowlisted LINE users can start Observe-mode runs. Group or multi-person room messages also require that conversation ID to be allowlisted. Optional LINE-hosted images require a channel access token and a vision-capable selected model; supported documents are limited to 4 MiB and extracted locally. Both media types are stored with the run as untrusted input. Replies are off until enabled below. When enabled, X.A.A. sends one text reply to the originating authorized event, never falls back to a push message, and marks uncertain sends for review without retrying. Secrets and IDs are not read back, so re-enter the complete settings when changing them. Configure your LINE webhook to reach <code>/webhooks/line</code> through an owner-managed HTTPS reverse proxy that exposes only this path; X.A.A. does not provide a public relay.</p>
     <label htmlFor="line-channel-secret">LINE channel secret</label><input id="line-channel-secret" type="password" autoComplete="new-password" value={lineChannelSecret} onChange={event=>setLineChannelSecret(event.target.value)} disabled={busy}/>
-    <label htmlFor="line-channel-access-token">LINE channel access token (optional, for image and document ingress)</label><input id="line-channel-access-token" type="password" autoComplete="new-password" value={lineChannelAccessToken} onChange={event=>setLineChannelAccessToken(event.target.value)} disabled={busy}/>
+    <label htmlFor="line-channel-access-token">LINE channel access token (for media ingress and optional replies)</label><input id="line-channel-access-token" type="password" autoComplete="new-password" value={lineChannelAccessToken} onChange={event=>setLineChannelAccessToken(event.target.value)} disabled={busy}/>
     <label htmlFor="line-allowed-user-ids">Authorized LINE user IDs (comma separated)</label><input id="line-allowed-user-ids" value={lineAllowedUserIds} onChange={event=>setLineAllowedUserIds(event.target.value)} placeholder="U followed by 32 lowercase hexadecimal characters" disabled={busy}/>
     <label htmlFor="line-allowed-group-ids">Authorized LINE group IDs (optional, comma separated)</label><input id="line-allowed-group-ids" value={lineAllowedGroupIds} onChange={event=>setLineAllowedGroupIds(event.target.value)} placeholder="C followed by 32 lowercase hexadecimal characters" disabled={busy}/>
     <label htmlFor="line-allowed-room-ids">Authorized LINE multi-person room IDs (optional, comma separated)</label><input id="line-allowed-room-ids" value={lineAllowedRoomIds} onChange={event=>setLineAllowedRoomIds(event.target.value)} placeholder="R followed by 32 lowercase hexadecimal characters" disabled={busy}/>
+    <label><input type="checkbox" checked={lineReplyEnabled} onChange={event=>setLineReplyEnabled(event.target.checked)} disabled={busy}/> Enable one-shot replies to authorized LINE messages</label>
     <div className="controls"><button type="button" onClick={()=>void saveLineChannel()} disabled={busy||!lineChannelSecret||!lineAllowedUserIds.trim()}>Save LINE settings</button>{lineStatus?.configured&&<button type="button" onClick={()=>void clearLineChannel()} disabled={busy}>Clear LINE credentials</button>}</div>
-    {lineStatus&&<p role="status">{lineStatus.configured?`LINE is configured for ${lineStatus.allowed_user_count} allowlisted user(s), ${lineStatus.allowed_group_count} group(s) and ${lineStatus.allowed_room_count} multi-person room(s). Media ingress token: ${lineStatus.media_ingress_configured?'configured':'not configured'}. Webhook path: ${lineStatus.webhook_path}`:'LINE is not configured.'}</p>}
+    {lineStatus&&<p role="status">{lineStatus.configured?`LINE is configured for ${lineStatus.allowed_user_count} allowlisted user(s), ${lineStatus.allowed_group_count} group(s) and ${lineStatus.allowed_room_count} multi-person room(s). Media ingress token: ${lineStatus.media_ingress_configured?'configured':'not configured'}. Replies: ${lineStatus.reply_enabled?'enabled':'disabled'}. Delivery records: ${Object.entries(lineStatus.reply_delivery_counts??{}).map(([state,count])=>`${state}: ${count}`).join(' · ')||'none'}. Webhook path: ${lineStatus.webhook_path}`:'LINE is not configured.'}</p>}
+    {(lineStatus?.unknown_replies??[]).length>0&&<section aria-label="LINE replies needing review"><h4>Unconfirmed LINE replies</h4><p>Check the originating LINE conversation. The reply token is single-use, so X.A.A. will not retry. Mark delivered only after finding the reply.</p><ul>{(lineStatus?.unknown_replies??[]).map(reply=><li key={reply.event_key}><span>Run {reply.run_id} · {new Date(reply.updated_at).toLocaleString()}</span><button type="button" onClick={()=>setLineReplyToReconcile(reply.event_key)} disabled={busy}>I checked; mark delivered</button><InlineConfirmation id={`line-reply-confirmation-${reply.event_key}`} open={lineReplyToReconcile===reply.event_key} label="Confirm LINE reply reconciliation"><p>This records your confirmation that the reply appeared in LINE. No retry is available.</p><button type="button" onClick={()=>void reconcileLineReply()} disabled={busy}>Confirm delivered</button><button type="button" onClick={()=>setLineReplyToReconcile(undefined)} disabled={busy}>Cancel</button></InlineConfirmation></li>)}</ul></section>}
     <h3>Email (authorized senders)</h3>
     <p>Email uses IMAP over verified TLS and SMTP STARTTLS. Only exact allowed senders with a passing DMARC result from the configured receiving mail server can start Observe-mode runs. Replies are text only; ambiguous SMTP outcomes are never retried automatically.</p>
     <label htmlFor="email-address">Mailbox address</label><input id="email-address" type="email" autoComplete="username" value={emailAddress} onChange={event=>setEmailAddress(event.target.value)} disabled={busy}/>

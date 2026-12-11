@@ -24,7 +24,7 @@ from xaa.runtime.states import ALLOWED_TRANSITIONS, RunState
 from xaa.storage.artifact_names import safe_upload_filename
 from xaa.storage.conversation_index import install_cli_session_index, install_index
 
-DATABASE_SCHEMA_VERSION = 69
+DATABASE_SCHEMA_VERSION = 70
 
 
 def _is_normalized_relative_workspace_path(path: str) -> bool:
@@ -941,6 +941,18 @@ class RunStore:
                 );
                 CREATE INDEX IF NOT EXISTS irc_messages_delivery
                     ON irc_messages(account_id,delivery_state,created_at);
+                CREATE TABLE IF NOT EXISTS line_reply_outbox (
+                    event_key TEXT PRIMARY KEY,
+                    run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+                    credential_profile TEXT NOT NULL UNIQUE,
+                    expires_at TEXT NOT NULL,
+                    state TEXT NOT NULL CHECK(state IN ('pending','sending','sent','failed','unknown','expired')),
+                    response_status INTEGER,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS line_reply_outbox_ready
+                    ON line_reply_outbox(state,expires_at,created_at);
                 CREATE TABLE IF NOT EXISTS ntfy_delivery_reconciliations (
                     id TEXT PRIMARY KEY,
                     account_id TEXT NOT NULL,
