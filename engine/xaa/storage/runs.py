@@ -24,7 +24,7 @@ from xaa.runtime.states import ALLOWED_TRANSITIONS, RunState
 from xaa.storage.artifact_names import safe_upload_filename
 from xaa.storage.conversation_index import install_cli_session_index, install_index
 
-DATABASE_SCHEMA_VERSION = 70
+DATABASE_SCHEMA_VERSION = 71
 
 
 def _is_normalized_relative_workspace_path(path: str) -> bool:
@@ -855,11 +855,26 @@ class RunStore:
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS telegram_allowed_groups (
+                    account_id TEXT NOT NULL REFERENCES telegram_bots(account_id) ON DELETE CASCADE,
+                    group_id TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY(account_id,group_id)
+                );
+                CREATE TABLE IF NOT EXISTS telegram_group_sessions (
+                    account_id TEXT NOT NULL REFERENCES telegram_bots(account_id) ON DELETE CASCADE,
+                    group_id TEXT NOT NULL,
+                    topic_id INTEGER NOT NULL DEFAULT 0 CHECK(topic_id>=0),
+                    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY(account_id,group_id,topic_id)
+                );
                 CREATE TABLE IF NOT EXISTS telegram_updates (
                     account_id TEXT NOT NULL,
                     update_id INTEGER NOT NULL,
                     user_id TEXT,
                     chat_id TEXT,
+                    topic_id INTEGER NOT NULL DEFAULT 0 CHECK(topic_id>=0),
                     session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
                     run_id TEXT REFERENCES runs(id) ON DELETE SET NULL,
                     state TEXT NOT NULL,
@@ -1472,6 +1487,15 @@ class RunStore:
                 END""",
             ):
                 connection.execute(trigger)
+            if previous_schema_version < 71:
+                telegram_update_columns = {
+                    str(row[1])
+                    for row in connection.execute("PRAGMA table_info(telegram_updates)")
+                }
+                if "topic_id" not in telegram_update_columns:
+                    connection.execute(
+                        "ALTER TABLE telegram_updates ADD COLUMN topic_id INTEGER NOT NULL DEFAULT 0 CHECK(topic_id>=0)"
+                    )
             if previous_schema_version < 67:
                 permission_grant_columns = {
                     str(row[1])

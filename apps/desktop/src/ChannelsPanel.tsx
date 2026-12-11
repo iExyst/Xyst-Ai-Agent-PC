@@ -11,6 +11,7 @@ function canCancelA2ATask(task:A2AOutboundTask): boolean {
 export function ChannelsPanel({client}:{client:EngineClient}) {
   const [status,setStatus]=useState<TelegramChannelStatus>();
   const [token,setToken]=useState('');
+  const [telegramAllowedGroups,setTelegramAllowedGroups]=useState('');
   const [pairing,setPairing]=useState<{code:string;expires_at:string}>();
   const [busy,setBusy]=useState(false);
   const [confirmRevoke,setConfirmRevoke]=useState(false);
@@ -94,7 +95,7 @@ export function ChannelsPanel({client}:{client:EngineClient}) {
 
   async function refresh() {
     try {
-      setStatus(await client.telegramStatus());setWebhook(await client.webhookStatus());const currentLine=await client.lineStatus();setLineStatus(currentLine);setLineReplyEnabled(currentLine.reply_enabled);setLinePushFallbackEnabled(currentLine.push_fallback_enabled);setWebhookRoutes(await client.webhookRoutes());setA2a(await client.a2aStatus());
+      const currentTelegram=await client.telegramStatus();setStatus(currentTelegram);setTelegramAllowedGroups(currentTelegram.allowed_group_ids.join(', '));setWebhook(await client.webhookStatus());const currentLine=await client.lineStatus();setLineStatus(currentLine);setLineReplyEnabled(currentLine.reply_enabled);setLinePushFallbackEnabled(currentLine.push_fallback_enabled);setWebhookRoutes(await client.webhookRoutes());setA2a(await client.a2aStatus());
       const listener=await client.a2aListenerStatus();setA2aListener(listener);setA2aNetwork(listener.allow_network);setA2aPort(String(listener.port));setA2aTlsCertPath(listener.tls_cert_path??'');setA2aTlsKeyPath(listener.tls_key_path??'');
       const peers=await client.a2aOutboundPeers();setA2aOutboundPeers(peers);setA2aSelectedPeerId(current=>peers.some(peer=>peer.id===current)?current:(peers[0]?.id??''));setA2aOutboundTasks(await client.a2aOutboundTasks());
       setIdentityBindings(await client.channelIdentityBindings());setError('');
@@ -120,6 +121,14 @@ export function ChannelsPanel({client}:{client:EngineClient}) {
     setBusy(true);setError('');
     try {setPairing(await client.telegramPairing());}
     catch(failure) {setError(failure instanceof Error?failure.message:'Could not create a pairing code.');}
+    finally {setBusy(false);}
+  }
+
+  async function saveTelegramGroups() {
+    const ids=telegramAllowedGroups.split(',').map(value=>value.trim()).filter(Boolean);
+    setBusy(true);setError('');
+    try {setStatus(await client.setTelegramAllowedGroups(ids));}
+    catch(failure) {setError(failure instanceof Error?failure.message:'Could not save Telegram group allowlist.');}
     finally {setBusy(false);}
   }
 
@@ -534,9 +543,9 @@ export function ChannelsPanel({client}:{client:EngineClient}) {
       {a2aOutboundTasks.length>0&&<section aria-label="Saved outbound A2A tasks"><h5>Saved outbound tasks</h5><ul>{a2aOutboundTasks.map(task=><li key={task.id}><button type="button" onClick={()=>setA2aSelectedTask(task)} disabled={busy}>{a2aOutboundPeers.find(peer=>peer.id===task.peer_id)?.name??'Peer'} · {task.state} · {task.remote_task_id??'remote task not confirmed'}</button><button type="button" onClick={()=>void refreshA2AOutboundTask(task.id)} disabled={busy||!task.remote_task_id}>Refresh remote task</button>{task.remote_task_id&&task.cancel_state!=='sent'&&canCancelA2ATask(task)&&<button type="button" onClick={()=>void cancelA2AOutboundTask(task.id)} disabled={busy||task.cancel_state==='sending'}>{task.cancel_state==='unknown'?'Retry remote cancellation':'Cancel remote task'}</button>}</li>)}</ul></section>}
       {a2aSelectedTask&&<section aria-label="Selected outbound A2A task"><h5>Outbound task result</h5><p>Delivery state: {a2aSelectedTask.state}{a2aSelectedTask.remote_task?.status?` · Remote state: ${String((a2aSelectedTask.remote_task.status as {state?:unknown}).state??'unknown')}`:''}</p><p>Cancellation: {a2aSelectedTask.cancel_state}{a2aSelectedTask.cancel_error?` · ${a2aSelectedTask.cancel_error}`:''}</p>{a2aSelectedTask.error&&<p role="status">{a2aSelectedTask.error}</p>}<pre>{JSON.stringify(a2aSelectedTask.remote_task,null,2)}</pre></section>}
     </>}
-    <h3>Telegram (private chats)</h3>
+    <h3>Telegram (private chats and approved groups)</h3>
     <p>Connect a bot token from BotFather. X.A.A. stores it in Windows Credential Manager. A paired private Telegram account can submit objectives as Observe-mode runs and receive their final answers.</p>
-    <p>Pairing is required before messages can create runs. Group chats and unpaired users are ignored. An unclear send result is recorded without automatic retry.</p>
+    <p>Pair privately before sending from an approved group. Group access is off until you list a group ID; group messages are text-only and replies stay in the originating forum topic. Media, unpaired users, and groups outside this list are ignored. An unclear send result is recorded without automatic retry.</p>
     <label htmlFor="telegram-token">Telegram bot token</label>
     <input id="telegram-token" type="password" autoComplete="new-password" maxLength={512} value={token} onChange={event=>setToken(event.target.value)} disabled={busy}/>
     <div className="controls">
@@ -547,6 +556,9 @@ export function ChannelsPanel({client}:{client:EngineClient}) {
     {status&&<p role="status">{status.configured?<>Connected bot: @{status.bot_username??'username unavailable'}</>:'Telegram bot is not configured'} · {status.linked_users} linked user(s) · {status.processed_updates} processed update(s)</p>}
     {status?.configured&&<>
       <button type="button" onClick={()=>void makePairing()} disabled={busy}>Generate one-time pairing code</button>
+      <label htmlFor="telegram-allowed-groups">Approved Telegram group IDs (comma separated, negative IDs)</label>
+      <input id="telegram-allowed-groups" value={telegramAllowedGroups} onChange={event=>setTelegramAllowedGroups(event.target.value)} placeholder="-1001234567890" disabled={busy}/>
+      <div className="controls"><button type="button" onClick={()=>void saveTelegramGroups()} disabled={busy}>Save group allowlist</button></div>
       {status.linked_users>0&&<div className="controls">
         <button type="button" onClick={()=>setConfirmRevoke(true)} disabled={busy||confirmRevoke} aria-expanded={confirmRevoke} aria-controls="telegram-revoke-confirmation">Revoke all linked users</button>
         <InlineConfirmation id="telegram-revoke-confirmation" open={confirmRevoke} label="Confirm revoke Telegram links"><p>This prevents {status.linked_users} linked user(s) from submitting new objectives and cancels queued scheduled messages. A send already in progress cannot be recalled; saved runs remain available.</p><button type="button" onClick={()=>void revokeLinks()} disabled={busy}>Confirm revoke links</button><button type="button" onClick={()=>setConfirmRevoke(false)} disabled={busy}>Keep links</button></InlineConfirmation>
@@ -555,9 +567,9 @@ export function ChannelsPanel({client}:{client:EngineClient}) {
       {status.deliveries&&Object.keys(status.deliveries).length>0&&<p>Delivery records: {Object.entries(status.deliveries).map(([state,count])=>`${state}: ${count}`).join(' · ')}</p>}
       {(status.unknown_deliveries??[]).length>0&&<section aria-label="Telegram deliveries needing review">
         <h4>Unconfirmed replies</h4>
-        <p>Open the listed private chat and check whether X.A.A.'s reply arrived before choosing an action. X.A.A. never retries an unclear send automatically.</p>
+        <p>Check the listed Telegram chat and forum topic before choosing an action. X.A.A. never retries an unclear send automatically.</p>
         <ul>{(status.unknown_deliveries??[]).map(delivery=><li key={delivery.update_id}>
-          <span>Update {delivery.update_id} · Telegram user {delivery.user_id??'unknown'} · run {delivery.run_id??'unavailable'} · {new Date(delivery.updated_at).toLocaleString()}</span>
+          <span>Update {delivery.update_id} · chat {delivery.chat_id??'unknown'}{delivery.topic_id?` · topic ${delivery.topic_id}`:''} · user {delivery.user_id??'unknown'} · run {delivery.run_id??'unavailable'} · {new Date(delivery.updated_at).toLocaleString()}</span>
           <div className="controls">
             <button type="button" onClick={()=>setReconcileChoice({updateId:delivery.update_id,resolution:'delivered'})} disabled={busy} aria-expanded={reconcileChoice?.updateId===delivery.update_id} aria-controls={`telegram-delivery-confirmation-${delivery.update_id}`}>I checked; mark delivered</button>
             <button type="button" onClick={()=>setReconcileChoice({updateId:delivery.update_id,resolution:'retry'})} disabled={busy} aria-expanded={reconcileChoice?.updateId===delivery.update_id} aria-controls={`telegram-delivery-confirmation-${delivery.update_id}`}>I checked; retry reply</button>

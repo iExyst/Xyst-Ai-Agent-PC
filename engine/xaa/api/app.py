@@ -2048,10 +2048,29 @@ class TelegramCredentialRequest(BaseModel):
     token: SecretStr = Field(min_length=1, max_length=512)
 
 
+class TelegramAllowedGroupsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    allowed_group_ids: list[StrictStr] = Field(max_length=100)
+
+    @field_validator("allowed_group_ids")
+    @classmethod
+    def validate_group_ids(cls, value: list[str]) -> list[str]:
+        if any(
+            not item.startswith("-") or not item[1:].isdigit() or not 2 <= len(item) <= 21
+            for item in value
+        ):
+            raise ValueError("Group IDs must be negative numeric Telegram IDs.")
+        if len(set(value)) != len(value):
+            raise ValueError("Group IDs must not contain duplicates.")
+        return value
+
+
 class TelegramUnknownDelivery(BaseModel):
     model_config = ConfigDict(extra="forbid")
     update_id: int
     user_id: str | None
+    chat_id: str | None
+    topic_id: int
     run_id: str | None
     updated_at: str
 
@@ -2061,6 +2080,7 @@ class TelegramCredentialStatus(BaseModel):
     configured: bool
     bot_username: str | None = None
     linked_users: int
+    allowed_group_ids: list[str]
     processed_updates: int
     deliveries: dict[str, int]
     unknown_deliveries: list[TelegramUnknownDelivery]
@@ -5107,6 +5127,7 @@ def create_app(
             "configured": configured,
             "bot_username": profile["username"] if configured else None,
             "linked_users": profile["linked_users"],
+            "allowed_group_ids": profile["allowed_group_ids"],
             "processed_updates": profile["processed_updates"],
             "deliveries": profile["deliveries"],
             "unknown_deliveries": profile["unknown_deliveries"],
@@ -5141,6 +5162,7 @@ def create_app(
             "configured": True,
             "bot_username": profile["username"],
             "linked_users": profile["linked_users"],
+            "allowed_group_ids": profile["allowed_group_ids"],
             "processed_updates": profile["processed_updates"],
             "deliveries": profile["deliveries"],
             "unknown_deliveries": profile["unknown_deliveries"],
@@ -5168,6 +5190,7 @@ def create_app(
             "configured": True,
             "bot_username": profile["username"],
             "linked_users": profile["linked_users"],
+            "allowed_group_ids": profile["allowed_group_ids"],
             "processed_updates": profile["processed_updates"],
             "deliveries": profile["deliveries"],
             "unknown_deliveries": profile["unknown_deliveries"],
@@ -5191,6 +5214,34 @@ def create_app(
             "configured": False,
             "bot_username": None,
             "linked_users": profile["linked_users"],
+            "allowed_group_ids": profile["allowed_group_ids"],
+            "processed_updates": profile["processed_updates"],
+            "deliveries": profile["deliveries"],
+            "unknown_deliveries": profile["unknown_deliveries"],
+        }
+
+    @app.put("/channels/telegram/groups", response_model=TelegramCredentialStatus)
+    def set_telegram_allowed_groups(
+        payload: TelegramAllowedGroupsRequest, _: None = Depends(authenticate)
+    ) -> dict[str, Any]:
+        if credential_store is None:
+            raise HTTPException(status_code=503, detail="OS credential storage is unavailable.")
+        account_id = (
+            credential_store.get("telegram-bot-account") or telegram_store.latest_account_id()
+        )
+        if account_id is None:
+            raise HTTPException(status_code=409, detail="Configure a Telegram bot first.")
+        try:
+            telegram_store.set_allowed_groups(account_id, payload.allowed_group_ids)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        profile = telegram_store.profile(account_id)
+        configured = credential_store.get("telegram-bot") is not None
+        return {
+            "configured": configured,
+            "bot_username": profile["username"] if configured else None,
+            "linked_users": profile["linked_users"],
+            "allowed_group_ids": profile["allowed_group_ids"],
             "processed_updates": profile["processed_updates"],
             "deliveries": profile["deliveries"],
             "unknown_deliveries": profile["unknown_deliveries"],

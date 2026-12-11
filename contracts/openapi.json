@@ -12585,6 +12585,24 @@
         "title": "TaskWorkspaceChange",
         "type": "object"
       },
+      "TelegramAllowedGroupsRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "allowed_group_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Allowed Group Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "allowed_group_ids"
+        ],
+        "title": "TelegramAllowedGroupsRequest",
+        "type": "object"
+      },
       "TelegramCredentialRequest": {
         "additionalProperties": false,
         "properties": {
@@ -12606,6 +12624,13 @@
       "TelegramCredentialStatus": {
         "additionalProperties": false,
         "properties": {
+          "allowed_group_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Group Ids",
+            "type": "array"
+          },
           "bot_username": {
             "anyOf": [
               {
@@ -12647,6 +12672,7 @@
         "required": [
           "configured",
           "linked_users",
+          "allowed_group_ids",
           "processed_updates",
           "deliveries",
           "unknown_deliveries"
@@ -12762,6 +12788,17 @@
       "TelegramUnknownDelivery": {
         "additionalProperties": false,
         "properties": {
+          "chat_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Id"
+          },
           "run_id": {
             "anyOf": [
               {
@@ -12772,6 +12809,10 @@
               }
             ],
             "title": "Run Id"
+          },
+          "topic_id": {
+            "title": "Topic Id",
+            "type": "integer"
           },
           "update_id": {
             "title": "Update Id",
@@ -12796,6 +12837,8 @@
         "required": [
           "update_id",
           "user_id",
+          "chat_id",
+          "topic_id",
           "run_id",
           "updated_at"
         ],
@@ -17765,6 +17808,49 @@
           }
         ],
         "summary": "Reconcile Telegram Delivery"
+      }
+    },
+    "/channels/telegram/groups": {
+      "put": {
+        "operationId": "set_telegram_allowed_groups_channels_telegram_groups_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TelegramAllowedGroupsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelegramCredentialStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Set Telegram Allowed Groups"
       }
     },
     "/channels/telegram/linked-users": {

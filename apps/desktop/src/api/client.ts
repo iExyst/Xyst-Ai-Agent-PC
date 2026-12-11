@@ -482,6 +482,10 @@ export class EngineClient {
     return this.#request('/channels/telegram/pairing',{method:'POST',body:JSON.stringify({})});
   }
 
+  setTelegramAllowedGroups(allowed_group_ids: string[]): Promise<TelegramChannelStatus> {
+    return this.#request('/channels/telegram/groups',{method:'PUT',body:JSON.stringify({allowed_group_ids})});
+  }
+
   telegramLinkedUsers(): Promise<components['schemas']['TelegramLinkedUsersRecord']> {
     return this.#request('/channels/telegram/linked-users');
   }

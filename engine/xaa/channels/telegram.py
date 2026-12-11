@@ -52,6 +52,7 @@ TELEGRAM_SEND_CONTRACT: dict[str, Any] = {
         "properties": {
             "chat_id": {"type": "string", "minLength": 1, "maxLength": 128},
             "text": {"type": "string", "minLength": 1, "maxLength": MAX_TEXT_CHARS},
+            "message_thread_id": {"type": "integer", "minimum": 1},
         },
         "required": ["chat_id", "text"],
         "additionalProperties": False,
@@ -87,6 +88,7 @@ TELEGRAM_SEND_CONTRACT: dict[str, Any] = {
         "account_id",
         "update_id_or_execution_id",
         "chat_id",
+        "topic_id",
         "delivery_state",
         "message_id",
     ],
@@ -269,14 +271,23 @@ class TelegramBotApi:
         except (httpx.HTTPError, ValueError):
             raise TelegramApiError("Telegram media download failed.", definitive=False) from None
 
-    async def send_message(self, chat_id: str, text: str) -> int:
+    async def send_message(
+        self, chat_id: str, text: str, *, message_thread_id: int | None = None
+    ) -> int:
+        if message_thread_id is not None and (
+            type(message_thread_id) is not int or message_thread_id < 1
+        ):
+            raise ValueError("Telegram forum topic ID must be a positive integer.")
+        payload: dict[str, Any] = {
+            "chat_id": chat_id,
+            "text": text[: TELEGRAM_SEND_CONTRACT["limits"]["text_chars"]],
+        }
+        if message_thread_id is not None:
+            payload["message_thread_id"] = message_thread_id
         result = as_mapping(
             await self.call(
                 "sendMessage",
-                {
-                    "chat_id": chat_id,
-                    "text": text[: TELEGRAM_SEND_CONTRACT["limits"]["text_chars"]],
-                },
+                payload,
             )
         )
         if result is None or not isinstance(result.get("message_id"), int):
@@ -314,6 +325,35 @@ class TelegramStore:
                 "INSERT INTO telegram_bots (account_id,username,created_at,updated_at) VALUES (?,?,?,?) ON CONFLICT(account_id) DO UPDATE SET username=excluded.username,updated_at=excluded.updated_at",
                 (identity.account_id, identity.username, now, now),
             )
+
+    def allowed_groups(self, account_id: str) -> list[str]:
+        with self.runs.connection() as connection:
+            rows = connection.execute(
+                "SELECT group_id FROM telegram_allowed_groups WHERE account_id=? ORDER BY group_id",
+                (account_id,),
+            ).fetchall()
+        return [str(row["group_id"]) for row in rows]
+
+    def set_allowed_groups(self, account_id: str, group_ids: list[str]) -> list[str]:
+        if len(group_ids) > 100 or any(
+            not group_id.startswith("-")
+            or not group_id[1:].isdigit()
+            or not 2 <= len(group_id) <= 21
+            for group_id in group_ids
+        ):
+            raise ValueError("Telegram group IDs must be bounded negative numeric IDs.")
+        normalized = sorted(set(group_ids))
+        now = utc_now()
+        with self.runs.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute(
+                "DELETE FROM telegram_allowed_groups WHERE account_id=?", (account_id,)
+            )
+            connection.executemany(
+                "INSERT INTO telegram_allowed_groups (account_id,group_id,created_at) VALUES (?,?,?)",
+                [(account_id, group_id, now) for group_id in normalized],
+            )
+        return normalized
 
     def is_authorized_private_update(
         self, identity: TelegramIdentity, update: Mapping[str, Any]
@@ -392,6 +432,7 @@ class TelegramStore:
                     "SELECT delivery_state,count(*) AS amount FROM telegram_updates WHERE delivery_state IS NOT NULL GROUP BY delivery_state"
                 ).fetchall()
                 unknown_deliveries = []
+                allowed_group_ids: list[str] = []
             else:
                 bot = connection.execute(
                     "SELECT * FROM telegram_bots WHERE account_id=?", (account_id,)
@@ -408,19 +449,29 @@ class TelegramStore:
                     (account_id,),
                 ).fetchall()
                 unknown_deliveries = connection.execute(
-                    "SELECT update_id,user_id,run_id,updated_at FROM telegram_updates WHERE account_id=? AND delivery_state='unknown' ORDER BY updated_at,update_id",
+                    "SELECT update_id,user_id,chat_id,topic_id,run_id,updated_at FROM telegram_updates WHERE account_id=? AND delivery_state='unknown' ORDER BY updated_at,update_id",
                     (account_id,),
                 ).fetchall()
+                allowed_group_ids = [
+                    str(row["group_id"])
+                    for row in connection.execute(
+                        "SELECT group_id FROM telegram_allowed_groups WHERE account_id=? ORDER BY group_id",
+                        (account_id,),
+                    ).fetchall()
+                ]
         return {
             "account_id": bot["account_id"] if bot else None,
             "username": bot["username"] if bot else None,
             "linked_users": int(bindings),
+            "allowed_group_ids": allowed_group_ids,
             "processed_updates": int(updates),
             "deliveries": {str(row["delivery_state"]): int(row["amount"]) for row in deliveries},
             "unknown_deliveries": [
                 {
                     "update_id": int(row["update_id"]),
                     "user_id": str(row["user_id"]) if row["user_id"] is not None else None,
+                    "chat_id": str(row["chat_id"]) if row["chat_id"] is not None else None,
+                    "topic_id": int(row["topic_id"]),
                     "run_id": str(row["run_id"]) if row["run_id"] is not None else None,
                     "updated_at": str(row["updated_at"]),
                 }
@@ -569,6 +620,41 @@ class TelegramStore:
         )
         user_key = str(user_id) if private else None
         chat_key = str(chat_id) if private else None
+        chat_type = chat.get("type") if isinstance(chat, dict) else None
+        thread_value = message.get("message_thread_id") if isinstance(message, dict) else None
+        topic_id = thread_value if type(thread_value) is int and thread_value > 0 else 0
+        group_candidate = (
+            user is not None
+            and user.get("is_bot") is not True
+            and type(user_id) is int
+            and user_id > 0
+            and type(chat_id) is int
+            and chat_id < 0
+            and chat_type in {"group", "supergroup"}
+        )
+        group_media_fields = (
+            "photo",
+            "video",
+            "animation",
+            "audio",
+            "voice",
+            "video_note",
+            "document",
+            "sticker",
+        )
+        group_has_media = isinstance(message, dict) and any(
+            message.get(field) is not None for field in group_media_fields
+        )
+        group = bool(
+            group_candidate
+            and (thread_value is None or topic_id > 0)
+            and not group_has_media
+            and isinstance(text, str)
+        )
+        topic_key = topic_id if group else 0
+        if group:
+            user_key = str(user_id)
+            chat_key = str(chat_id)
         run_id: str | None = None
         state = "ignored"
         session_id: str | None = None
@@ -576,9 +662,9 @@ class TelegramStore:
         caption = message.get("caption") if isinstance(message, dict) else None
         content = (
             text.strip()
-            if isinstance(text, str)
+            if isinstance(text, str) and (private or group)
             else caption.strip()
-            if isinstance(caption, str)
+            if private and isinstance(caption, str)
             else ""
         )
         if image_bytes is not None and not content:
@@ -592,8 +678,8 @@ class TelegramStore:
         with self.runs.connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             inserted = connection.execute(
-                "INSERT OR IGNORE INTO telegram_updates (account_id,update_id,user_id,chat_id,session_id,run_id,state,delivery_state,delivery_message_id,received_at,updated_at) VALUES (?,?,?,?,NULL,NULL,'processing',NULL,NULL,?,?)",
-                (identity.account_id, update_id, user_key, chat_key, now, now),
+                "INSERT OR IGNORE INTO telegram_updates (account_id,update_id,user_id,chat_id,topic_id,session_id,run_id,state,delivery_state,delivery_message_id,received_at,updated_at) VALUES (?,?,?,?,?,NULL,NULL,'processing',NULL,NULL,?,?)",
+                (identity.account_id, update_id, user_key, chat_key, topic_key, now, now),
             ).rowcount
             if inserted == 0:
                 previous = connection.execute(
@@ -772,6 +858,89 @@ class TelegramStore:
                             )
                             state = "queued"
                             delivery_state = "pending"
+            elif group and content and not PAIR_COMMAND.fullmatch(content):
+                authorized_sender = connection.execute(
+                    "SELECT 1 FROM channel_bindings WHERE channel='telegram' AND account_id=? AND external_identity=? AND authorized=1",
+                    (identity.account_id, user_key),
+                ).fetchone()
+                allowed_group = connection.execute(
+                    "SELECT 1 FROM telegram_allowed_groups WHERE account_id=? AND group_id=?",
+                    (identity.account_id, chat_key),
+                ).fetchone()
+                if authorized_sender is not None and allowed_group is not None:
+                    group_session = connection.execute(
+                        "SELECT session_id FROM telegram_group_sessions WHERE account_id=? AND group_id=? AND topic_id=?",
+                        (identity.account_id, chat_key, topic_key),
+                    ).fetchone()
+                    if group_session is None:
+                        session_id = str(uuid4())
+                        connection.execute(
+                            "INSERT INTO sessions (id,channel,account_id,title,created_at,updated_at) VALUES (?,?,?,?,?,?)",
+                            (
+                                session_id,
+                                "telegram",
+                                identity.account_id,
+                                f"Telegram group {chat_key}"
+                                + (f" topic {topic_key}" if topic_key else ""),
+                                now,
+                                now,
+                            ),
+                        )
+                        connection.execute(
+                            "INSERT INTO telegram_group_sessions (account_id,group_id,topic_id,session_id,created_at) VALUES (?,?,?,?,?)",
+                            (identity.account_id, chat_key, topic_key, session_id, now),
+                        )
+                    else:
+                        session_id = str(group_session["session_id"])
+                    if model is None:
+                        state = "model_unavailable"
+                    elif len(content) > MAX_TEXT_CHARS:
+                        state = "message_too_long"
+                    else:
+                        run_id = str(uuid4())
+                        message_id = str(uuid4())
+                        sequence = connection.execute(
+                            "SELECT COALESCE(MAX(sequence),0)+1 FROM messages WHERE session_id=?",
+                            (session_id,),
+                        ).fetchone()[0]
+                        connection.execute(
+                            "INSERT INTO runs (id,objective,acceptance_criteria,workspace,mode,model,state,created_at,updated_at,revision,lease_owner,lease_expires_at) VALUES (?,?,?,?,?,?,?,?,?,0,NULL,NULL)",
+                            (
+                                run_id,
+                                content,
+                                "[]",
+                                None,
+                                "observe",
+                                model,
+                                RunState.QUEUED.value,
+                                now,
+                                now,
+                            ),
+                        )
+                        connection.execute(
+                            "INSERT INTO messages (id,session_id,run_id,sequence,role,content,created_at) VALUES (?,?,?,?,?,?,?)",
+                            (message_id, session_id, run_id, sequence, "user", content, now),
+                        )
+                        RunStore.record_event(
+                            connection,
+                            run_id,
+                            "run.queued",
+                            {
+                                "state": RunState.QUEUED.value,
+                                "channel": "telegram",
+                                "telegram_update_id": update_id,
+                                "memory_scope": f"channel-session:{session_id}",
+                            },
+                        )
+                        connection.execute(
+                            "INSERT INTO run_limits VALUES (?,?,?)", (run_id, 8, 900)
+                        )
+                        connection.execute("INSERT INTO run_checks VALUES (?, '[]')", (run_id,))
+                        connection.execute(
+                            "UPDATE sessions SET updated_at=? WHERE id=?", (now, session_id)
+                        )
+                        state = "queued"
+                        delivery_state = "pending"
             connection.execute(
                 "UPDATE telegram_updates SET session_id=?,run_id=?,state=?,delivery_state=?,updated_at=? WHERE account_id=? AND update_id=?",
                 (session_id, run_id, state, delivery_state, now, identity.account_id, update_id),
@@ -785,8 +954,19 @@ class TelegramStore:
     def claim_delivery(self, account_id: str) -> dict[str, Any] | None:
         with self.runs.connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
+            connection.execute(
+                "UPDATE telegram_updates SET delivery_state='failed',updated_at=? "
+                "WHERE account_id=? AND delivery_state='pending' AND chat_id<>user_id "
+                "AND (NOT EXISTS (SELECT 1 FROM channel_bindings b WHERE b.channel='telegram' "
+                "AND b.account_id=telegram_updates.account_id "
+                "AND b.external_identity=telegram_updates.user_id AND b.authorized=1) "
+                "OR NOT EXISTS (SELECT 1 FROM telegram_allowed_groups g "
+                "WHERE g.account_id=telegram_updates.account_id "
+                "AND g.group_id=telegram_updates.chat_id))",
+                (utc_now(), account_id),
+            )
             row = connection.execute(
-                "SELECT u.update_id,u.chat_id,u.run_id,u.state,r.state AS run_state FROM telegram_updates u LEFT JOIN runs r ON r.id=u.run_id WHERE u.account_id=? AND u.delivery_state='pending' AND (u.state IN ('vision_unavailable','image_invalid') OR r.state IN (?,?,?,?)) ORDER BY u.update_id LIMIT 1",
+                "SELECT u.update_id,u.chat_id,u.topic_id,u.run_id,u.state,r.state AS run_state FROM telegram_updates u LEFT JOIN runs r ON r.id=u.run_id WHERE u.account_id=? AND u.delivery_state='pending' AND (u.state IN ('vision_unavailable','image_invalid') OR r.state IN (?,?,?,?)) ORDER BY u.update_id LIMIT 1",
                 (
                     account_id,
                     RunState.COMPLETED.value,
@@ -834,6 +1014,7 @@ class TelegramStore:
             return {
                 "update_id": int(row["update_id"]),
                 "chat_id": str(row["chat_id"]),
+                "topic_id": int(row["topic_id"]),
                 "run_id": str(row["run_id"]) if row["run_id"] is not None else None,
                 "text": text[:MAX_TEXT_CHARS],
             }
@@ -1335,7 +1516,11 @@ class TelegramService:
                     self.submit(str(result["run_id"]))
             while (delivery := self.store.claim_delivery(identity.account_id)) is not None:
                 try:
-                    message_id = await api.send_message(delivery["chat_id"], delivery["text"])
+                    message_id = await api.send_message(
+                        delivery["chat_id"],
+                        delivery["text"],
+                        message_thread_id=delivery["topic_id"] or None,
+                    )
                 except TelegramApiError as exc:
                     self.store.finish_delivery(
                         identity.account_id,

@@ -35,11 +35,31 @@ def test_telegram_send_contract_declares_bounded_external_delivery() -> None:
     assert contract["effect"] == "external_message"
     assert contract["limits"]["text_chars"] == MAX_TEXT_CHARS
     assert contract["input_schema"]["properties"]["text"]["maxLength"] == MAX_TEXT_CHARS
+    assert contract["input_schema"]["properties"]["message_thread_id"]["minimum"] == 1
     assert contract["output_schema"]["properties"]["message_id"]["type"] == "integer"
     assert "unknown" in contract["cancellation"]
     assert "Never retry an unknown outcome" in contract["retry"]
     assert "no remote" in contract["idempotency"]
     assert "delivery_state" in contract["audit_fields"]
+
+
+def test_telegram_send_message_targets_forum_topic() -> None:
+    import asyncio
+    import json
+
+    payloads: list[dict] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        payloads.append(json.loads(request.content))
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": 17}})
+
+    async def scenario() -> None:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            api = TelegramBotApi("fixture-token", client=client)
+            assert await api.send_message("-100555", "Forum reply", message_thread_id=77) == 17
+
+    asyncio.run(scenario())
+    assert payloads == [{"chat_id": "-100555", "text": "Forum reply", "message_thread_id": 77}]
 
 
 class MemoryCredentials:
@@ -345,6 +365,126 @@ def test_unpaired_users_and_group_chats_cannot_create_runs(workspace_tmp_path: P
     with runs.connection() as connection:
         assert connection.execute("SELECT count(*) FROM runs").fetchone()[0] == 0
         assert connection.execute("SELECT count(*) FROM channel_bindings").fetchone()[0] == 0
+
+
+def test_allowed_group_text_uses_isolated_forum_topic_sessions_and_delivery(
+    workspace_tmp_path: Path,
+) -> None:
+    runs = RunStore(workspace_tmp_path / "telegram-group-topics.sqlite3")
+    channel = TelegramStore(runs)
+    pair_user(channel, 123)
+    channel.save_bot(IDENTITY)
+    assert channel.set_allowed_groups(IDENTITY.account_id, ["-100555"]) == ["-100555"]
+
+    def group_update(update_id: int, topic_id: int, text: str = "Summarize this") -> dict:
+        return {
+            "update_id": update_id,
+            "message": {
+                "message_thread_id": topic_id,
+                "text": text,
+                "from": {"id": 123},
+                "chat": {"id": -100555, "type": "supergroup"},
+            },
+        }
+
+    first = channel.process_update(IDENTITY, group_update(2, 77), model="fixture/model")
+    duplicate = channel.process_update(IDENTITY, group_update(2, 77), model="fixture/model")
+    second_topic = channel.process_update(
+        IDENTITY, group_update(3, 78, "Another topic"), model="fixture/model"
+    )
+    unpaired = group_update(4, 77)
+    unpaired["message"]["from"]["id"] = 999
+    denied = channel.process_update(IDENTITY, unpaired, model="fixture/model")
+    bot_message = group_update(7, 77)
+    bot_message["message"]["from"]["is_bot"] = True
+    ignored_bot = channel.process_update(IDENTITY, bot_message, model="fixture/model")
+    media = group_update(5, 77)
+    media["message"].pop("text")
+    media["message"]["photo"] = [{"file_id": "must-not-fetch"}]
+    ignored_media = channel.process_update(IDENTITY, media, model="fixture/model")
+
+    assert first["state"] == second_topic["state"] == "queued"
+    assert duplicate["duplicate"] is True
+    assert denied["state"] == ignored_media["state"] == "ignored"
+    assert ignored_bot["state"] == "ignored"
+    with runs.connection() as connection:
+        sessions = connection.execute(
+            "SELECT group_id,topic_id,session_id FROM telegram_group_sessions ORDER BY topic_id"
+        ).fetchall()
+        assert [(row["group_id"], row["topic_id"]) for row in sessions] == [
+            ("-100555", 77),
+            ("-100555", 78),
+        ]
+        assert sessions[0]["session_id"] != sessions[1]["session_id"]
+        assert connection.execute("SELECT count(*) FROM runs").fetchone()[0] == 2
+        connection.execute(
+            "UPDATE runs SET state='completed',updated_at=? WHERE id=?",
+            (utc_now(), first["run_id"]),
+        )
+        RunStore.record_event(
+            connection,
+            str(first["run_id"]),
+            "model.message",
+            {"message": {"role": "assistant", "content": "Topic reply."}},
+        )
+    delivery = channel.claim_delivery(IDENTITY.account_id)
+    assert delivery is not None
+    assert delivery["chat_id"] == "-100555"
+    assert delivery["topic_id"] == 77
+    assert channel.allowed_groups(IDENTITY.account_id) == ["-100555"]
+    channel.finish_delivery(
+        IDENTITY.account_id,
+        delivery["update_id"],
+        state="sent",
+        message_id=89,
+        text=delivery["text"],
+    )
+
+    with runs.connection() as connection:
+        connection.execute(
+            "UPDATE runs SET state='completed',updated_at=? WHERE id=?",
+            (utc_now(), second_topic["run_id"]),
+        )
+        RunStore.record_event(
+            connection,
+            str(second_topic["run_id"]),
+            "model.message",
+            {"message": {"role": "assistant", "content": "Stale topic reply."}},
+        )
+    channel.set_allowed_groups(IDENTITY.account_id, [])
+    assert channel.claim_delivery(IDENTITY.account_id) is None
+    with runs.connection() as connection:
+        assert (
+            connection.execute(
+                "SELECT delivery_state FROM telegram_updates WHERE update_id=3"
+            ).fetchone()[0]
+            == "failed"
+        )
+
+    channel.set_allowed_groups(IDENTITY.account_id, ["-100555"])
+    last = channel.process_update(
+        IDENTITY, group_update(6, 79, "A third topic"), model="fixture/model"
+    )
+    with runs.connection() as connection:
+        connection.execute(
+            "UPDATE runs SET state='completed',updated_at=? WHERE id=?",
+            (utc_now(), last["run_id"]),
+        )
+        RunStore.record_event(
+            connection,
+            str(last["run_id"]),
+            "model.message",
+            {"message": {"role": "assistant", "content": "Reply from revoked user."}},
+        )
+    assert channel.revoke_users(IDENTITY.account_id) == 1
+    assert channel.claim_delivery(IDENTITY.account_id) is None
+    with runs.connection() as connection:
+        assert (
+            connection.execute(
+                "SELECT delivery_state FROM telegram_updates WHERE update_id=6"
+            ).fetchone()[0]
+            == "failed"
+        )
 
 
 def test_pairing_is_single_use_and_requires_the_selected_model(workspace_tmp_path: Path) -> None:
@@ -1755,7 +1895,10 @@ def test_telegram_service_routes_paired_input_through_coordinator_and_delivers_o
             batch, updates[:] = list(updates), []
             return batch
 
-        async def send_message(self, chat_id: str, text: str) -> int:
+        async def send_message(
+            self, chat_id: str, text: str, *, message_thread_id: int | None = None
+        ) -> int:
+            del message_thread_id
             sent.append((chat_id, text))
             return 91
 
@@ -1859,8 +2002,22 @@ def test_telegram_credential_and_pairing_api_never_returns_saved_token(
     )
     assert saved.status_code == 200
     assert saved.json()["bot_username"] == "xaa_test_bot"
+    assert saved.json()["allowed_group_ids"] == []
     assert "telegram-secret-value" not in saved.text
     assert credentials.get("telegram-bot") == "telegram-secret-value"
+    configured_groups = client.put(
+        "/channels/telegram/groups",
+        headers=HEADERS,
+        json={"allowed_group_ids": ["-1001234567890"]},
+    )
+    assert configured_groups.status_code == 200
+    assert configured_groups.json()["allowed_group_ids"] == ["-1001234567890"]
+    invalid_groups = client.put(
+        "/channels/telegram/groups",
+        headers=HEADERS,
+        json={"allowed_group_ids": ["public-name"]},
+    )
+    assert invalid_groups.status_code == 422
     assert client.get("/api/cron/delivery-targets", headers=HEADERS).json()["targets"] == [
         {
             "id": "local",

@@ -1245,6 +1245,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/channels/telegram/groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Telegram Allowed Groups */
+        put: operations["set_telegram_allowed_groups_channels_telegram_groups_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/channels/telegram/linked-users": {
         parameters: {
             query?: never;
@@ -8223,6 +8240,11 @@ export interface components {
             /** Proposed Sha256 */
             proposed_sha256: string | null;
         };
+        /** TelegramAllowedGroupsRequest */
+        TelegramAllowedGroupsRequest: {
+            /** Allowed Group Ids */
+            allowed_group_ids: string[];
+        };
         /** TelegramCredentialRequest */
         TelegramCredentialRequest: {
             /**
@@ -8233,6 +8255,8 @@ export interface components {
         };
         /** TelegramCredentialStatus */
         TelegramCredentialStatus: {
+            /** Allowed Group Ids */
+            allowed_group_ids: string[];
             /** Bot Username */
             bot_username?: string | null;
             /** Configured */
@@ -8289,8 +8313,12 @@ export interface components {
         };
         /** TelegramUnknownDelivery */
         TelegramUnknownDelivery: {
+            /** Chat Id */
+            chat_id: string | null;
             /** Run Id */
             run_id: string | null;
+            /** Topic Id */
+            topic_id: number;
             /** Update Id */
             update_id: number;
             /** Updated At */
@@ -11339,6 +11367,39 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["TelegramDeliveryReconciliation"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelegramCredentialStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_telegram_allowed_groups_channels_telegram_groups_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TelegramAllowedGroupsRequest"];
             };
         };
         responses: {
