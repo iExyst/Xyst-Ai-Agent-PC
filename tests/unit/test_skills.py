@@ -153,7 +153,9 @@ def test_project_scoped_procedures_are_isolated_from_other_workspaces(workspace_
     project_b.mkdir()
     runs = RunStore(workspace_tmp_path / "scoped-skills.sqlite3")
     store = SkillStore(runs)
-    profile = store.create(draft())
+    profile = store.create(
+        SkillDraft.model_validate({**draft().model_dump(), "name": "Project inspect"})
+    )
     scoped_a = store.create(
         SkillDraft.model_validate({**draft().model_dump(), "name": "Project inspect"}),
         scope_path=str(project_a),
@@ -167,6 +169,11 @@ def test_project_scoped_procedures_are_isolated_from_other_workspaces(workspace_
     assert scoped_a["scope_path"] == normalize_procedure_scope_path(str(project_a))
     reopened = SkillStore(RunStore(runs.path)).get(scoped_a["id"])
     assert reopened["scope_path"] == scoped_a["scope_path"]
+    with runs.connection() as connection:
+        connection.execute(
+            "UPDATE skills SET lifecycle_state='active',active_version=1 WHERE id=?",
+            (profile["id"],),
+        )
     assert {item["id"] for item in store.catalog(workspace=str(project_a))["procedures"]} == {
         profile["id"],
         scoped_a["id"],
@@ -175,10 +182,35 @@ def test_project_scoped_procedures_are_isolated_from_other_workspaces(workspace_
         profile["id"],
         scoped_b["id"],
     }
+    with runs.connection() as connection:
+        connection.execute(
+            "UPDATE skills SET lifecycle_state='active',active_version=1 WHERE id=?",
+            (scoped_a["id"],),
+        )
+    assert {item["id"] for item in store.catalog(workspace=str(project_a))["procedures"]} == {
+        scoped_a["id"]
+    }
+    assert {item["id"] for item in store.catalog(workspace=str(project_b))["procedures"]} == {
+        profile["id"],
+        scoped_b["id"],
+    }
+    with runs.connection() as connection:
+        connection.execute(
+            "UPDATE skills SET lifecycle_state='active',active_version=1 WHERE id=?",
+            (scoped_b["id"],),
+        )
+    assert {item["id"] for item in store.catalog(workspace=str(project_b))["procedures"]} == {
+        scoped_b["id"]
+    }
+    assert {item["id"] for item in store.catalog()["procedures"]} == {profile["id"]}
+    assert {item["id"] for item in store.list()} == {
+        profile["id"],
+        scoped_a["id"],
+        scoped_b["id"],
+    }
     assert all(
         "scope_path" not in item for item in store.catalog(workspace=str(project_a))["procedures"]
     )
-    assert {item["id"] for item in store.catalog()["procedures"]} == {profile["id"]}
 
     selection = SkillTrial(skill_id=scoped_a["id"], version=1, purpose="evaluation_trial")
     with runs.connection() as connection:

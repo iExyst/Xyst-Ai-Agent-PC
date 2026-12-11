@@ -2499,11 +2499,12 @@ def test_schema_seventy_two_scopes_procedure_name_uniqueness_and_preserves_versi
             required_permissions=[],
         )
 
-    with pytest.raises(SkillConflict, match="already exists"):
-        skills.create(
-            draft("Existing profile procedure", "project shadow"),
-            scope_path=str(project_a),
-        )
+    project_shadow = skills.create(
+        draft("Existing profile procedure", "project shadow"),
+        scope_path=str(project_a),
+    )
+    assert project_shadow["name"] == "Existing profile procedure"
+    assert project_shadow["scope_path"] == str(project_a.resolve()).casefold()
     first = skills.create(draft("shared-project-name", "project A"), scope_path=str(project_a))
     second = skills.create(draft("shared-project-name", "project B"), scope_path=str(project_b))
     assert first["id"] != second["id"]
@@ -2520,3 +2521,83 @@ def test_schema_seventy_two_scopes_procedure_name_uniqueness_and_preserves_versi
         assert any(item["id"] == expected for item in catalog["procedures"])
         other = second["id"] if expected == first["id"] else first["id"]
         assert all(item["id"] != other for item in catalog["procedures"])
+
+
+def test_schema_seventy_three_migration_allows_project_profile_name_override(workspace_tmp_path):
+    database = workspace_tmp_path / "schema-seventy-three-project-name-override.sqlite3"
+    store = RunStore(database)
+    skills = SkillStore(store)
+    profile = skills.create(
+        SkillDraft(
+            name="Shared procedure",
+            content="Profile instructions",
+            required_tools=[],
+            required_permissions=[],
+        )
+    )
+    project = workspace_tmp_path / "project-override"
+    project.mkdir()
+    skills.create(
+        SkillDraft(
+            name="Different project procedure",
+            content="Existing project instructions",
+            required_tools=[],
+            required_permissions=[],
+        ),
+        scope_path=str(project),
+    )
+
+    with store.connection() as connection:
+        connection.execute(
+            "CREATE TRIGGER skills_scope_name_insert BEFORE INSERT ON skills "
+            "WHEN (NEW.scope_path IS NULL AND EXISTS ("
+            "SELECT 1 FROM skills WHERE scope_path IS NOT NULL AND name=NEW.name)) "
+            "OR (NEW.scope_path IS NOT NULL AND EXISTS ("
+            "SELECT 1 FROM skills WHERE scope_path IS NULL AND name=NEW.name)) "
+            "BEGIN SELECT RAISE(ABORT,'Procedure name conflicts with profile scope'); END"
+        )
+        connection.execute(
+            "CREATE TRIGGER skills_scope_name_update BEFORE UPDATE OF name,scope_path ON skills "
+            "WHEN (NEW.scope_path IS NULL AND EXISTS ("
+            "SELECT 1 FROM skills WHERE scope_path IS NOT NULL AND name=NEW.name AND id<>NEW.id)) "
+            "OR (NEW.scope_path IS NOT NULL AND EXISTS ("
+            "SELECT 1 FROM skills WHERE scope_path IS NULL AND name=NEW.name AND id<>NEW.id)) "
+            "BEGIN SELECT RAISE(ABORT,'Procedure name conflicts with profile scope'); END"
+        )
+        connection.execute("PRAGMA user_version=73")
+
+    upgraded = RunStore(database)
+    with upgraded.connection() as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 74
+        assert (
+            connection.execute(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' "
+                "AND name IN ('skills_scope_name_insert','skills_scope_name_update')"
+            ).fetchone()[0]
+            == 0
+        )
+        assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+
+    upgraded_skills = SkillStore(upgraded)
+    project_override = upgraded_skills.create(
+        SkillDraft(
+            name="Shared procedure",
+            content="Project instructions",
+            required_tools=[],
+            required_permissions=[],
+        ),
+        scope_path=str(project),
+    )
+    assert project_override["scope_path"] == str(project.resolve()).casefold()
+    assert upgraded_skills.get(profile["id"])["name"] == "Shared procedure"
+    with pytest.raises(SkillConflict, match="name already exists"):
+        upgraded_skills.create(
+            SkillDraft(
+                name="Shared procedure",
+                content="Duplicate project instructions",
+                required_tools=[],
+                required_permissions=[],
+            ),
+            scope_path=str(project),
+        )

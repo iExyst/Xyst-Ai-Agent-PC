@@ -2464,8 +2464,18 @@ class SkillStore:
             normalized_workspace = normalize_procedure_scope_path(workspace)
         except ValueError:
             normalized_workspace = None
+        project_overrides = {
+            str(row["name"])
+            for row in rows
+            if normalized_workspace is not None
+            and row["scope_path"] == normalized_workspace
+            and row["lifecycle_state"] == "active"
+            and row["active_version"] is not None
+        }
         for row in rows:
             if row["scope_path"] is not None and row["scope_path"] != normalized_workspace:
+                continue
+            if row["scope_path"] is None and row["name"] in project_overrides:
                 continue
             evidence = cast(dict[str, Any], json.loads(row["evaluation_evidence"]))
             raw_source: Any = evidence.get("source", {})

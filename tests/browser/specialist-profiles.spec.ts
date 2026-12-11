@@ -44,7 +44,7 @@ test('configure persistent specialist model routes from discovered local models'
     if (path === '/providers/lm-studio/config') return route.fulfill({json:{endpoint:'http://127.0.0.1:1234',selected_model:'parent/model'},headers});
     if (path === '/providers/lm-studio/credential' || path === '/providers/brave-search/credential') return route.fulfill({json:{configured:false},headers});
     if (path === '/specialists/profiles' && request.method() === 'GET') return route.fulfill({json:profiles,headers});
-    if (path === '/specialists/procedures') return route.fulfill({json:[{id:'procedure-1',name:'Evidence procedure',scope_path:'C:\\fixture',version:3,linked_resource_count:2,required_tools:[{name:'workspace.search',version:'1'}],required_permissions:['workspace.read'],python_environments:[{environment_digest:'a'.repeat(64),distribution:'Ubuntu-24.04',installed_bytes:1234}],npm_environments:[]}],headers});
+    if (path === '/specialists/procedures') return route.fulfill({json:[{id:'procedure-profile',name:'Evidence procedure',scope_path:null,version:2,linked_resource_count:0,required_tools:[],required_permissions:[],python_environments:[],npm_environments:[]},{id:'procedure-1',name:'Evidence procedure',scope_path:'C:\\fixture',version:3,linked_resource_count:2,required_tools:[{name:'workspace.search',version:'1'}],required_permissions:['workspace.read'],python_environments:[{environment_digest:'a'.repeat(64),distribution:'Ubuntu-24.04',installed_bytes:1234}],npm_environments:[]}],headers});
     const memoryMatch = path.match(/^\/specialists\/profiles\/([^/]+)\/memory(?:\/([^/]+))?$/);
     if (memoryMatch) {
       const role = decodeURIComponent(memoryMatch[1]!);
@@ -111,6 +111,7 @@ test('configure persistent specialist model routes from discovered local models'
   await expect(researcher).toHaveValue('research/model');
   expect(saved).toEqual([{role:'researcher',model_route:'research/model'}]);
   const procedure = panel.getByLabel('Researcher active procedure');
+  await expect(procedure.locator('option[value="procedure-profile"]')).toContainText('Evidence procedure · profile · v2');
   await expect(procedure.locator('option[value="procedure-1"]')).toContainText('2 linked text resources');
   await expect(procedure.locator('option[value="procedure-1"]')).toContainText('project C:\\fixture');
   await procedure.selectOption('procedure-1');

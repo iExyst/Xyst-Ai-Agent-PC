@@ -24,7 +24,7 @@ from xaa.runtime.states import ALLOWED_TRANSITIONS, RunState
 from xaa.storage.artifact_names import safe_upload_filename
 from xaa.storage.conversation_index import install_cli_session_index, install_index
 
-DATABASE_SCHEMA_VERSION = 73
+DATABASE_SCHEMA_VERSION = 74
 
 _SKILL_SCOPE_MIGRATION_TABLES = (
     "skills",
@@ -183,7 +183,7 @@ _SKILL_SCOPE_MIGRATION_DDL = {
 
 
 def _migrate_skill_scope_names(connection: sqlite3.Connection) -> None:
-    """Replace global procedure-name uniqueness with deterministic scoped uniqueness."""
+    """Install procedure-name indexes unique within profile or canonical project scope."""
     tables = set(_SKILL_SCOPE_MIGRATION_TABLES)
     existing_tables = {
         str(row[0])
@@ -248,22 +248,6 @@ def _migrate_skill_scope_names(connection: sqlite3.Connection) -> None:
     connection.execute(
         "CREATE UNIQUE INDEX skills_project_name_unique ON skills(scope_path,name) "
         "WHERE scope_path IS NOT NULL"
-    )
-    connection.execute(
-        "CREATE TRIGGER skills_scope_name_insert BEFORE INSERT ON skills "
-        "WHEN (NEW.scope_path IS NULL AND EXISTS ("
-        "SELECT 1 FROM skills WHERE scope_path IS NOT NULL AND name=NEW.name)) "
-        "OR (NEW.scope_path IS NOT NULL AND EXISTS ("
-        "SELECT 1 FROM skills WHERE scope_path IS NULL AND name=NEW.name)) "
-        "BEGIN SELECT RAISE(ABORT,'Procedure name conflicts with profile scope'); END"
-    )
-    connection.execute(
-        "CREATE TRIGGER skills_scope_name_update BEFORE UPDATE OF name,scope_path ON skills "
-        "WHEN (NEW.scope_path IS NULL AND EXISTS ("
-        "SELECT 1 FROM skills WHERE scope_path IS NOT NULL AND name=NEW.name AND id<>NEW.id)) "
-        "OR (NEW.scope_path IS NOT NULL AND EXISTS ("
-        "SELECT 1 FROM skills WHERE scope_path IS NULL AND name=NEW.name AND id<>NEW.id)) "
-        "BEGIN SELECT RAISE(ABORT,'Procedure name conflicts with profile scope'); END"
     )
 
 
@@ -1774,6 +1758,12 @@ class RunStore:
                 )
                 if previous_schema_version < 73:
                     _migrate_skill_scope_names(connection)
+                if previous_schema_version < 74:
+                    # Hermes resolves trusted project skills ahead of profile skills.
+                    # Keep each scope unique, but allow an active project procedure
+                    # to override a same-named profile procedure in that workspace.
+                    connection.execute("DROP TRIGGER IF EXISTS skills_scope_name_insert")
+                    connection.execute("DROP TRIGGER IF EXISTS skills_scope_name_update")
             connection.execute(f"PRAGMA user_version={DATABASE_SCHEMA_VERSION}")
 
     @contextmanager
