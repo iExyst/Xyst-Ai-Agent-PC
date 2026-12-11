@@ -114,11 +114,12 @@ export function AgentPluginsPanel({client,onImported}:{client:EngineClient;onImp
   const [dataRoot,setDataRoot]=useState('');
   const [dataPackages,setDataPackages]=useState<string[]>([]);
   const [externalRoots,setExternalRoots]=useState<ProcedureSearchRoot[]>([]);
+  const [createDirectory,setCreateDirectory]=useState<ProcedureSearchRoot|null>(null);
   const [result,setResult]=useState<PluginDiscovery>();
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
   const [notice,setNotice]=useState('');
-  useEffect(()=>{void client.listExternalSkillRoots().then(setExternalRoots).catch(failure=>setError(failure instanceof Error?failure.message:String(failure)));},[client]);
+  useEffect(()=>{void Promise.all([client.listExternalSkillRoots(),client.getSkillCreateDirectory()]).then(([roots,directory])=>{setExternalRoots(roots);setCreateDirectory(directory);}).catch(failure=>setError(failure instanceof Error?failure.message:String(failure)));},[client]);
   async function discover() {
     setBusy(true);setError('');
     try {setResult(await client.discoverAgentPlugins(root.trim()));}
@@ -146,6 +147,23 @@ export function AgentPluginsPanel({client,onImported}:{client:EngineClient;onImp
       }
       setNotice(`${added.length} external root${added.length===1?' was':'s were'} saved. Roots are scanned only when you choose Discover; imported procedures remain inactive until reviewed and activated.`);
     } catch (failure) {setError(failure instanceof Error?failure.message:String(failure));}
+    finally {setBusy(false);}
+  }
+  async function chooseCreateDirectory() {
+    setBusy(true);setError('');setNotice('');
+    try {
+      const selected=await open({directory:true,multiple:false,title:'Choose procedure creation directory'});
+      if(typeof selected!=='string')return;
+      const saved=await client.setSkillCreateDirectory(selected);
+      setCreateDirectory(saved);
+      setNotice('Creation directory saved. Choose Discover this directory to refresh its procedure metadata; it is not created automatically.');
+    } catch (failure) {setError(failure instanceof Error?failure.message:String(failure));}
+    finally {setBusy(false);}
+  }
+  async function clearCreateDirectory() {
+    setBusy(true);setError('');setNotice('');
+    try {await client.removeSkillCreateDirectory();setCreateDirectory(null);setNotice('Creation directory setting removed.');}
+    catch (failure) {setError(failure instanceof Error?failure.message:String(failure));}
     finally {setBusy(false);}
   }
   async function forgetExternalRoot(root:ProcedureSearchRoot) {
@@ -229,6 +247,7 @@ export function AgentPluginsPanel({client,onImported}:{client:EngineClient;onImp
   return <section aria-label="Agent plugin package discovery">
     <h2>Agent plugin packages</h2>
     <p>Discovery does not run commands, connect servers, or register tools. Importing a skill reads its bounded text into an inactive candidate for review.</p>
+    <section aria-label="Procedure creation directory"><h3>Procedure creation directory</h3><p>Hermes-compatible directory used as a procedure discovery source. X.A.A. stores authored procedure candidates in its library and does not write files here automatically.</p>{createDirectory?<p>Configured: <code>{createDirectory.root_path}</code> <button disabled={busy} onClick={()=>void discoverRoot(createDirectory.root_path,createDirectory.id)}>Discover this directory</button> <button disabled={busy} onClick={()=>void chooseCreateDirectory()}>Change directory</button> <button disabled={busy} onClick={()=>void clearCreateDirectory()}>Clear directory</button></p>:<button disabled={busy} onClick={()=>void chooseCreateDirectory()}>Choose creation directory</button>}</section>
     <section aria-label="Saved external procedure roots"><h3>External procedure roots</h3><p>Saved roots are scanned only when selected. Discovery does not execute files; imported procedures remain candidates until reviewed and activated.</p><button disabled={busy} onClick={()=>void addExternalRoots()}>Add external roots</button>{externalRoots.length===0?<p>No external roots saved.</p>:<ul>{externalRoots.map(item=><li key={item.id}><code>{item.root_path}</code> <button disabled={busy} onClick={()=>void discoverRoot(item.root_path,item.id)}>Discover this root</button> <button disabled={busy} onClick={()=>void forgetExternalRoot(item)}>Forget root</button></li>)}</ul>}</section>
     <button disabled={busy} onClick={()=>void installArchive()}>{busy?'Installing…':'Install plugin ZIP'}</button>
     <button disabled={busy} onClick={()=>void discoverInstalled()}>Show installed packages</button>

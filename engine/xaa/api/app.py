@@ -2783,6 +2783,30 @@ def create_app(
     def list_external_skill_roots(_: None = Depends(authenticate)) -> list[ProcedureSearchRoot]:
         return procedure_search_roots.list()
 
+    @app.get("/extensions/skill-create-directory", response_model=ProcedureSearchRoot | None)
+    def get_skill_create_directory(_: None = Depends(authenticate)) -> ProcedureSearchRoot | None:
+        return procedure_search_roots.get_creation_directory()
+
+    @app.put("/extensions/skill-create-directory", response_model=ProcedureSearchRoot)
+    def set_skill_create_directory(
+        payload: ProcedureSearchRootRequest, _: None = Depends(authenticate)
+    ) -> ProcedureSearchRoot:
+        try:
+            return procedure_search_roots.set_creation_directory(payload.root_path)
+        except ProcedureSearchRootConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.delete("/extensions/skill-create-directory", status_code=204)
+    def remove_skill_create_directory(_: None = Depends(authenticate)) -> Response:
+        configured = procedure_search_roots.get_creation_directory()
+        if configured is None or not procedure_search_roots.remove(configured.id):
+            raise HTTPException(
+                status_code=404, detail="Procedure creation directory not configured."
+            )
+        return Response(status_code=204)
+
     @app.post("/extensions/skill-roots", status_code=201, response_model=ProcedureSearchRoot)
     def add_external_skill_root(
         payload: ProcedureSearchRootRequest, _: None = Depends(authenticate)
@@ -2811,7 +2835,9 @@ def create_app(
                 raise ValueError("saved external skill root changed identity")
             discovery = discover_agent_plugins(saved_root.root_path)
             snapshot = _procedure_search_catalog_snapshot(saved_root.root_path, discovery)
-            procedure_search_roots.save_scan(root_id, snapshot)
+            procedure_search_roots.save_scan(
+                root_id, snapshot, expected_root_path=saved_root.root_path
+            )
             return discovery
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="External skill root was removed.") from exc

@@ -1709,6 +1709,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/extensions/skill-create-directory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Skill Create Directory */
+        get: operations["get_skill_create_directory_extensions_skill_create_directory_get"];
+        /** Set Skill Create Directory */
+        put: operations["set_skill_create_directory_extensions_skill_create_directory_put"];
+        post?: never;
+        /** Remove Skill Create Directory */
+        delete: operations["remove_skill_create_directory_extensions_skill_create_directory_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/extensions/skill-roots": {
         parameters: {
             query?: never;
@@ -6973,6 +6992,12 @@ export interface components {
             created_at: string;
             /** Id */
             id: string;
+            /**
+             * Root Kind
+             * @default external
+             * @enum {string}
+             */
+            root_kind: "external" | "creation_directory";
             /** Root Path */
             root_path: string;
         };
@@ -12366,6 +12391,77 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+        };
+    };
+    get_skill_create_directory_extensions_skill_create_directory_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProcedureSearchRoot"] | null;
+                };
+            };
+        };
+    };
+    set_skill_create_directory_extensions_skill_create_directory_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProcedureSearchRootRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProcedureSearchRoot"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_skill_create_directory_extensions_skill_create_directory_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

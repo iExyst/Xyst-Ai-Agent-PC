@@ -297,6 +297,9 @@ export class EngineClient {
   addExternalSkillRoot(root_path:string):Promise<ProcedureSearchRoot>{return this.#request('/extensions/skill-roots',{method:'POST',body:JSON.stringify({root_path})});}
   scanExternalSkillRoot(rootId:string):Promise<PluginDiscovery>{return this.#request(`/extensions/skill-roots/${encodeURIComponent(rootId)}/scan`,{method:'POST'});}
   removeExternalSkillRoot(rootId:string):Promise<void>{return this.#request(`/extensions/skill-roots/${encodeURIComponent(rootId)}`,{method:'DELETE'});}
+  getSkillCreateDirectory():Promise<ProcedureSearchRoot|null>{return this.#request('/extensions/skill-create-directory');}
+  setSkillCreateDirectory(root_path:string):Promise<ProcedureSearchRoot>{return this.#request('/extensions/skill-create-directory',{method:'PUT',body:JSON.stringify({root_path})});}
+  removeSkillCreateDirectory():Promise<void>{return this.#request('/extensions/skill-create-directory',{method:'DELETE'});}
   listInstalledAgentPlugins():Promise<PluginDiscovery>{return this.#request('/extensions/packages/installed',{method:'GET'});}
   installAgentPluginArchive(archive_path:string):Promise<PluginInstallResult>{return this.#request('/extensions/packages/install',{method:'POST',body:JSON.stringify({archive_path})});}
   removeInstalledAgentPlugin(package_name:string):Promise<PluginRemovalResult>{return this.#request('/extensions/packages/remove',{method:'POST',body:JSON.stringify({package_name})});}

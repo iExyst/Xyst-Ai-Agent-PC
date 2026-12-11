@@ -24,7 +24,7 @@ from xaa.runtime.states import ALLOWED_TRANSITIONS, RunState
 from xaa.storage.artifact_names import safe_upload_filename
 from xaa.storage.conversation_index import install_cli_session_index, install_index
 
-DATABASE_SCHEMA_VERSION = 76
+DATABASE_SCHEMA_VERSION = 77
 
 _SKILL_SCOPE_MIGRATION_TABLES = (
     "skills",
@@ -846,7 +846,8 @@ class RunStore:
                 CREATE TABLE IF NOT EXISTS procedure_search_roots (
                     id TEXT PRIMARY KEY,
                     root_path TEXT NOT NULL UNIQUE,
-                    created_at TEXT NOT NULL
+                    created_at TEXT NOT NULL,
+                    root_kind TEXT NOT NULL DEFAULT 'external' CHECK(root_kind IN ('external','creation_directory'))
                 );
                 CREATE TABLE IF NOT EXISTS skill_python_dependency_locks (
                     skill_id TEXT NOT NULL,
@@ -1780,6 +1781,16 @@ class RunStore:
                         "root_id TEXT PRIMARY KEY REFERENCES procedure_search_roots(id) ON DELETE CASCADE,"
                         "scanned_at TEXT NOT NULL,catalog_json TEXT NOT NULL,catalog_sha256 TEXT NOT NULL)"
                     )
+                if previous_schema_version < 77:
+                    columns = {
+                        str(row["name"])
+                        for row in connection.execute("PRAGMA table_info(procedure_search_roots)")
+                    }
+                    if "root_kind" not in columns:
+                        connection.execute(
+                            "ALTER TABLE procedure_search_roots ADD COLUMN root_kind TEXT NOT NULL "
+                            "DEFAULT 'external' CHECK(root_kind IN ('external','creation_directory'))"
+                        )
             connection.execute(f"PRAGMA user_version={DATABASE_SCHEMA_VERSION}")
 
     @contextmanager

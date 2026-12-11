@@ -83,6 +83,7 @@ _EXTERNAL_PROCEDURE_ITEM = {
     "required": [
         "id",
         "root_id",
+        "root_kind",
         "scanned_at",
         "package_name",
         "package_path",
@@ -98,6 +99,7 @@ _EXTERNAL_PROCEDURE_ITEM = {
     "properties": {
         "id": {"type": "string", "maxLength": 64},
         "root_id": {"type": "string", "maxLength": 64},
+        "root_kind": {"enum": ["external", "creation_directory"]},
         "scanned_at": {"type": "string", "maxLength": 40},
         "package_name": {"type": "string", "maxLength": 64},
         "package_path": {"type": "string", "maxLength": 512},
@@ -136,6 +138,7 @@ def external_procedure_catalog_page(
         roots.append(
             {
                 "root_id": scan.root_id,
+                "root_kind": scan.root_kind,
                 "scanned_at": scan.scanned_at,
                 "catalog_sha256": scan.catalog_sha256,
             }
@@ -200,6 +203,7 @@ def external_procedure_catalog_page(
                     {
                         "id": hashlib.sha256(stable_identity.encode("utf-8")).hexdigest(),
                         "root_id": scan.root_id,
+                        "root_kind": scan.root_kind,
                         "scanned_at": scan.scanned_at,
                         "package_name": package_name,
                         "package_path": package_path,
@@ -249,7 +253,7 @@ def external_procedure_catalog_page(
 
 PROCEDURE_CATALOG_CONTRACT: dict[str, Any] = {
     "name": "procedure.catalog",
-    "version": "2",
+    "version": "3",
     "operation": "list_saved_and_owner_scanned_procedure_metadata",
     "permissions": ["procedure.catalog.read"],
     "effect": "read",
@@ -306,9 +310,10 @@ PROCEDURE_CATALOG_CONTRACT: dict[str, Any] = {
                         "maxItems": 16,
                         "items": {
                             "type": "object",
-                            "required": ["root_id", "scanned_at", "catalog_sha256"],
+                            "required": ["root_id", "root_kind", "scanned_at", "catalog_sha256"],
                             "properties": {
                                 "root_id": {"type": "string", "maxLength": 64},
+                                "root_kind": {"enum": ["external", "creation_directory"]},
                                 "scanned_at": {"type": "string", "maxLength": 40},
                                 "catalog_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
                             },

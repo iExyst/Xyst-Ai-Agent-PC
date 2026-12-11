@@ -36,7 +36,7 @@ def test_schema_seventy_four_upgrade_creates_external_search_root_registry(works
     upgraded = RunStore(database)
     with upgraded.connection() as connection:
         assert (
-            connection.execute("PRAGMA user_version").fetchone()[0] == DATABASE_SCHEMA_VERSION == 76
+            connection.execute("PRAGMA user_version").fetchone()[0] == DATABASE_SCHEMA_VERSION == 77
         )
         assert (
             connection.execute(
@@ -51,6 +51,10 @@ def test_schema_seventy_four_upgrade_creates_external_search_root_registry(works
             ).fetchone()
             is not None
         )
+        columns = {
+            row["name"] for row in connection.execute("PRAGMA table_info(procedure_search_roots)")
+        }
+        assert "root_kind" in columns
         assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
 
 
@@ -68,7 +72,7 @@ def test_schema_seventy_five_upgrade_adds_external_scan_cache_and_preserves_root
 
     after = RunStore(database)
     with after.connection() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 76
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 77
         assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     assert ProcedureSearchRootStore(after).get(saved_root.id) == saved_root
     assert ProcedureSearchRootStore(after).list_scans() == []
@@ -158,6 +162,101 @@ def test_external_search_roots_require_existing_directories_and_are_bounded(work
     assert len(store.list()) == MAX_PROCEDURE_SEARCH_ROOTS
     assert store.remove(roots[0].id)
     assert store.add(str(overflow)).root_path == os.path.normcase(str(overflow.resolve()))
+
+
+def test_external_root_limit_does_not_count_creation_directory(workspace_tmp_path):
+    store = ProcedureSearchRootStore(RunStore(workspace_tmp_path / "root-limits.sqlite3"))
+    creation = workspace_tmp_path / "creation"
+    creation.mkdir()
+    store.set_creation_directory(str(creation))
+    for index in range(MAX_PROCEDURE_SEARCH_ROOTS):
+        root = workspace_tmp_path / f"external-{index}"
+        root.mkdir()
+        store.add(str(root))
+    assert len(store.list()) == MAX_PROCEDURE_SEARCH_ROOTS
+
+
+def test_schema_seventy_six_upgrade_and_creation_directory_source(workspace_tmp_path):
+    database = workspace_tmp_path / "creation-directory.sqlite3"
+    before = RunStore(database)
+    external_path = workspace_tmp_path / "external"
+    external_path.mkdir()
+    external = ProcedureSearchRootStore(before).add(str(external_path))
+    with before.connection() as connection:
+        connection.execute("ALTER TABLE procedure_search_roots DROP COLUMN root_kind")
+        connection.execute("PRAGMA user_version=76")
+
+    upgraded = RunStore(database)
+    store = ProcedureSearchRootStore(upgraded)
+    assert store.get(external.id) == external
+    assert store.get_creation_directory() is None
+    target = workspace_tmp_path / "future-skills"
+    with pytest.raises(ValueError, match="absolute path"):
+        store.set_creation_directory("relative-skills")
+    created = store.set_creation_directory(str(target))
+    assert created.root_kind == "creation_directory"
+    assert created.root_path == os.path.normcase(str(target.resolve()))
+    assert not target.exists()
+    assert store.list() == [external]
+
+    target.mkdir()
+    with pytest.raises(ProcedureSearchRootConflict, match="already configured"):
+        store.add(str(target))
+    store.save_scan(created.id, {"packages": [], "diagnostics": []})
+    replacement = workspace_tmp_path / "replacement-skills"
+    replacement.mkdir()
+    updated = store.set_creation_directory(str(replacement))
+    assert updated.id == created.id
+    assert updated.root_path == os.path.normcase(str(replacement.resolve()))
+    assert all(scan.root_id != created.id for scan in store.list_scans())
+    with pytest.raises(ValueError, match="changed while its scan was running"):
+        store.save_scan(
+            created.id,
+            {"packages": [], "diagnostics": []},
+            expected_root_path=created.root_path,
+        )
+    with upgraded.connection() as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == DATABASE_SCHEMA_VERSION
+        assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+
+
+def test_creation_directory_api_is_authenticated_and_persistent(workspace_tmp_path):
+    database = workspace_tmp_path / "creation-directory-api.sqlite3"
+    target = workspace_tmp_path / "configured-skills"
+    skill = target / "summarize"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text(
+        "---\nname: summarize\ndescription: Summarize selected material.\n---\n\n"
+        "Summarize the selected material.\n",
+        encoding="utf-8",
+    )
+    headers = {"Authorization": f"Bearer {TOKEN}"}
+    app = create_app(FakeProvider(), SecretStr(TOKEN), store=RunStore(database))
+    with TestClient(app) as client:
+        assert client.get("/extensions/skill-create-directory").status_code == 401
+        assert (
+            client.put(
+                "/extensions/skill-create-directory",
+                json={"root_path": str(target)},
+            ).status_code
+            == 401
+        )
+        saved = client.put(
+            "/extensions/skill-create-directory",
+            headers=headers,
+            json={"root_path": str(target)},
+        )
+        listing = client.get("/extensions/skill-create-directory", headers=headers)
+        scan = client.post(f"/extensions/skill-roots/{saved.json()['id']}/scan", headers=headers)
+        removed = client.delete("/extensions/skill-create-directory", headers=headers)
+    assert saved.status_code == 200
+    assert saved.json()["root_kind"] == "creation_directory"
+    assert listing.json() == saved.json()
+    assert scan.status_code == 200
+    assert scan.json()["packages"][0]["skills"][0]["name"] == "summarize"
+    assert removed.status_code == 204
+    assert target.is_dir()
+    assert ProcedureSearchRootStore(RunStore(database)).get_creation_directory() is None
 
 
 def test_external_search_root_api_authenticates_persists_and_forgets_without_deleting_files(

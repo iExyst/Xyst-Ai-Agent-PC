@@ -34,7 +34,7 @@ from xaa.storage.skills import (
 def test_procedure_catalog_contract_declares_bounded_read() -> None:
     contract = PROCEDURE_CATALOG_CONTRACT
     assert contract["name"] == "procedure.catalog"
-    assert contract["version"] == "2"
+    assert contract["version"] == "3"
     assert contract["permissions"] == ["procedure.catalog.read"]
     assert contract["effect"] == "read"
     assert contract["input_schema"] == ProcedureCatalogArguments.model_json_schema()
@@ -99,9 +99,52 @@ def test_procedure_catalog_keeps_external_pagination_independent_and_bounded() -
         current_platform="windows",
     )
     assert len(first["external_procedures"]) == 50
+    assert first["external_procedures"][0]["root_kind"] == "external"
     assert first["external_next_offset"] == 50
     assert len(second["external_procedures"]) == 14
     assert second["external_next_offset"] is None
+
+
+def test_creation_directory_source_is_distinguished_in_catalog():
+    scan = ProcedureSearchRootScan(
+        root_id="creation-directory",
+        root_path="C:/private/create-dir",
+        root_kind="creation_directory",
+        scanned_at="2026-12-11T00:00:00Z",
+        catalog={
+            "packages": [
+                {
+                    "name": "package",
+                    "package_path": ".",
+                    "source_format": "hermes_skill",
+                    "skills": [
+                        {
+                            "name": "sample",
+                            "path": "sample/SKILL.md",
+                            "description": "sample description",
+                            "category": "",
+                            "allowed_tools": [],
+                            "declared_requirements": {},
+                        }
+                    ],
+                }
+            ]
+        },
+        catalog_sha256="0" * 64,
+    )
+    page = external_procedure_catalog_page(
+        [scan],
+        limit=20,
+        offset=0,
+        category=None,
+        available_tools=set(),
+        toolsets=set(),
+        current_platform="windows",
+    )
+    assert page["external_procedures"][0]["root_kind"] == "creation_directory"
+    assert page["external_roots"][0]["root_kind"] == "creation_directory"
+    schema = PROCEDURE_CATALOG_CONTRACT["output_schema"]["oneOf"][0]["properties"]
+    assert "root_kind" in schema["external_procedures"]["items"]["properties"]
 
 
 def test_procedure_catalog_schema_is_used_by_coordinator(workspace_tmp_path) -> None:

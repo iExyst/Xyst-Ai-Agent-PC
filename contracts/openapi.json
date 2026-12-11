@@ -8443,6 +8443,15 @@
             "title": "Id",
             "type": "string"
           },
+          "root_kind": {
+            "default": "external",
+            "enum": [
+              "external",
+              "creation_directory"
+            ],
+            "title": "Root Kind",
+            "type": "string"
+          },
           "root_path": {
             "title": "Root Path",
             "type": "string"
@@ -19214,6 +19223,92 @@
           }
         ],
         "summary": "Remove Extension Package"
+      }
+    },
+    "/extensions/skill-create-directory": {
+      "delete": {
+        "operationId": "remove_skill_create_directory_extensions_skill_create_directory_delete",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Remove Skill Create Directory"
+      },
+      "get": {
+        "operationId": "get_skill_create_directory_extensions_skill_create_directory_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ProcedureSearchRoot"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Get Skill Create Directory Extensions Skill Create Directory Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Skill Create Directory"
+      },
+      "put": {
+        "operationId": "set_skill_create_directory_extensions_skill_create_directory_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProcedureSearchRootRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProcedureSearchRoot"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Set Skill Create Directory"
       }
     },
     "/extensions/skill-roots": {

@@ -7,7 +7,7 @@ import json
 import os
 import sqlite3
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict
@@ -24,6 +24,7 @@ class ProcedureSearchRoot(BaseModel):
     id: str
     root_path: str
     created_at: str
+    root_kind: Literal["external", "creation_directory"] = "external"
 
 
 class ProcedureSearchRootScan(BaseModel):
@@ -34,6 +35,7 @@ class ProcedureSearchRootScan(BaseModel):
     scanned_at: str
     catalog: dict[str, Any]
     catalog_sha256: str
+    root_kind: Literal["external", "creation_directory"] = "external"
 
 
 class ProcedureSearchRootConflict(ValueError):
@@ -57,21 +59,24 @@ class ProcedureSearchRootStore:
     @staticmethod
     def _record(row: sqlite3.Row | dict[str, Any]) -> ProcedureSearchRoot:
         return ProcedureSearchRoot(
-            id=str(row["id"]), root_path=str(row["root_path"]), created_at=str(row["created_at"])
+            id=str(row["id"]),
+            root_path=str(row["root_path"]),
+            created_at=str(row["created_at"]),
+            root_kind=cast(Literal["external", "creation_directory"], str(row["root_kind"])),
         )
 
     def list(self) -> list[ProcedureSearchRoot]:
         with self.runs.connection() as connection:
             rows = connection.execute(
-                "SELECT id,root_path,created_at FROM procedure_search_roots "
-                "ORDER BY root_path COLLATE NOCASE,id"
+                "SELECT id,root_path,created_at,root_kind FROM procedure_search_roots "
+                "WHERE root_kind='external' ORDER BY root_path COLLATE NOCASE,id"
             ).fetchall()
         return [self._record(row) for row in rows]
 
     def get(self, identity: str) -> ProcedureSearchRoot | None:
         with self.runs.connection() as connection:
             row = connection.execute(
-                "SELECT id,root_path,created_at FROM procedure_search_roots WHERE id=?",
+                "SELECT id,root_path,created_at,root_kind FROM procedure_search_roots WHERE id=?",
                 (identity,),
             ).fetchone()
         return self._record(row) if row is not None else None
@@ -79,7 +84,7 @@ class ProcedureSearchRootStore:
     def list_scans(self) -> list[ProcedureSearchRootScan]:
         with self.runs.connection() as connection:
             rows = connection.execute(
-                "SELECT roots.id,roots.root_path,roots.created_at,scans.scanned_at,"
+                "SELECT roots.id,roots.root_path,roots.created_at,roots.root_kind,scans.scanned_at,"
                 "scans.catalog_json,scans.catalog_sha256 FROM procedure_search_roots roots "
                 "JOIN procedure_search_root_scans scans ON scans.root_id=roots.id "
                 "ORDER BY roots.root_path COLLATE NOCASE,roots.id"
@@ -109,11 +114,20 @@ class ProcedureSearchRootStore:
                     scanned_at=str(row["scanned_at"]),
                     catalog=catalog,
                     catalog_sha256=str(row["catalog_sha256"]),
+                    root_kind=cast(
+                        Literal["external", "creation_directory"], str(row["root_kind"])
+                    ),
                 )
             )
         return result
 
-    def save_scan(self, identity: str, catalog: dict[str, Any]) -> ProcedureSearchRootScan:
+    def save_scan(
+        self,
+        identity: str,
+        catalog: dict[str, Any],
+        *,
+        expected_root_path: str | None = None,
+    ) -> ProcedureSearchRootScan:
         encoded = json.dumps(catalog, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
         raw = encoded.encode("ascii")
         if len(raw) > MAX_PROCEDURE_SEARCH_CATALOG_BYTES:
@@ -123,10 +137,13 @@ class ProcedureSearchRootStore:
         with self.runs.connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             root = connection.execute(
-                "SELECT id,root_path FROM procedure_search_roots WHERE id=?", (identity,)
+                "SELECT id,root_path,root_kind FROM procedure_search_roots WHERE id=?",
+                (identity,),
             ).fetchone()
             if root is None:
                 raise KeyError(identity)
+            if expected_root_path is not None and str(root["root_path"]) != expected_root_path:
+                raise ValueError("Saved procedure root changed while its scan was running.")
             connection.execute(
                 "INSERT INTO procedure_search_root_scans(root_id,scanned_at,catalog_json,catalog_sha256) "
                 "VALUES(?,?,?,?) ON CONFLICT(root_id) DO UPDATE SET scanned_at=excluded.scanned_at,"
@@ -140,6 +157,7 @@ class ProcedureSearchRootStore:
             scanned_at=scanned_at,
             catalog=catalog,
             catalog_sha256=catalog_sha256,
+            root_kind=cast(Literal["external", "creation_directory"], str(root["root_kind"])),
         )
 
     def add(self, value: str) -> ProcedureSearchRoot:
@@ -147,13 +165,19 @@ class ProcedureSearchRootStore:
         with self.runs.connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             existing = connection.execute(
-                "SELECT id,root_path,created_at FROM procedure_search_roots WHERE root_path=?",
+                "SELECT id,root_path,created_at,root_kind FROM procedure_search_roots WHERE root_path=?",
                 (root_path,),
             ).fetchone()
             if existing is not None:
+                if existing["root_kind"] != "external":
+                    raise ProcedureSearchRootConflict(
+                        "That path is already configured as the procedure creation directory."
+                    )
                 return self._record(existing)
             count = int(
-                connection.execute("SELECT COUNT(*) FROM procedure_search_roots").fetchone()[0]
+                connection.execute(
+                    "SELECT COUNT(*) FROM procedure_search_roots WHERE root_kind='external'"
+                ).fetchone()[0]
             )
             if count >= MAX_PROCEDURE_SEARCH_ROOTS:
                 raise ProcedureSearchRootConflict(
@@ -163,11 +187,69 @@ class ProcedureSearchRootStore:
                 "id": str(uuid4()),
                 "root_path": root_path,
                 "created_at": utc_now(),
+                "root_kind": "external",
             }
             connection.execute(
                 "INSERT INTO procedure_search_roots(id,root_path,created_at) VALUES(?,?,?)",
                 (row["id"], row["root_path"], row["created_at"]),
             )
+        return self._record(row)
+
+    def get_creation_directory(self) -> ProcedureSearchRoot | None:
+        with self.runs.connection() as connection:
+            row = connection.execute(
+                "SELECT id,root_path,created_at,root_kind FROM procedure_search_roots "
+                "WHERE root_kind='creation_directory'"
+            ).fetchone()
+        return self._record(row) if row is not None else None
+
+    def set_creation_directory(self, value: str) -> ProcedureSearchRoot:
+        """Persist one configured procedure-creation/search directory without creating it."""
+        candidate = Path(value).expanduser()
+        if not candidate.is_absolute():
+            raise ValueError("Procedure creation directory must be an absolute path.")
+        try:
+            canonical = os.path.normcase(str(candidate.resolve(strict=False)))
+        except (OSError, RuntimeError) as exc:
+            raise ValueError("Procedure creation directory could not be resolved safely.") from exc
+        if candidate.exists() and not candidate.is_dir():
+            raise ValueError("Procedure creation directory must be a directory.")
+        identity = "creation-directory"
+        created_at = utc_now()
+        with self.runs.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            collision = connection.execute(
+                "SELECT root_kind FROM procedure_search_roots WHERE root_path=? AND id<>?",
+                (canonical, identity),
+            ).fetchone()
+            if collision is not None:
+                raise ProcedureSearchRootConflict(
+                    "That path is already saved as an external procedure root."
+                )
+            existing = connection.execute(
+                "SELECT id,root_path,created_at,root_kind FROM procedure_search_roots WHERE id=?",
+                (identity,),
+            ).fetchone()
+            if existing is None:
+                connection.execute(
+                    "INSERT INTO procedure_search_roots(id,root_path,created_at,root_kind) "
+                    "VALUES(?,?,?,'creation_directory')",
+                    (identity, canonical, created_at),
+                )
+            elif str(existing["root_path"]) != canonical:
+                connection.execute(
+                    "UPDATE procedure_search_roots SET root_path=?,created_at=? WHERE id=?",
+                    (canonical, created_at, identity),
+                )
+                connection.execute(
+                    "DELETE FROM procedure_search_root_scans WHERE root_id=?", (identity,)
+                )
+            row = connection.execute(
+                "SELECT id,root_path,created_at,root_kind FROM procedure_search_roots WHERE id=?",
+                (identity,),
+            ).fetchone()
+        if row is None:
+            raise RuntimeError("Procedure creation directory could not be saved.")
         return self._record(row)
 
     def remove(self, identity: str) -> bool:
