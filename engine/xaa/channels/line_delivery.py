@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
@@ -19,6 +20,7 @@ from xaa.storage.runs import RunStore, utc_now
 
 MAX_LINE_REPLY_CHARS = 5_000
 LINE_REPLY_URL = "https://api.line.me/v2/bot/message/reply"
+LINE_PUSH_URL = "https://api.line.me/v2/bot/message/push"
 _TERMINAL_STATES = (
     RunState.COMPLETED.value,
     RunState.FAILED.value,
@@ -49,6 +51,7 @@ class LineReplyStore:
         event_id: str,
         run_id: str,
         reply_token: str,
+        push_target: str,
         credentials: CredentialStore,
         now: datetime | None = None,
     ) -> bool:
@@ -64,7 +67,13 @@ class LineReplyStore:
             ).fetchone()
             if existing is not None and str(existing["state"]) != "expired":
                 return False
-            credentials.set(reply_token, profile)
+            credentials.set(
+                json.dumps(
+                    {"reply_token": reply_token, "push_target": push_target},
+                    separators=(",", ":"),
+                ),
+                profile,
+            )
             if existing is None:
                 connection.execute(
                     "INSERT INTO line_reply_outbox"
@@ -228,7 +237,7 @@ async def send_line_reply(
     access_token: str,
     text: str,
     transport: httpx.AsyncBaseTransport | None = None,
-) -> tuple[str, int | None]:
+) -> tuple[str, int | None, str | None]:
     """Attempt one bounded reply; never replay the single-use reply token."""
     try:
         async with httpx.AsyncClient(
@@ -246,10 +255,59 @@ async def send_line_reply(
                 },
             )
     except httpx.HTTPError:
+        return "unknown", None, None
+    if 200 <= response.status_code < 300:
+        return "sent", response.status_code, None
+    if response.status_code == 409 or response.status_code == 429 or response.status_code >= 500:
+        return "unknown", response.status_code, None
+    message: str | None = None
+    try:
+        payload: object = response.json()
+    except ValueError:
+        payload = None
+    if isinstance(payload, dict):
+        payload_map = cast(dict[str, object], payload)
+        candidate = payload_map.get("message")
+        message = candidate if isinstance(candidate, str) else None
+    return "failed", response.status_code, message
+
+
+async def send_line_push_fallback(
+    *,
+    event_key: str,
+    push_target: str,
+    access_token: str,
+    text: str,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> tuple[str, int | None]:
+    """Send a separately owner-enabled push with LINE's idempotency retry key."""
+    retry_key = str(uuid.UUID(hex=event_key[:32]))
+    try:
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(8.0, connect=3.0),
+            follow_redirects=False,
+            trust_env=False,
+            transport=transport,
+        ) as client:
+            response = await client.post(
+                LINE_PUSH_URL,
+                headers={
+                    "Authorization": f"Bearer {access_token}",
+                    "X-Line-Retry-Key": retry_key,
+                },
+                json={
+                    "to": push_target,
+                    "messages": [{"type": "text", "text": text[:MAX_LINE_REPLY_CHARS]}],
+                },
+            )
+    except httpx.HTTPError:
         return "unknown", None
     if 200 <= response.status_code < 300:
         return "sent", response.status_code
-    if response.status_code == 409 or response.status_code == 429 or response.status_code >= 500:
+    if response.status_code == 409:
+        # LINE returns 409 when this retry key was already accepted.
+        return "sent", response.status_code
+    if response.status_code == 429 or response.status_code >= 500:
         return "unknown", response.status_code
     return "failed", response.status_code
 
@@ -280,20 +338,25 @@ class LineReplyService:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
 
-    def _configuration(self) -> tuple[bool, str | None]:
+    def _configuration(self) -> tuple[bool, bool, str | None]:
         raw = self.credentials.get("line-channel-config")
         if not raw:
-            return False, None
+            return False, False, None
         try:
             value: object = json.loads(raw)
         except json.JSONDecodeError:
-            return False, None
+            return False, False, None
         if not isinstance(value, dict):
-            return False, None
+            return False, False, None
         config = cast(dict[str, object], value)
         enabled = config.get("reply_enabled") is True
+        push_fallback_enabled = config.get("push_fallback_enabled") is True
         token = config.get("channel_access_token")
-        return enabled, token if isinstance(token, str) and token else None
+        return (
+            enabled,
+            push_fallback_enabled,
+            token if isinstance(token, str) and token else None,
+        )
 
     def _delete_profiles(self, profiles: list[str]) -> None:
         for profile in profiles:
@@ -317,7 +380,7 @@ class LineReplyService:
                 await asyncio.sleep(1)
 
     async def process_once(self) -> bool:
-        enabled, access_token = self._configuration()
+        enabled, push_fallback_enabled, access_token = self._configuration()
         if not enabled or not access_token:
             self._delete_profiles(self.store.cancel_pending())
             return False
@@ -326,16 +389,39 @@ class LineReplyService:
         if delivery is None:
             return False
         profile = str(delivery["credential_profile"])
-        reply_token = self.credentials.get(profile)
-        if reply_token is None:
+        credential_value = self.credentials.get(profile)
+        if credential_value is None:
             self.store.finish(str(delivery["event_key"]), state="failed", response_status=None)
             return True
-        state, response_status = await send_line_reply(
+        try:
+            credential: object = json.loads(credential_value)
+        except json.JSONDecodeError:
+            credential = credential_value
+        credential_map = cast(dict[str, object], credential) if isinstance(credential, dict) else {}
+        reply_token = credential_map.get("reply_token")
+        push_target = credential_map.get("push_target")
+        if not isinstance(reply_token, str):
+            reply_token = credential_value
+        state, response_status, response_message = await send_line_reply(
             reply_token=reply_token,
             access_token=access_token,
             text=str(delivery["text"]),
             transport=self.transport,
         )
+        if (
+            state == "failed"
+            and response_status == 400
+            and response_message == "Invalid reply token"
+            and push_fallback_enabled
+            and isinstance(push_target, str)
+        ):
+            state, response_status = await send_line_push_fallback(
+                event_key=str(delivery["event_key"]),
+                push_target=push_target,
+                access_token=access_token,
+                text=str(delivery["text"]),
+                transport=self.transport,
+            )
         self.store.finish(str(delivery["event_key"]), state=state, response_status=response_status)
         try:
             self.credentials.delete(profile)

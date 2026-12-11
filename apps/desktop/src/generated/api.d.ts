@@ -5974,6 +5974,11 @@ export interface components {
              */
             channel_secret: string;
             /**
+             * Push Fallback Enabled
+             * @default false
+             */
+            push_fallback_enabled: boolean;
+            /**
              * Reply Enabled
              * @default false
              */
@@ -6005,6 +6010,11 @@ export interface components {
              * @default false
              */
             media_ingress_configured: boolean;
+            /**
+             * Push Fallback Enabled
+             * @default false
+             */
+            push_fallback_enabled: boolean;
             /** Reply Delivery Counts */
             reply_delivery_counts?: {
                 [key: string]: number;

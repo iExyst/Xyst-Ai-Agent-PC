@@ -222,6 +222,7 @@ class LineChannelStatus(BaseModel):
     allowed_group_count: int = Field(default=0, ge=0, le=100)
     allowed_room_count: int = Field(default=0, ge=0, le=100)
     reply_enabled: bool = False
+    push_fallback_enabled: bool = False
     reply_delivery_counts: dict[str, int] = Field(default_factory=dict)
     unknown_replies: list[LineUnknownReply] = Field(
         default_factory=lambda: cast(list[LineUnknownReply], [])
@@ -238,11 +239,14 @@ class LineChannelConfig(BaseModel):
     allowed_group_ids: list[str] = Field(default_factory=list, max_length=100)
     allowed_room_ids: list[str] = Field(default_factory=list, max_length=100)
     reply_enabled: bool = False
+    push_fallback_enabled: bool = False
 
     @model_validator(mode="after")
     def require_access_token_for_replies(self) -> "LineChannelConfig":
         if self.reply_enabled and self.channel_access_token is None:
             raise ValueError("Enter a LINE channel access token before enabling replies.")
+        if self.push_fallback_enabled and not self.reply_enabled:
+            raise ValueError("Enable LINE replies before enabling push fallback.")
         return self
 
     @field_validator("allowed_user_ids")

@@ -5710,6 +5710,11 @@
             "type": "string",
             "writeOnly": true
           },
+          "push_fallback_enabled": {
+            "default": false,
+            "title": "Push Fallback Enabled",
+            "type": "boolean"
+          },
           "reply_enabled": {
             "default": false,
             "title": "Reply Enabled",
@@ -5757,6 +5762,11 @@
           "media_ingress_configured": {
             "default": false,
             "title": "Media Ingress Configured",
+            "type": "boolean"
+          },
+          "push_fallback_enabled": {
+            "default": false,
+            "title": "Push Fallback Enabled",
             "type": "boolean"
           },
           "reply_delivery_counts": {

@@ -6,7 +6,13 @@ from tempfile import TemporaryDirectory
 
 import httpx
 import pytest
-from xaa.channels.line_delivery import LINE_REPLY_URL, LineReplyStore, send_line_reply
+from xaa.channels.line_delivery import (
+    LINE_PUSH_URL,
+    LINE_REPLY_URL,
+    LineReplyService,
+    LineReplyStore,
+    send_line_reply,
+)
 from xaa.storage.runs import RunStore
 
 
@@ -50,6 +56,7 @@ def test_line_reply_token_stays_in_vault_and_is_never_replayed() -> None:
             event_id=event_id,
             run_id=run_id,
             reply_token="secret-reply-token",
+            push_target="U" + "a" * 32,
             credentials=credentials,
             now=now,
         )
@@ -60,6 +67,7 @@ def test_line_reply_token_stays_in_vault_and_is_never_replayed() -> None:
             event_id=event_id,
             run_id=run_id,
             reply_token="new-redelivery-token",
+            push_target="U" + "a" * 32,
             credentials=credentials,
             now=now,
         )
@@ -86,6 +94,7 @@ def test_expired_line_reply_is_not_claimed_and_cleans_vault_token() -> None:
             event_id="evt-expired",
             run_id=run_id,
             reply_token="short-lived",
+            push_target="U" + "a" * 32,
             credentials=credentials,
             now=now - timedelta(seconds=60),
         )
@@ -105,14 +114,14 @@ async def test_line_reply_uses_fixed_endpoint_and_marks_ambiguous_responses_unkn
         return httpx.Response(500)
 
     transport = httpx.MockTransport(handler)
-    state, status = await send_line_reply(
+    state, status, message = await send_line_reply(
         reply_token="reply-token",
         access_token="channel-token",
         text="Hello",
         transport=transport,
     )
 
-    assert (state, status) == ("unknown", 500)
+    assert (state, status, message) == ("unknown", 500, None)
     assert seen[0].url == LINE_REPLY_URL
     assert seen[0].headers["Authorization"] == "Bearer channel-token"
     assert b"reply-token" in seen[0].content
@@ -128,4 +137,67 @@ async def test_line_reply_success_is_recorded_as_sent() -> None:
         access_token="channel-token",
         text="Hello",
         transport=httpx.MockTransport(handler),
-    ) == ("sent", 200)
+    ) == ("sent", 200, None)
+
+
+@pytest.mark.asyncio
+async def test_push_fallback_requires_opt_in_and_exact_invalid_reply_token() -> None:
+    with TemporaryDirectory(prefix=".test-line-reply-", dir=Path.cwd()) as directory:
+        runs = RunStore(Path(directory) / "runs.sqlite3")
+        credentials = MemoryCredentials()
+        store = LineReplyStore(runs)
+        run_id = _completed_run(runs)
+        event_id = "evt-push-fallback"
+        store.enqueue(
+            event_id=event_id,
+            run_id=run_id,
+            reply_token="expired-reply-token",
+            push_target="U" + "a" * 32,
+            credentials=credentials,
+        )
+        credentials.set(
+            '{"channel_access_token":"channel-token","reply_enabled":true,'
+            '"push_fallback_enabled":true}',
+            "line-channel-config",
+        )
+        seen: list[httpx.Request] = []
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(request)
+            if str(request.url) == LINE_REPLY_URL:
+                return httpx.Response(400, json={"message": "Invalid reply token"})
+            return httpx.Response(200)
+
+        service = LineReplyService(store, credentials, transport=httpx.MockTransport(handler))
+
+        assert await service.process_once()
+
+        assert [str(request.url) for request in seen] == [LINE_REPLY_URL, LINE_PUSH_URL]
+        assert b'"to":"Uaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"' in seen[1].content
+        assert seen[1].headers["X-Line-Retry-Key"]
+        assert store.delivery_status()[0]["sent"] == 1
+
+
+@pytest.mark.asyncio
+async def test_ambiguous_reply_never_triggers_push_fallback() -> None:
+    credentials = MemoryCredentials()
+    credentials.set(
+        '{"channel_access_token":"channel-token","reply_enabled":true,'
+        '"push_fallback_enabled":true}',
+        "line-channel-config",
+    )
+    seen: list[str] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        return httpx.Response(500, json={"message": "Temporary error"})
+
+    state, status, message = await send_line_reply(
+        reply_token="reply-token",
+        access_token="channel-token",
+        text="Hello",
+        transport=httpx.MockTransport(handler),
+    )
+
+    assert (state, status, message) == ("unknown", 500, None)
+    assert seen == [LINE_REPLY_URL]

@@ -5316,6 +5316,7 @@ def create_app(
             allowed_group_count=len(saved_config.allowed_group_ids),
             allowed_room_count=len(saved_config.allowed_room_ids),
             reply_enabled=saved_config.reply_enabled,
+            push_fallback_enabled=saved_config.push_fallback_enabled,
             reply_delivery_counts=line_reply_store.delivery_status()[0],
             unknown_replies=[
                 LineUnknownReply.model_validate(row)
@@ -5341,6 +5342,7 @@ def create_app(
                 "allowed_group_ids": payload.allowed_group_ids,
                 "allowed_room_ids": payload.allowed_room_ids,
                 "reply_enabled": payload.reply_enabled,
+                "push_fallback_enabled": payload.push_fallback_enabled,
             },
             separators=(",", ":"),
         )
@@ -5356,6 +5358,7 @@ def create_app(
             allowed_group_count=len(payload.allowed_group_ids),
             allowed_room_count=len(payload.allowed_room_ids),
             reply_enabled=payload.reply_enabled,
+            push_fallback_enabled=payload.push_fallback_enabled,
             reply_delivery_counts=line_reply_store.delivery_status()[0],
             unknown_replies=[
                 LineUnknownReply.model_validate(row)
@@ -5646,6 +5649,7 @@ def create_app(
                                 event_id=event.event_id,
                                 run_id=str(existing_line["id"]),
                                 reply_token=event.reply_token,
+                                push_target=event.group_id or event.room_id or event.user_id,
                                 credentials=credential_store,
                             )
                         except (KeyringError, OSError, RuntimeError, ValueError) as exc:
@@ -5720,6 +5724,7 @@ def create_app(
                             event_id=event.event_id,
                             run_id=str(record["id"]),
                             reply_token=event.reply_token,
+                            push_target=event.group_id or event.room_id or event.user_id,
                             credentials=credential_store,
                         )
                     except (KeyringError, OSError, RuntimeError, ValueError) as exc:
