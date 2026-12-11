@@ -18,6 +18,9 @@ MAX_LINE_EVENTS = 100
 MAX_LINE_TEXT_CHARS = 5_000
 MAX_LINE_POSTBACK_DATA_CHARS = 300
 MAX_LINE_LOCATION_FIELD_CHARS = 2_048
+MAX_LINE_STICKER_KEYWORDS = 15
+MAX_LINE_STICKER_KEYWORD_CHARS = 256
+MAX_LINE_STICKER_KEYWORDS_TOTAL_CHARS = 2_048
 MAX_LINE_IMAGE_BYTES = 3 * 1024 * 1024
 MAX_LINE_IMAGES_PER_WEBHOOK = 2
 MAX_LINE_DOCUMENT_BYTES = 4 * 1024 * 1024
@@ -174,6 +177,35 @@ def parse_line_webhook(
                 document_media_type = media_type
                 document_size_bytes = file_size
                 text = "Review the attached document."
+            elif message_type == "sticker":
+                keywords_value = message.get("keywords", [])
+                if not isinstance(keywords_value, list):
+                    raise InvalidLineWebhook("LINE sticker keywords must be a list.")
+                keywords = cast(list[object], keywords_value)
+                if len(keywords) > MAX_LINE_STICKER_KEYWORDS:
+                    raise InvalidLineWebhook(
+                        "LINE sticker keywords are invalid or exceed 15 entries."
+                    )
+                clean_keywords: list[str] = []
+                total_keyword_chars = 0
+                for keyword in keywords:
+                    if (
+                        not isinstance(keyword, str)
+                        or len(keyword) > MAX_LINE_STICKER_KEYWORD_CHARS
+                    ):
+                        raise InvalidLineWebhook(
+                            "LINE sticker keyword is invalid or exceeds 256 characters."
+                        )
+                    normalized = keyword.strip()
+                    if not normalized:
+                        continue
+                    total_keyword_chars += len(normalized)
+                    if total_keyword_chars > MAX_LINE_STICKER_KEYWORDS_TOTAL_CHARS:
+                        raise InvalidLineWebhook(
+                            "LINE sticker keywords exceed the total text limit."
+                        )
+                    clean_keywords.append(normalized)
+                text = f"[sticker: {', '.join(clean_keywords)}]" if clean_keywords else "[sticker]"
             elif message_type == "location":
                 title = message.get("title", "")
                 address = message.get("address", "")

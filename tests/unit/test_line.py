@@ -112,6 +112,53 @@ def test_line_parser_normalizes_first_party_image_and_ignores_external_images() 
     assert events[0].text == "What is this?"
 
 
+@pytest.mark.parametrize(
+    "keywords,expected",
+    [(["smile", "hello"], "[sticker: smile, hello]"), ([], "[sticker]"), (None, "[sticker]")],
+)
+def test_line_parser_normalizes_optional_sticker_keywords(keywords: object, expected: str) -> None:
+    sticker: dict[str, object] = {
+        "type": "sticker",
+        "id": "line-sticker-1",
+        "packageId": "446",
+        "stickerId": "1988",
+        "stickerResourceType": "STATIC",
+        "text": "ignored user text",
+    }
+    if keywords is not None:
+        sticker["keywords"] = keywords
+    event = {
+        "type": "message",
+        "webhookEventId": "evt-sticker",
+        "source": {"type": "user", "userId": LINE_USER_ID},
+        "message": sticker,
+    }
+    body, signature = _signed({"events": [event]})
+
+    events = parse_line_webhook(secret=CHANNEL_SECRET, signature=signature, body=body)
+
+    assert len(events) == 1
+    assert events[0].text == expected
+    assert "ignored user text" not in events[0].text
+
+
+@pytest.mark.parametrize(
+    "keywords",
+    ["not-a-list", [1], ["x" * 257], ["word"] * 16, ["x" * 256] * 9],
+)
+def test_line_parser_rejects_malformed_or_unbounded_sticker_keywords(keywords: object) -> None:
+    event = {
+        "type": "message",
+        "webhookEventId": "evt-sticker-invalid",
+        "source": {"type": "user", "userId": LINE_USER_ID},
+        "message": {"type": "sticker", "id": "line-sticker-2", "keywords": keywords},
+    }
+    body, signature = _signed({"events": [event]})
+
+    with pytest.raises(InvalidLineWebhook, match="sticker"):
+        parse_line_webhook(secret=CHANNEL_SECRET, signature=signature, body=body)
+
+
 def test_line_parser_uses_default_image_prompt_and_rejects_invalid_image_ids() -> None:
     image_event = {
         "type": "message",

@@ -849,6 +849,34 @@ def test_line_channel_config_and_signed_direct_message_are_allowlisted_and_idemp
         assert accepted_location_response.json()["accepted_events"] == 1
         location_run_id = accepted_location_response.json()["runs"][0]["run_id"]
 
+        sticker_body = json.dumps(
+            {
+                "events": [
+                    {
+                        "type": "message",
+                        "webhookEventId": "line-sticker-accepted",
+                        "source": {"type": "user", "userId": allowed_user},
+                        "message": {
+                            "type": "sticker",
+                            "id": "line-sticker-1",
+                            "packageId": "446",
+                            "stickerId": "1988",
+                            "keywords": ["smile", "hello"],
+                        },
+                    }
+                ]
+            },
+            separators=(",", ":"),
+        ).encode()
+        accepted_sticker_response = client.post(
+            "/webhooks/line",
+            content=sticker_body,
+            headers={"X-Line-Signature": signature(sticker_body)},
+        )
+        assert accepted_sticker_response.status_code == 202
+        assert accepted_sticker_response.json()["accepted_events"] == 1
+        sticker_run_id = accepted_sticker_response.json()["runs"][0]["run_id"]
+
         body = request_body(allowed_user)
         unsigned = client.post("/webhooks/line", content=body)
         bad_signature = client.post(
@@ -904,6 +932,9 @@ def test_line_channel_config_and_signed_direct_message_are_allowlisted_and_idemp
     assert "[location: Xyst Workshop 15 Example Road]" in location_run["objective"]
     assert "40.7128" not in location_run["objective"]
     assert "-74.006" not in location_run["objective"]
+    sticker_run = store.get_run(sticker_run_id)
+    assert sticker_run is not None
+    assert "[sticker: smile, hello]" in sticker_run["objective"]
 
 
 def test_line_image_ingress_is_allowlisted_bounded_and_idempotent(workspace_tmp_path):

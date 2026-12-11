@@ -230,6 +230,7 @@ test('save Telegram token securely, pair an account and clear the credential',as
   const panel=page.getByRole('region',{name:'Messaging channels',exact:true});
   await expect.poll(()=>visibleUnnamedControls(panel)).toEqual([]);
   await expect(panel.getByRole('heading',{level:2})).toBeVisible();
+  await expect(panel.getByRole('heading',{name:'LINE (signed text, location, sticker, and attachment ingress)'})).toBeVisible();
   expect(await visibleTextContrastFailures(page)).toEqual([]);
   await expect(panel.getByText('Discord (private DMs)',{exact:true})).toHaveCount(0);
   await panel.getByRole('button',{name:'Create A2A peer credential'}).click();
