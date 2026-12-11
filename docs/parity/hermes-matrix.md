@@ -1,3 +1,7 @@
+## Pass full acceptance with refreshed Rust lock (2026-12-11)
+
+Exact-head [acceptance=all run 48717476122](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/48717476122) passed all five lanes on `bc74751e8046e151927ab24d309cacd145344622`. Windows: **2,302 passed, 51 skipped in 944.02 seconds**; installer lifecycle and backup/restore; schema-1/schema-35 migration through schema 70 with SQLite integrity `ok`, zero foreign-key violations, and preserved records/artifact bytes; WSL; Docker **21/21**. The unsigned 0.1.1 x64 installer is **80,718,335 bytes**, SHA-256 `5ae64437227265049d3abe86f25454a22fdb67d8f0c897dac2a616f01f0079ab`; all **409 files (105,748,909 bytes)** are retained in [`.acceptance/hosted-full-48717476122/`](../../.acceptance/hosted-full-48717476122/). No live model or physical microphone was used. Overall progress remains approximately **74%**.
+
 ## Refresh locked dependency security evidence (2026-12-10)
 
 The refreshed Python and npm production audits found zero vulnerabilities; Cargo found no vulnerability advisories among 411 locked crates. Its three remaining maintenance/soundness warnings (`chrono`, `proc-macro-error`, `glib`) are absent from the shipped Windows dependency graph. Serde, serde_core and serde_derive were updated from yanked 1.0.229 releases to 1.0.230; the native Windows desktop builds with the new lock, and the package inventory and notice references now match. Full legal review remains open. Overall project progress remains approximately **74%**.
