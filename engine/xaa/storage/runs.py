@@ -24,7 +24,7 @@ from xaa.runtime.states import ALLOWED_TRANSITIONS, RunState
 from xaa.storage.artifact_names import safe_upload_filename
 from xaa.storage.conversation_index import install_cli_session_index, install_index
 
-DATABASE_SCHEMA_VERSION = 74
+DATABASE_SCHEMA_VERSION = 75
 
 _SKILL_SCOPE_MIGRATION_TABLES = (
     "skills",
@@ -842,6 +842,11 @@ class RunStore:
                     evaluation_evidence TEXT NOT NULL,
                     created_at TEXT NOT NULL,
                     PRIMARY KEY(skill_id, version)
+                );
+                CREATE TABLE IF NOT EXISTS procedure_search_roots (
+                    id TEXT PRIMARY KEY,
+                    root_path TEXT NOT NULL UNIQUE,
+                    created_at TEXT NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS skill_python_dependency_locks (
                     skill_id TEXT NOT NULL,
@@ -1764,6 +1769,11 @@ class RunStore:
                     # to override a same-named profile procedure in that workspace.
                     connection.execute("DROP TRIGGER IF EXISTS skills_scope_name_insert")
                     connection.execute("DROP TRIGGER IF EXISTS skills_scope_name_update")
+                if previous_schema_version < 75:
+                    connection.execute(
+                        "CREATE TABLE IF NOT EXISTS procedure_search_roots ("
+                        "id TEXT PRIMARY KEY,root_path TEXT NOT NULL UNIQUE,created_at TEXT NOT NULL)"
+                    )
             connection.execute(f"PRAGMA user_version={DATABASE_SCHEMA_VERSION}")
 
     @contextmanager

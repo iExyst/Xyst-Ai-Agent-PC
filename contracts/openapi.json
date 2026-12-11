@@ -8432,6 +8432,46 @@
         "title": "ProcedurePythonDependencyLock",
         "type": "object"
       },
+      "ProcedureSearchRoot": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "root_path": {
+            "title": "Root Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "root_path",
+          "created_at"
+        ],
+        "title": "ProcedureSearchRoot",
+        "type": "object"
+      },
+      "ProcedureSearchRootRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "root_path": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Root Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "root_path"
+        ],
+        "title": "ProcedureSearchRootRequest",
+        "type": "object"
+      },
       "ProjectValidationEvidence": {
         "properties": {
           "argv": {
@@ -19174,6 +19214,111 @@
           }
         ],
         "summary": "Remove Extension Package"
+      }
+    },
+    "/extensions/skill-roots": {
+      "get": {
+        "operationId": "list_external_skill_roots_extensions_skill_roots_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ProcedureSearchRoot"
+                  },
+                  "title": "Response List External Skill Roots Extensions Skill Roots Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List External Skill Roots"
+      },
+      "post": {
+        "operationId": "add_external_skill_root_extensions_skill_roots_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProcedureSearchRootRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProcedureSearchRoot"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Add External Skill Root"
+      }
+    },
+    "/extensions/skill-roots/{root_id}": {
+      "delete": {
+        "operationId": "remove_external_skill_root_extensions_skill_roots__root_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "root_id",
+            "required": true,
+            "schema": {
+              "title": "Root Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Remove External Skill Root"
       }
     },
     "/health": {

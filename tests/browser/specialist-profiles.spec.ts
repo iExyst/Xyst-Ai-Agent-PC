@@ -23,6 +23,9 @@ test('configure persistent specialist model routes from discovered local models'
   const roleMemories: Record<string,{id:string;content:string}[]> = Object.fromEntries(roles.map(role => [role, []]));
   const errors: string[] = [];
   const integrationModuleRequests: string[] = [];
+  const externalRootPath = 'C:\\external-skills';
+  let externalRoots = [{id:'external-root-1',root_path:externalRootPath,created_at:'2026-11-05T00:00:00Z'}];
+  const discoveredRoots: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('request', request => {
     if (/SpecialistProfilesPanel|ChannelsPanel|SearchProviderPanel|MCPPanel|AgentPluginsPanel|ExecutionSetup/.test(request.url())) integrationModuleRequests.push(request.url());
@@ -44,6 +47,9 @@ test('configure persistent specialist model routes from discovered local models'
     if (path === '/providers/lm-studio/config') return route.fulfill({json:{endpoint:'http://127.0.0.1:1234',selected_model:'parent/model'},headers});
     if (path === '/providers/lm-studio/credential' || path === '/providers/brave-search/credential') return route.fulfill({json:{configured:false},headers});
     if (path === '/specialists/profiles' && request.method() === 'GET') return route.fulfill({json:profiles,headers});
+    if (path === '/extensions/skill-roots' && request.method() === 'GET') return route.fulfill({json:externalRoots,headers});
+    if (path === '/extensions/skill-roots/external-root-1' && request.method() === 'DELETE') {externalRoots=[];return route.fulfill({status:204,headers});}
+    if (path === '/extensions/packages/discover' && request.method() === 'POST') {const body=request.postDataJSON() as {root:string};discoveredRoots.push(body.root);return route.fulfill({json:{root:body.root,packages:[],diagnostics:[]},headers});}
     if (path === '/specialists/procedures') return route.fulfill({json:[{id:'procedure-profile',name:'Evidence procedure',scope_path:null,version:2,linked_resource_count:0,required_tools:[],required_permissions:[],python_environments:[],npm_environments:[]},{id:'procedure-1',name:'Evidence procedure',scope_path:'C:\\fixture',version:3,linked_resource_count:2,required_tools:[{name:'workspace.search',version:'1'}],required_permissions:['workspace.read'],python_environments:[{environment_digest:'a'.repeat(64),distribution:'Ubuntu-24.04',installed_bytes:1234}],npm_environments:[]}],headers});
     const memoryMatch = path.match(/^\/specialists\/profiles\/([^/]+)\/memory(?:\/([^/]+))?$/);
     if (memoryMatch) {
@@ -141,6 +147,15 @@ test('configure persistent specialist model routes from discovered local models'
   await page.locator('summary').filter({hasText:'Command sandbox setup'}).click();
   await expect.poll(() => integrationModuleRequests.some(url => url.includes('ExecutionSetup'))).toBe(true);
   await expect(page.getByRole('button',{name:'Find installed distributions'})).toBeVisible();
+  await page.locator('summary').filter({hasText:'Agent plugin discovery'}).click();
+  const plugins = page.getByRole('region',{name:'Agent plugin package discovery'});
+  await expect(plugins.getByText(externalRootPath)).toBeVisible();
+  await plugins.getByRole('button',{name:'Discover this root'}).click();
+  await expect(plugins.getByText(`Scanned ${externalRootPath}. 0 package(s) found.`)).toBeVisible();
+  expect(discoveredRoots).toEqual([externalRootPath]);
+  await plugins.getByRole('button',{name:'Forget root'}).click();
+  await expect(plugins.getByText(externalRootPath,{exact:true})).toHaveCount(0);
+  await expect(plugins.getByText(`Forgot ${externalRootPath}. Imported procedure versions were kept.`)).toBeVisible();
   expect(errors).toEqual([]);
   expect(procedureSaves).toEqual([{role:'researcher',skill_id:'procedure-1'},{role:'researcher',skill_id:'procedure-1'}]);
 });

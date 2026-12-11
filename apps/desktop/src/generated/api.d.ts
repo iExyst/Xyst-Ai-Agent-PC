@@ -1709,6 +1709,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/extensions/skill-roots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List External Skill Roots */
+        get: operations["list_external_skill_roots_extensions_skill_roots_get"];
+        put?: never;
+        /** Add External Skill Root */
+        post: operations["add_external_skill_root_extensions_skill_roots_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/extensions/skill-roots/{root_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove External Skill Root */
+        delete: operations["remove_external_skill_root_extensions_skill_roots__root_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -6914,6 +6949,20 @@ export interface components {
             target: components["schemas"]["PythonDependencyTarget"];
             /** Wheels */
             wheels: components["schemas"]["LockedPythonWheel"][];
+        };
+        /** ProcedureSearchRoot */
+        ProcedureSearchRoot: {
+            /** Created At */
+            created_at: string;
+            /** Id */
+            id: string;
+            /** Root Path */
+            root_path: string;
+        };
+        /** ProcedureSearchRootRequest */
+        ProcedureSearchRootRequest: {
+            /** Root Path */
+            root_path: string;
         };
         /** ProjectValidationEvidence */
         ProjectValidationEvidence: {
@@ -12291,6 +12340,88 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["PluginRemovalResult"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_external_skill_roots_extensions_skill_roots_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProcedureSearchRoot"][];
+                };
+            };
+        };
+    };
+    add_external_skill_root_extensions_skill_roots_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProcedureSearchRootRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProcedureSearchRoot"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_external_skill_root_extensions_skill_roots__root_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                root_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

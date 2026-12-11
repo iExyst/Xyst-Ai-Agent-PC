@@ -63,6 +63,7 @@ export type PluginDiscovery = components['schemas']['PluginDiscovery'];
 export type PluginInstallResult = components['schemas']['PluginInstallResult'];
 export type PluginRemovalResult = components['schemas']['PluginRemovalResult'];
 export type PluginDataListing = components['schemas']['PluginDataListing'];
+export type ProcedureSearchRoot = components['schemas']['ProcedureSearchRoot'];
 export type PluginDataRemovalResult = components['schemas']['PluginDataRemovalResult'];
 export type SpecialistProfile = components['schemas']['SpecialistProfileResponse'];
 export type SpecialistProcedure = components['schemas']['SpecialistProcedureChoice'];
@@ -292,6 +293,9 @@ export class EngineClient {
   clearMCPSecret(serverId:string,name:string):Promise<void>{return this.#request(`/mcp/servers/${encodeURIComponent(serverId)}/secrets/${encodeURIComponent(name)}`,{method:'DELETE'});}
   clearMCPOAuth(serverId:string):Promise<void>{return this.#request(`/mcp/servers/${encodeURIComponent(serverId)}/oauth`,{method:'DELETE'});}
   discoverAgentPlugins(root:string):Promise<PluginDiscovery>{return this.#request('/extensions/packages/discover',{method:'POST',body:JSON.stringify({root})});}
+  listExternalSkillRoots():Promise<ProcedureSearchRoot[]>{return this.#request('/extensions/skill-roots');}
+  addExternalSkillRoot(root_path:string):Promise<ProcedureSearchRoot>{return this.#request('/extensions/skill-roots',{method:'POST',body:JSON.stringify({root_path})});}
+  removeExternalSkillRoot(rootId:string):Promise<void>{return this.#request(`/extensions/skill-roots/${encodeURIComponent(rootId)}`,{method:'DELETE'});}
   listInstalledAgentPlugins():Promise<PluginDiscovery>{return this.#request('/extensions/packages/installed',{method:'GET'});}
   installAgentPluginArchive(archive_path:string):Promise<PluginInstallResult>{return this.#request('/extensions/packages/install',{method:'POST',body:JSON.stringify({archive_path})});}
   removeInstalledAgentPlugin(package_name:string):Promise<PluginRemovalResult>{return this.#request('/extensions/packages/remove',{method:'POST',body:JSON.stringify({package_name})});}

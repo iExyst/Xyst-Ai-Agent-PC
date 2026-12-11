@@ -257,6 +257,11 @@ from xaa.storage.openai_files import (
     OpenAIFileLimitError,
     OpenAIFileStore,
 )
+from xaa.storage.procedure_search_roots import (
+    ProcedureSearchRoot,
+    ProcedureSearchRootConflict,
+    ProcedureSearchRootStore,
+)
 from xaa.storage.runs import InvalidTransition, LeaseLost, RunStore, utc_now
 from xaa.storage.schedules import (
     ScheduleStore,
@@ -1545,6 +1550,11 @@ class PluginDiscoveryRequest(BaseModel):
     root: str = Field(min_length=1, max_length=2048)
 
 
+class ProcedureSearchRootRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    root_path: str = Field(min_length=1, max_length=2048)
+
+
 class PluginInstallRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     archive_path: str = Field(min_length=1, max_length=4096)
@@ -2418,6 +2428,7 @@ def create_app(
     mcp_manager = MCPManager(run_store, credential_store)
     memory_store = MemoryStore(run_store)
     skill_store = SkillStore(run_store)
+    procedure_search_roots = ProcedureSearchRootStore(run_store)
 
     def persist_hermes_session_turn(run_id: str) -> None:
         record = run_store.get_run(run_id)
@@ -2660,6 +2671,27 @@ def create_app(
             return discover_agent_plugins(payload.root)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.get("/extensions/skill-roots", response_model=list[ProcedureSearchRoot])
+    def list_external_skill_roots(_: None = Depends(authenticate)) -> list[ProcedureSearchRoot]:
+        return procedure_search_roots.list()
+
+    @app.post("/extensions/skill-roots", status_code=201, response_model=ProcedureSearchRoot)
+    def add_external_skill_root(
+        payload: ProcedureSearchRootRequest, _: None = Depends(authenticate)
+    ) -> ProcedureSearchRoot:
+        try:
+            return procedure_search_roots.add(payload.root_path)
+        except ProcedureSearchRootConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.delete("/extensions/skill-roots/{root_id}", status_code=204)
+    def remove_external_skill_root(root_id: str, _: None = Depends(authenticate)) -> Response:
+        if not procedure_search_roots.remove(root_id):
+            raise HTTPException(status_code=404, detail="External skill root not found.")
+        return Response(status_code=204)
 
     @app.get("/extensions/packages/installed", response_model=PluginDiscovery)
     def discover_installed_extension_packages(

@@ -2568,7 +2568,7 @@ def test_schema_seventy_three_migration_allows_project_profile_name_override(wor
 
     upgraded = RunStore(database)
     with upgraded.connection() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 74
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 75
         assert (
             connection.execute(
                 "SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' "

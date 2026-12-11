@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
 import { EngineRequestError } from './api/client.ts';
-import type { EngineClient, PluginDiscovery } from './api/client.ts';
+import type { EngineClient, PluginDiscovery, ProcedureSearchRoot } from './api/client.ts';
 
 function declaredRequirementsSummary(value: Record<string, unknown> | undefined): string {
   if (!value) return 'No supported dependency metadata found.';
@@ -113,14 +113,48 @@ export function AgentPluginsPanel({client,onImported}:{client:EngineClient;onImp
   const [managedRoot,setManagedRoot]=useState('');
   const [dataRoot,setDataRoot]=useState('');
   const [dataPackages,setDataPackages]=useState<string[]>([]);
+  const [externalRoots,setExternalRoots]=useState<ProcedureSearchRoot[]>([]);
   const [result,setResult]=useState<PluginDiscovery>();
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
   const [notice,setNotice]=useState('');
+  useEffect(()=>{void client.listExternalSkillRoots().then(setExternalRoots).catch(failure=>setError(failure instanceof Error?failure.message:String(failure)));},[client]);
   async function discover() {
     setBusy(true);setError('');
     try {setResult(await client.discoverAgentPlugins(root.trim()));}
     catch (failure) {setError(failure instanceof Error?failure.message:String(failure));}
+    finally {setBusy(false);}
+  }
+  async function discoverRoot(path:string) {
+    setBusy(true);setError('');setNotice('');
+    try {setRoot(path);setManagedRoot('');setResult(await client.discoverAgentPlugins(path));}
+    catch (failure) {setError(failure instanceof Error?failure.message:String(failure));}
+    finally {setBusy(false);}
+  }
+  async function addExternalRoots() {
+    setBusy(true);setError('');setNotice('');
+    try {
+      const selected=await open({directory:true,multiple:true,title:'Add external procedure roots'});
+      if(!selected)return;
+      const paths=typeof selected==='string'?[selected]:selected;
+      if(paths.length===0)return;
+      const added:ProcedureSearchRoot[]=[];
+      for(const path of paths){
+        const item=await client.addExternalSkillRoot(path);
+        added.push(item);
+        setExternalRoots(current=>Array.from(new Map([...current,item].map(saved=>[saved.id,saved])).values()));
+      }
+      setNotice(`${added.length} external root${added.length===1?' was':'s were'} saved. Roots are scanned only when you choose Discover; imported procedures remain inactive until reviewed and activated.`);
+    } catch (failure) {setError(failure instanceof Error?failure.message:String(failure));}
+    finally {setBusy(false);}
+  }
+  async function forgetExternalRoot(root:ProcedureSearchRoot) {
+    setBusy(true);setError('');setNotice('');
+    try {
+      await client.removeExternalSkillRoot(root.id);
+      setExternalRoots(current=>current.filter(item=>item.id!==root.id));
+      setNotice(`Forgot ${root.root_path}. Imported procedure versions were kept.`);
+    } catch (failure) {setError(failure instanceof Error?failure.message:String(failure));}
     finally {setBusy(false);}
   }
   async function discoverInstalled() {
@@ -195,6 +229,7 @@ export function AgentPluginsPanel({client,onImported}:{client:EngineClient;onImp
   return <section aria-label="Agent plugin package discovery">
     <h2>Agent plugin packages</h2>
     <p>Discovery does not run commands, connect servers, or register tools. Importing a skill reads its bounded text into an inactive candidate for review.</p>
+    <section aria-label="Saved external procedure roots"><h3>External procedure roots</h3><p>Saved roots are scanned only when selected. Discovery does not execute files; imported procedures remain candidates until reviewed and activated.</p><button disabled={busy} onClick={()=>void addExternalRoots()}>Add external roots</button>{externalRoots.length===0?<p>No external roots saved.</p>:<ul>{externalRoots.map(item=><li key={item.id}><code>{item.root_path}</code> <button disabled={busy} onClick={()=>void discoverRoot(item.root_path)}>Discover this root</button> <button disabled={busy} onClick={()=>void forgetExternalRoot(item)}>Forget root</button></li>)}</ul>}</section>
     <button disabled={busy} onClick={()=>void installArchive()}>{busy?'Installing…':'Install plugin ZIP'}</button>
     <button disabled={busy} onClick={()=>void discoverInstalled()}>Show installed packages</button>
     <button disabled={busy} onClick={()=>void discoverPackageData()}>Show retained package data</button>
