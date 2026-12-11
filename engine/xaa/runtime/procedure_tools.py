@@ -151,11 +151,15 @@ def _external_procedure_aliases(
     skill = PurePosixPath(skill_path)
     if package.is_absolute() or skill.is_absolute() or ".." in package.parts or ".." in skill.parts:
         return [{"name": declared_name[:512], "resolution": "unique"}]
-    skill_directory = skill.parent
-    relative_directory = package / skill_directory
-    if relative_directory == PurePosixPath("."):
-        relative_directory = PurePosixPath()
-    possible = [declared_name, skill_directory.name, relative_directory.as_posix()]
+    if skill.name.casefold().endswith(".md") and skill.name.casefold() != "skill.md":
+        relative_stem = package / skill.with_suffix("")
+        possible = [declared_name, relative_stem.as_posix()]
+    else:
+        skill_directory = skill.parent
+        relative_directory = package / skill_directory
+        if relative_directory == PurePosixPath("."):
+            relative_directory = PurePosixPath()
+        possible = [declared_name, skill_directory.name, relative_directory.as_posix()]
     aliases: list[dict[str, str]] = []
     seen: set[str] = set()
     for raw_alias in possible:

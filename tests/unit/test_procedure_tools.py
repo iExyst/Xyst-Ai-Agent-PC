@@ -356,6 +356,61 @@ def test_procedure_catalog_ranks_only_identical_hermes_copies_within_one_root():
     assert "hermes-copy-001" not in json.dumps(result)
 
 
+def test_procedure_catalog_prefers_identical_skill_md_over_legacy_flat_markdown():
+    def skill(name: str, path: str) -> dict[str, object]:
+        return {
+            "name": name,
+            "path": path,
+            "description": "untrusted",
+            "category": "",
+            "allowed_tools": [],
+            "declared_requirements": {},
+            "_identical_copy_group": "hermes-copy-001",
+        }
+
+    scan = ProcedureSearchRootScan(
+        root_id="one-root",
+        root_path="C:/private/root",
+        scanned_at="2026-12-11T00:00:00Z",
+        catalog={
+            "packages": [
+                {
+                    "name": "legacy-flat-package",
+                    "package_path": "legacy",
+                    "source_format": "hermes_skill",
+                    "skills": [skill("shared", "shared.md")],
+                },
+                {
+                    "name": "directory-package",
+                    "package_path": "shared",
+                    "source_format": "hermes_skill",
+                    "skills": [skill("shared", "SKILL.md")],
+                },
+            ]
+        },
+        catalog_sha256="0" * 64,
+    )
+
+    result = external_procedure_catalog_page(
+        [scan],
+        limit=20,
+        offset=0,
+        category=None,
+        available_tools=set(),
+        toolsets=set(),
+        current_platform="windows",
+    )
+    entries = {
+        (item["package_path"], item["skill_path"]): item for item in result["external_procedures"]
+    }
+
+    assert entries[("shared", "SKILL.md")]["resolution"] == "unique"
+    assert entries[("legacy", "shared.md")]["resolution"] == "shadowed"
+    assert {
+        alias["name"]: alias["resolution"] for alias in entries[("legacy", "shared.md")]["aliases"]
+    } == {"shared": "shadowed", "legacy/shared": "unique"}
+
+
 def test_procedure_catalog_keeps_same_depth_identical_copies_ambiguous():
     def skill(path: str) -> dict[str, str]:
         return {

@@ -610,8 +610,8 @@ def _assess_requirement_readiness(
 
 
 def _parse_skill_frontmatter(
-    raw: bytes, directory_name: str
-) -> tuple[str, list[str], str | None, dict[str, Any], str | None]:
+    raw: bytes, directory_name: str, *, legacy_flat: bool = False
+) -> tuple[str, str, list[str], str | None, dict[str, Any], str | None]:
     """Parse and validate the bounded Agent Skills frontmatter prefix."""
     prefix = raw[:16_384].decode("utf-8-sig")
     if (
@@ -619,6 +619,8 @@ def _parse_skill_frontmatter(
         or not prefix.startswith("\n", 3)
         and not prefix.startswith("\r\n", 3)
     ):
+        if legacy_flat:
+            return directory_name, "", [], None, {}, None
         raise ValueError("SKILL.md must begin with YAML frontmatter")
     closing = re.search(r"\n---[ \t]*\r?\n", prefix[3:])
     if closing is None:
@@ -637,16 +639,28 @@ def _parse_skill_frontmatter(
     if not isinstance(metadata, dict):
         raise TypeError("SKILL.md frontmatter must be an object")
     values = cast(dict[str, Any], metadata)
-    name = values.get("name")
+    name = values.get("name", directory_name) if legacy_flat else values.get("name")
     description = values.get("description")
-    if (
+    if legacy_flat:
+        if (
+            not isinstance(name, str)
+            or not name.strip()
+            or len(name) > 80
+            or any(character in name for character in "\\/:\x00")
+        ):
+            raise ValueError("legacy Markdown skill name is invalid")
+        if description is None:
+            description = ""
+        elif not isinstance(description, str) or len(description) > 1024:
+            raise ValueError("legacy Markdown skill description exceeds 1024 characters")
+    elif (
         not isinstance(name, str)
         or name != directory_name
         or len(name) > 64
         or not _SKILL_NAME.fullmatch(name)
     ):
         raise ValueError("frontmatter name must match its directory and Agent Skills constraints")
-    if not isinstance(description, str) or not 1 <= len(description) <= 1024:
+    if not isinstance(description, str) or (not legacy_flat and not 1 <= len(description) <= 1024):
         raise ValueError("frontmatter description must be 1 to 1024 characters")
     version = values.get("version")
     if isinstance(version, (int, float)) and not isinstance(version, bool):
@@ -688,9 +702,23 @@ def _parse_skill_frontmatter(
     if category is not None and not _CATEGORY.fullmatch(category):
         raise ValueError("frontmatter metadata.category must be a lowercase slug")
     raw_tools = values.get("allowed-tools", "")
-    if not isinstance(raw_tools, str):
+    if isinstance(raw_tools, str):
+        allowed_tools = raw_tools.split()
+    elif legacy_flat and isinstance(raw_tools, list):
+        raw_tool_items = cast(list[object], raw_tools)
+        if not all(isinstance(item, str) for item in raw_tool_items):
+            raise TypeError("frontmatter allowed-tools must contain only strings")
+        allowed_tools = [cast(str, item) for item in raw_tool_items]
+    else:
         raise TypeError("frontmatter allowed-tools must be a string")
-    return description, raw_tools.split(), category, _declared_requirements(values), version
+    return (
+        name,
+        description,
+        allowed_tools,
+        category,
+        _declared_requirements(values),
+        version,
+    )
 
 
 def _update_skill_frontmatter(
@@ -748,6 +776,8 @@ def _skill_summary(
     skill_file: Path,
     command_cache: dict[str, bool],
     dependency_cache: dict[str, str | None],
+    *,
+    legacy_flat: bool = False,
 ) -> tuple[PluginSkill, str | None]:
     resolved = skill_file.resolve(strict=True)
     if not _inside(resolved, package_root) or not resolved.is_file():
@@ -756,12 +786,16 @@ def _skill_summary(
         raise ValueError("skill file exceeds size limit")
     with resolved.open("rb") as source:
         prefix = source.read(16_384)
-    description, allowed_tools, category, declared_requirements, version = _parse_skill_frontmatter(
-        prefix, directory.name
+    name, description, allowed_tools, category, declared_requirements, version = (
+        _parse_skill_frontmatter(
+            prefix,
+            skill_file.stem if legacy_flat else directory.name,
+            legacy_flat=legacy_flat,
+        )
     )
     return (
         PluginSkill(
-            name=directory.name,
+            name=name,
             path=skill_file.relative_to(package_root).as_posix(),
             description=description,
             category=category,
@@ -1182,14 +1216,18 @@ def _package(
     return summary, skill_diagnostics + server_diagnostics
 
 
-def _discover_package_directories(root: Path) -> tuple[list[Path], list[PluginDiagnostic]]:
-    """Find bounded plugin and Hermes skill directories without following directory links."""
+def _discover_package_directories(
+    root: Path,
+) -> tuple[list[Path], list[tuple[Path, list[Path]]], list[PluginDiagnostic]]:
+    """Find bounded packages and legacy Markdown files without following links."""
     candidates: list[Path] = []
+    flat_markdown: list[tuple[Path, list[Path]]] = []
     diagnostics: list[PluginDiagnostic] = []
-    stack: list[tuple[Path, int]] = [(root, 0)]
+    stack: list[tuple[Path, int, bool]] = [(root, 0, False)]
     visited = 0
+    discovered = 0
     while stack:
-        directory, depth = stack.pop()
+        directory, depth, inside_skill = stack.pop()
         visited += 1
         if visited > MAX_DISCOVERY_DIRECTORIES:
             diagnostics.append(
@@ -1221,7 +1259,8 @@ def _discover_package_directories(root: Path) -> tuple[list[Path], list[PluginDi
         )
         if has_plugin or has_skill:
             candidates.append(directory)
-            if len(candidates) > MAX_PACKAGES:
+            discovered += 1
+            if discovered > MAX_PACKAGES:
                 candidates.pop()
                 diagnostics.append(
                     PluginDiagnostic(
@@ -1235,6 +1274,33 @@ def _discover_package_directories(root: Path) -> tuple[list[Path], list[PluginDi
             if has_plugin:
                 continue
 
+        if not has_plugin and not has_skill and not inside_skill:
+            markdown_files = [
+                Path(entry.path)
+                for entry in entries
+                if entry.name.casefold().endswith(".md")
+                and not entry.name.startswith(".")
+                and entry.is_file(follow_symlinks=False)
+            ]
+            if markdown_files:
+                discovered += 1
+                if discovered > MAX_PACKAGES:
+                    diagnostics.append(
+                        PluginDiagnostic(
+                            path=directory.relative_to(root).as_posix() or ".",
+                            message=f"discovery reached its package limit ({MAX_PACKAGES})",
+                        )
+                    )
+                    break
+                flat_markdown.append((directory, markdown_files[:MAX_SKILLS]))
+                if len(markdown_files) > MAX_SKILLS:
+                    diagnostics.append(
+                        PluginDiagnostic(
+                            path=directory.relative_to(root).as_posix() or ".",
+                            message=f"legacy Markdown skill list capped at {MAX_SKILLS} files",
+                        )
+                    )
+
         if depth >= MAX_DISCOVERY_DEPTH:
             if any(entry.is_dir(follow_symlinks=False) for entry in entries):
                 diagnostics.append(
@@ -1245,7 +1311,7 @@ def _discover_package_directories(root: Path) -> tuple[list[Path], list[PluginDi
                 )
             continue
 
-        descend: list[Path] = []
+        descend: list[tuple[Path, bool]] = []
         for entry in entries:
             if (
                 entry.name.startswith(".")
@@ -1274,7 +1340,7 @@ def _discover_package_directories(root: Path) -> tuple[list[Path], list[PluginDi
                     continue
                 if not entry.is_dir(follow_symlinks=False):
                     continue
-                descend.append(Path(entry.path))
+                descend.append((Path(entry.path), inside_skill or has_skill))
             except OSError as exc:
                 diagnostics.append(
                     PluginDiagnostic(
@@ -1282,8 +1348,56 @@ def _discover_package_directories(root: Path) -> tuple[list[Path], list[PluginDi
                         message=f"directory entry could not be inspected: {str(exc)[:220]}",
                     )
                 )
-        stack.extend((child, depth + 1) for child in reversed(descend))
-    return candidates, diagnostics
+        stack.extend(
+            (child, depth + 1, child_inside_skill)
+            for child, child_inside_skill in reversed(descend)
+        )
+    return candidates, flat_markdown, diagnostics
+
+
+def _legacy_flat_package_name(directory: Path, root: Path) -> str:
+    """Stable opaque package identity for a directory grouping flat Markdown files."""
+    relative = directory.relative_to(root).as_posix()
+    digest = hashlib.sha256(relative.encode("utf-8")).hexdigest()[:20]
+    return f"legacy-flat-{digest}"
+
+
+def _legacy_flat_package(
+    directory: Path,
+    root: Path,
+    files: list[Path],
+    command_cache: dict[str, bool],
+    dependency_cache: dict[str, str | None],
+) -> tuple[PluginSummary, list[tuple[str, str]]]:
+    package_root = directory.resolve(strict=True)
+    if not _inside(package_root, root) or not package_root.is_dir():
+        raise ValueError("legacy Markdown directory escapes selected root")
+    skills: list[PluginSkill] = []
+    diagnostics: list[tuple[str, str]] = []
+    for skill_file in files:
+        try:
+            summary, _ = _skill_summary(
+                package_root,
+                package_root,
+                skill_file,
+                command_cache,
+                dependency_cache,
+                legacy_flat=True,
+            )
+            skills.append(summary)
+        except (OSError, RuntimeError, TypeError, ValueError) as exc:
+            diagnostics.append((skill_file.name, str(exc)[:220]))
+    return (
+        PluginSummary(
+            name=_legacy_flat_package_name(directory, root),
+            version=None,
+            description="Legacy flat Markdown skills",
+            path=str(package_root),
+            skills=skills,
+            servers=[],
+        ),
+        diagnostics,
+    )
 
 
 def discover_agent_plugins(directory: str) -> PluginDiscovery:
@@ -1295,7 +1409,7 @@ def discover_agent_plugins(directory: str) -> PluginDiscovery:
         raise ValueError("selected package directory does not exist") from exc
     if not root.is_dir():
         raise ValueError("selected package root is not a directory")
-    candidates, diagnostics = _discover_package_directories(root)
+    candidates, flat_markdown, diagnostics = _discover_package_directories(root)
     packages: list[PluginSummary] = []
     command_cache: dict[str, bool] = {}
     dependency_cache: dict[str, str | None] = {}
@@ -1350,6 +1464,23 @@ def discover_agent_plugins(directory: str) -> PluginDiscovery:
                 )
         except (OSError, RuntimeError, ValueError) as exc:
             diagnostics.append(PluginDiagnostic(path=candidate.name[:256], message=str(exc)[:300]))
+    for flat_directory, files in flat_markdown:
+        try:
+            flat_package, flat_diagnostics = _legacy_flat_package(
+                flat_directory, root, files, command_cache, dependency_cache
+            )
+            packages.append(flat_package)
+            relative_directory = flat_directory.relative_to(root)
+            for filename, message in flat_diagnostics:
+                relative_path = (relative_directory / filename).as_posix()
+                diagnostics.append(PluginDiagnostic(path=relative_path[:512], message=message))
+        except (OSError, RuntimeError, ValueError) as exc:
+            diagnostics.append(
+                PluginDiagnostic(
+                    path=flat_directory.relative_to(root).as_posix() or ".",
+                    message=f"legacy Markdown skills could not be read: {str(exc)[:240]}",
+                )
+            )
     names: dict[str, list[PluginSummary]] = {}
     for package in packages:
         names.setdefault(package.name.casefold(), []).append(package)
@@ -1657,13 +1788,18 @@ def read_plugin_skill(directory: str, package_name: str, skill_name: str) -> Plu
         raise ValueError("skill file must be UTF-8 text") from exc
     if "\x00" in content:
         raise ValueError("skill file cannot contain NUL characters")
-    description, allowed_tools, category, declared_requirements, _ = _parse_skill_frontmatter(
-        raw, skill.name
+    legacy_flat = (
+        skill.path.casefold().endswith(".md") and Path(skill.path).name.casefold() != "skill.md"
+    )
+    _, description, allowed_tools, category, declared_requirements, _ = _parse_skill_frontmatter(
+        raw,
+        Path(skill.path).stem if legacy_flat else skill.name,
+        legacy_flat=legacy_flat,
     )
     asset_rows: list[dict[str, str]] = []
     seen_paths: set[str] = set()
     total_bytes = 0
-    links = _markdown_links(content)
+    links = [] if legacy_flat else _markdown_links(content)
     for link in links:
         parsed_link = urlsplit(link)
         if (
@@ -1805,7 +1941,7 @@ def export_procedure_package(
         allowed_tools = [tool["name"] for tool in required_tools]
     markdown = content
     try:
-        prior_description, _, prior_category, _, _ = _parse_skill_frontmatter(
+        _, prior_description, _, prior_category, _, _ = _parse_skill_frontmatter(
             content.encode("utf-8"), skill_name
         )
         if prior_description != description or prior_category != category:

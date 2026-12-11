@@ -36,7 +36,9 @@ from xaa.runtime.execution_readiness import (
     SkillDependencyStatus,
     SkillNodeRuntimeReadinessResult,
 )
+from xaa.runtime.procedure_tools import external_procedure_catalog_page
 from xaa.storage.mcp import MCPRegistry, MCPServerSpec
+from xaa.storage.procedure_search_roots import ProcedureSearchRootScan
 from xaa.storage.runs import RunStore
 
 TOKEN = "a-test-token-that-is-long-enough-to-pass-validation"
@@ -394,6 +396,129 @@ def test_external_skill_discovery_walks_nested_directories_and_prunes_support_or
         )
     assert created.status_code == 201
     assert created.json()["lifecycle_state"] == "candidate"
+
+
+def test_legacy_flat_markdown_discovery_imports_inactive_without_reading_links(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "external"
+    legacy_directory = root / "legacy"
+    legacy_directory.mkdir(parents=True)
+    skill_path = legacy_directory / "summarize.md"
+    skill_path.write_text(
+        "---\nname: summarize\ndescription: Summarize selected material.\n"
+        "allowed-tools: read_file\nmetadata:\n  category: writing\n---\n"
+        "Use the linked source only when the owner provides it. [Source](../outside.md)\n",
+        encoding="utf-8",
+    )
+    (legacy_directory / "plain.md").write_text(
+        "Legacy content without frontmatter.", encoding="utf-8"
+    )
+    hidden_directory = root / ".private"
+    hidden_directory.mkdir()
+    (hidden_directory / "hidden.md").write_text("Do not discover.", encoding="utf-8")
+    owned_directory = root / "owned"
+    owned_directory.mkdir()
+    (owned_directory / "SKILL.md").write_text(
+        "---\nname: owned\ndescription: Directory skill.\n---\n", encoding="utf-8"
+    )
+    (owned_directory / "readme.md").write_text("Owned by the directory skill.", encoding="utf-8")
+    try:
+        (legacy_directory / "linked.md").symlink_to(skill_path)
+    except OSError:
+        pass
+
+    discovery = discover_agent_plugins(str(root))
+
+    package = next(
+        item for item in discovery.packages if item.description == "Legacy flat Markdown skills"
+    )
+    assert package.name.startswith("legacy-flat-")
+    assert {skill.name for skill in package.skills} == {"summarize", "plain"}
+    assert len(discovery.packages) == 2
+    summarized = next(skill for skill in package.skills if skill.name == "summarize")
+    assert summarized.path == "summarize.md"
+    assert summarized.category == "writing"
+    plain = next(skill for skill in package.skills if skill.name == "plain")
+    assert plain.description == ""
+
+    imported = read_plugin_skill(str(root), package.name, "summarize")
+    assert imported.source_format == "hermes_skill"
+    assert imported.skill_name == "summarize"
+    assert imported.description == "Summarize selected material."
+    assert imported.allowed_tools == ["read_file"]
+    assert imported.assets == []
+    assert "../outside.md" in imported.content
+    assert imported.manifest_sha256 == imported.content_sha256
+    assert imported.content_sha256 == hashlib.sha256(skill_path.read_bytes()).hexdigest()
+
+    app = create_app(
+        FakeProvider(), SecretStr(TOKEN), store=RunStore(tmp_path / "legacy-flat-import.sqlite3")
+    )
+    with TestClient(app) as client:
+        created = client.post(
+            "/extensions/packages/import-skill",
+            headers={"Authorization": f"Bearer {TOKEN}"},
+            json={
+                "root": str(root),
+                "package_name": package.name,
+                "skill_name": "summarize",
+            },
+        )
+    assert created.status_code == 201
+    assert created.json()["lifecycle_state"] == "candidate"
+
+
+def test_legacy_flat_markdown_scan_catalog_keeps_hash_private_and_ranks_skill_md(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "external"
+    flat_directory = root / "legacy"
+    directory_skill = root / "shared"
+    flat_directory.mkdir(parents=True)
+    directory_skill.mkdir()
+    content = (
+        "---\nname: shared\ndescription: Identical procedure copy.\n---\n"
+        "Follow the reviewed instructions.\n"
+    )
+    (flat_directory / "shared.md").write_text(content, encoding="utf-8")
+    (directory_skill / "SKILL.md").write_text(content, encoding="utf-8")
+
+    discovery = discover_agent_plugins(str(root))
+    snapshot = api_module._procedure_search_catalog_snapshot(str(root), discovery)
+    skills = [skill for package in snapshot["packages"] for skill in package["skills"]]
+
+    assert len(skills) == 2
+    assert len({skill["_identical_copy_group"] for skill in skills}) == 1
+    assert all("_scan_content_sha256" not in skill for skill in skills)
+    scan = ProcedureSearchRootScan(
+        root_id="flat-root",
+        root_path=str(root),
+        scanned_at="2026-12-11T00:00:00Z",
+        catalog=snapshot,
+        catalog_sha256="0" * 64,
+    )
+    page = external_procedure_catalog_page(
+        [scan],
+        limit=20,
+        offset=0,
+        category=None,
+        available_tools=set(),
+        toolsets=set(),
+        current_platform="windows",
+    )
+    entries = {
+        (item["package_path"], item["skill_path"]): item for item in page["external_procedures"]
+    }
+
+    assert entries[("shared", "SKILL.md")]["resolution"] == "unique"
+    assert entries[("legacy", "shared.md")]["resolution"] == "shadowed"
+    assert {
+        alias["name"]: alias["resolution"] for alias in entries[("legacy", "shared.md")]["aliases"]
+    } == {"shared": "shadowed", "legacy/shared": "unique"}
+    assert "C:/private" not in json.dumps(page)
+    assert "Identical procedure copy." in json.dumps(page)
+    assert content not in json.dumps(page)
 
 
 def test_nested_external_discovery_reports_symlink_directories_without_following_them(
