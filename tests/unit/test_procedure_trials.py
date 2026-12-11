@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import json
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -150,6 +151,119 @@ async def test_procedure_view_returns_only_selected_integrity_checked_version(wo
         ).fetchone()
     assert result is not None
     assert json.loads(result["result"])["skill_id"] == skill["id"]
+    assert json.loads(result["result"])["preprocessed"] is False
+
+
+async def test_procedure_view_preprocessing_is_explicit_bounded_and_never_runs_shell(
+    workspace_tmp_path,
+):
+    marker = workspace_tmp_path / "preprocessor-shell-ran.txt"
+    body = (
+        "Run ${XAA_RUN_ID} for ${XAA_PROCEDURE_ID} version ${XAA_PROCEDURE_VERSION}.\n"
+        "Unknown: ${HERMES_SESSION_ID} ${HERMES_SKILL_DIR}.\n"
+        f"!`python -c \"from pathlib import Path; Path(r'{marker}').write_text('bad')\"`"
+    )
+    store = RunStore(workspace_tmp_path / "procedure-view-preprocess.sqlite3")
+    skill = SkillStore(store).create(draft(body))
+    run = queue(store, workspace_tmp_path, skill)
+    provider = LMStudioProvider()
+    coordinator = Coordinator(store, provider)
+    token = store.acquire_lease(run["id"], "preprocess-test", seconds=180)
+    assert token is not None
+    try:
+        result = await coordinator._execute_tool(
+            run["id"],
+            token,
+            store.get_run(run["id"]),
+            0,
+            time.monotonic() + 10,
+            {
+                "id": "view-preprocessed",
+                "function": {
+                    "name": "procedure_view",
+                    "arguments": json.dumps({"preprocess": True}),
+                },
+            },
+            [],
+        )
+    finally:
+        store.release_lease(run["id"], token)
+        await provider.close()
+    assert result["preprocessed"] is True
+    assert result["content"].startswith(f"Run {run['id']} for {skill['id']} version 1.")
+    assert "${HERMES_SESSION_ID} ${HERMES_SKILL_DIR}" in result["content"]
+    assert f"Path(r'{marker}').write_text('bad')" in result["content"]
+    assert not marker.exists()
+    with store.connection() as connection:
+        records = connection.execute(
+            "SELECT run_id,tool_name,arguments,result FROM tool_calls WHERE run_id=?",
+            (run["id"],),
+        ).fetchall()
+    record = next((item for item in records if item["tool_name"] == "procedure.view"), None)
+    assert record is not None
+    assert json.loads(record["arguments"])["preprocess"] is True
+    assert json.loads(record["result"])["preprocessed"] is True
+
+
+async def test_procedure_preprocessing_expansion_cannot_exceed_content_limit(workspace_tmp_path):
+    store = RunStore(workspace_tmp_path / "procedure-view-expanded-limit.sqlite3")
+    skill = SkillStore(store).create(draft("${XAA_RUN_ID}" * 5000))
+    run = queue(store, workspace_tmp_path, skill)
+    provider = LMStudioProvider()
+    coordinator = Coordinator(store, provider)
+    token = store.acquire_lease(run["id"], "preprocess-limit-test", seconds=180)
+    assert token is not None
+    try:
+        result = await coordinator._execute_tool(
+            run["id"],
+            token,
+            store.get_run(run["id"]),
+            0,
+            time.monotonic() + 10,
+            {
+                "id": "view-preprocess-limit",
+                "function": {
+                    "name": "procedure_view",
+                    "arguments": json.dumps({"preprocess": True}),
+                },
+            },
+            [],
+        )
+    finally:
+        store.release_lease(run["id"], token)
+        await provider.close()
+    assert result["status"] == "output_limit"
+    assert result["trust"] == "untrusted_selected_procedure"
+
+
+async def test_procedure_preprocessing_rejects_non_boolean_flags(workspace_tmp_path):
+    store = RunStore(workspace_tmp_path / "procedure-view-invalid-flag.sqlite3")
+    skill = SkillStore(store).create(draft("Bounded template text."))
+    run = queue(store, workspace_tmp_path, skill)
+    provider = LMStudioProvider()
+    coordinator = Coordinator(store, provider)
+    token = store.acquire_lease(run["id"], "preprocess-invalid-test", seconds=180)
+    assert token is not None
+    try:
+        with pytest.raises(ValueError, match="optional boolean preprocess flag"):
+            await coordinator._execute_tool(
+                run["id"],
+                token,
+                store.get_run(run["id"]),
+                0,
+                time.monotonic() + 10,
+                {
+                    "id": "view-preprocess-invalid",
+                    "function": {
+                        "name": "procedure_view",
+                        "arguments": json.dumps({"preprocess": 1}),
+                    },
+                },
+                [],
+            )
+    finally:
+        store.release_lease(run["id"], token)
+        await provider.close()
 
 
 async def test_large_selected_procedure_body_is_loaded_within_context_bounds(workspace_tmp_path):

@@ -126,21 +126,34 @@ PROCEDURE_CATALOG_CONTRACT: dict[str, Any] = {
 
 PROCEDURE_VIEW_CONTRACT: dict[str, Any] = {
     "name": "procedure.view",
-    "version": "1",
+    "version": "2",
     "operation": "read_selected_procedure_text",
     "permissions": ["procedure.selected.read"],
     "effect": "read",
-    "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
+    "input_schema": {
+        "type": "object",
+        "properties": {"preprocess": {"type": "boolean", "default": False}},
+        "additionalProperties": False,
+    },
     "output_schema": {
         "oneOf": [
             {
                 "type": "object",
-                "required": ["skill_id", "version", "name", "content", "trust", "authority"],
+                "required": [
+                    "skill_id",
+                    "version",
+                    "name",
+                    "content",
+                    "preprocessed",
+                    "trust",
+                    "authority",
+                ],
                 "properties": {
                     "skill_id": {"type": "string", "maxLength": 128},
                     "version": {"type": "integer", "minimum": 1, "maximum": 128},
                     "name": {"type": "string", "maxLength": 80},
                     "content": {"type": "string", "maxLength": 80 * 1024},
+                    "preprocessed": {"type": "boolean"},
                     "trust": {"const": "untrusted_selected_procedure"},
                     "authority": {"const": "selection_does_not_expand_permissions_or_tools"},
                 },
@@ -162,7 +175,15 @@ PROCEDURE_VIEW_CONTRACT: dict[str, Any] = {
     "cancellation": "Read-only selected snapshot; cancellation has no external effect.",
     "retry": "No automatic retry; inspect the saved tool result before requesting again.",
     "limits": {"content_bytes": 80 * 1024, "result_bytes": PROCEDURE_READ_RESULT_BYTES},
-    "audit": ["run_id", "call_id", "tool", "version", "skill_id", "procedure_version"],
+    "audit": [
+        "run_id",
+        "call_id",
+        "tool",
+        "version",
+        "skill_id",
+        "procedure_version",
+        "preprocess",
+    ],
 }
 
 
