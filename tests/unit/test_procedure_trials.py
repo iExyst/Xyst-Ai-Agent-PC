@@ -34,7 +34,7 @@ def draft(content="TRIAL_ORIGINAL: Read and report evidence.", tools=None, permi
     )
 
 
-def queue(store, root, skill):
+def queue(store, root, skill, hermes_session_id=None):
     return store.create_run(
         objective="Report evidence",
         acceptance_criteria=[],
@@ -42,6 +42,10 @@ def queue(store, root, skill):
         mode="observe",
         model="fixture",
         procedure_trial={"skill_id": skill["id"], "version": 1},
+        hermes_session_id=hermes_session_id,
+        hermes_session_input="Use selected procedure template variables."
+        if hermes_session_id is not None
+        else None,
     )
 
 
@@ -154,8 +158,9 @@ async def test_procedure_view_returns_only_selected_integrity_checked_version(wo
     assert json.loads(result["result"])["preprocessed"] is False
 
 
+@pytest.mark.parametrize("hermes_session_id", [None, "template-session-77"])
 async def test_procedure_view_preprocessing_is_explicit_bounded_and_never_runs_shell(
-    workspace_tmp_path,
+    workspace_tmp_path, hermes_session_id
 ):
     marker = workspace_tmp_path / "preprocessor-shell-ran.txt"
     body = (
@@ -165,7 +170,7 @@ async def test_procedure_view_preprocessing_is_explicit_bounded_and_never_runs_s
     )
     store = RunStore(workspace_tmp_path / "procedure-view-preprocess.sqlite3")
     skill = SkillStore(store).create(draft(body))
-    run = queue(store, workspace_tmp_path, skill)
+    run = queue(store, workspace_tmp_path, skill, hermes_session_id=hermes_session_id)
     provider = LMStudioProvider()
     coordinator = Coordinator(store, provider)
     token = store.acquire_lease(run["id"], "preprocess-test", seconds=180)
@@ -191,7 +196,11 @@ async def test_procedure_view_preprocessing_is_explicit_bounded_and_never_runs_s
         await provider.close()
     assert result["preprocessed"] is True
     assert result["content"].startswith(f"Run {run['id']} for {skill['id']} version 1.")
-    assert "${HERMES_SESSION_ID} ${HERMES_SKILL_DIR}" in result["content"]
+    if hermes_session_id is None:
+        assert "${HERMES_SESSION_ID}" in result["content"]
+    else:
+        assert hermes_session_id in result["content"]
+    assert "${HERMES_SKILL_DIR}" in result["content"]
     assert f"Path(r'{marker}').write_text('bad')" in result["content"]
     assert not marker.exists()
     with store.connection() as connection:
