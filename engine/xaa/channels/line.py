@@ -17,6 +17,7 @@ MAX_LINE_WEBHOOK_BYTES = 1_048_576
 MAX_LINE_EVENTS = 100
 MAX_LINE_TEXT_CHARS = 5_000
 MAX_LINE_POSTBACK_DATA_CHARS = 300
+MAX_LINE_LOCATION_FIELD_CHARS = 2_048
 MAX_LINE_IMAGE_BYTES = 3 * 1024 * 1024
 MAX_LINE_IMAGES_PER_WEBHOOK = 2
 MAX_LINE_DOCUMENT_BYTES = 4 * 1024 * 1024
@@ -78,9 +79,9 @@ def parse_line_webhook(
 ) -> list[LineInboundEvent]:
     """Authenticate and normalize at most 100 bounded user-authored events.
 
-    Text messages and postback action data are accepted. Group and room events are only
-    admitted later when both source IDs are allowlisted. Lifecycle and media events are
-    ignored; malformed supported events fail closed.
+    Text, bounded location labels/addresses, and postback action data are accepted.
+    Group and room events are only admitted later when both source IDs are allowlisted.
+    Lifecycle and unsupported media events are ignored; malformed supported events fail closed.
     """
     if len(body) > MAX_LINE_WEBHOOK_BYTES:
         raise InvalidLineWebhook("LINE webhook body exceeds 1 MiB.")
@@ -173,6 +174,19 @@ def parse_line_webhook(
                 document_media_type = media_type
                 document_size_bytes = file_size
                 text = "Review the attached document."
+            elif message_type == "location":
+                title = message.get("title", "")
+                address = message.get("address", "")
+                if (
+                    not isinstance(title, str)
+                    or not isinstance(address, str)
+                    or len(title) > MAX_LINE_LOCATION_FIELD_CHARS
+                    or len(address) > MAX_LINE_LOCATION_FIELD_CHARS
+                ):
+                    raise InvalidLineWebhook(
+                        "LINE location fields are invalid or exceed 2,048 characters."
+                    )
+                text = f"[location: {title} {address}]".strip()
             else:
                 continue
         else:

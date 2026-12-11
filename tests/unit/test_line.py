@@ -163,6 +163,51 @@ def test_line_parser_accepts_supported_file_metadata_and_ignores_unsupported_fil
     assert events[0].text == "Review the attached document."
 
 
+def test_line_parser_normalizes_bounded_location_without_forwarding_coordinates() -> None:
+    event = {
+        "type": "message",
+        "webhookEventId": "evt-location",
+        "source": {"type": "user", "userId": LINE_USER_ID},
+        "message": {
+            "type": "location",
+            "id": "line-location-1",
+            "title": "Xyst Workshop",
+            "address": "15 Example Road",
+            "latitude": 40.7128,
+            "longitude": -74.006,
+        },
+    }
+    body, signature = _signed({"events": [event]})
+
+    events = parse_line_webhook(secret=CHANNEL_SECRET, signature=signature, body=body)
+
+    assert len(events) == 1
+    assert events[0].text == "[location: Xyst Workshop 15 Example Road]"
+    assert events[0].image_message_id is None
+    assert events[0].document_message_id is None
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [("title", 7), ("address", "x" * 2_049)],
+)
+def test_line_parser_rejects_malformed_or_oversized_location_fields(
+    field: str, value: object
+) -> None:
+    message: dict[str, object] = {"type": "location", "id": "line-location-invalid"}
+    message[field] = value
+    event = {
+        "type": "message",
+        "webhookEventId": "evt-invalid-location",
+        "source": {"type": "user", "userId": LINE_USER_ID},
+        "message": message,
+    }
+    body, signature = _signed({"events": [event]})
+
+    with pytest.raises(InvalidLineWebhook, match="location fields"):
+        parse_line_webhook(secret=CHANNEL_SECRET, signature=signature, body=body)
+
+
 @pytest.mark.parametrize(
     "filename,file_size",
     [("../notes.csv", 24), ("notes.csv", 0), ("x" * 256 + ".txt", 1), ("notes.csv", True)],

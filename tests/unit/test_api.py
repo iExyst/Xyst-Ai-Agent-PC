@@ -820,6 +820,35 @@ def test_line_channel_config_and_signed_direct_message_are_allowlisted_and_idemp
         assert accepted_postback_response.status_code == 202
         assert accepted_postback_response.json()["accepted_events"] == 1
 
+        location_body = json.dumps(
+            {
+                "events": [
+                    {
+                        "type": "message",
+                        "webhookEventId": "line-location-accepted",
+                        "source": {"type": "user", "userId": allowed_user},
+                        "message": {
+                            "type": "location",
+                            "id": "line-location-1",
+                            "title": "Xyst Workshop",
+                            "address": "15 Example Road",
+                            "latitude": 40.7128,
+                            "longitude": -74.006,
+                        },
+                    }
+                ]
+            },
+            separators=(",", ":"),
+        ).encode()
+        accepted_location_response = client.post(
+            "/webhooks/line",
+            content=location_body,
+            headers={"X-Line-Signature": signature(location_body)},
+        )
+        assert accepted_location_response.status_code == 202
+        assert accepted_location_response.json()["accepted_events"] == 1
+        location_run_id = accepted_location_response.json()["runs"][0]["run_id"]
+
         body = request_body(allowed_user)
         unsigned = client.post("/webhooks/line", content=body)
         bad_signature = client.post(
@@ -870,6 +899,11 @@ def test_line_channel_config_and_signed_direct_message_are_allowlisted_and_idemp
             "SELECT COUNT(*) FROM runs WHERE objective LIKE '%Help me'"
         ).fetchone()[0]
     assert count == 1
+    location_run = store.get_run(location_run_id)
+    assert location_run is not None
+    assert "[location: Xyst Workshop 15 Example Road]" in location_run["objective"]
+    assert "40.7128" not in location_run["objective"]
+    assert "-74.006" not in location_run["objective"]
 
 
 def test_line_image_ingress_is_allowlisted_bounded_and_idempotent(workspace_tmp_path):
