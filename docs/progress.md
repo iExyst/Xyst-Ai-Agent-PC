@@ -1,6 +1,10 @@
+## Complete microphone device and silence acceptance (2026-12-10)
+
+A fresh native development build completed the approved two-second physical capture check. Windows enumerated a physical device, kept the selected capture track live for **2,000 ms**, sampled **34** windows, and measured **0 RMS**. X.A.A. rejected the silent recording, retained no samples, created no WAV, and stopped all tracks. No audio was sent to transcription or model inference. Evidence: [report](../.acceptance/physical-microphone-474ce796-6626-4d48-a51d-f7ebcc2e22c5/report.json). Device enumeration, capture lifecycle, and silence rejection pass; positive physical speech and transcription acceptance remain open. Overall progress remains approximately **74%**.
+
 ## Recheck release dependency coverage (2026-12-10)
 
-`uv run python scripts/verify_release_notice_coverage.py` passed against the current lockfiles: scoped notice coverage Python=83, npm=5 and Windows-target Cargo=247; full resolution inventory Python=84 (including X.A.A.), npm=61 and Cargo=411. The dependency inventory snapshot is current as of Dec 10. This check verifies package/version attribution and selected license texts only; complete license-text, copyright, compatibility and legal review remain open. The approved two-second physical microphone acceptance did not reach capture because the available packaged executable and runner selectors are out of sync; no audio was recorded or submitted. A fresh native build is still needed before that final gate. Overall progress remains approximately 74%.
+`uv run python scripts/verify_release_notice_coverage.py` passed against the current lockfiles: scoped notice coverage Python=83, npm=5 and Windows-target Cargo=247; full resolution inventory Python=84 (including X.A.A.), npm=61 and Cargo=411. The dependency inventory snapshot is current as of Dec 10. This check verifies package/version attribution and selected license texts only; complete license-text, copyright, compatibility and legal review remain open. Overall progress remains approximately 74%.
 
 ## Add owner-opt-in LINE push fallback (2026-12-10)
 

@@ -1,6 +1,10 @@
+## Complete microphone device and silence acceptance (2026-12-10)
+
+A fresh native development build completed the approved two-second physical capture check. Windows enumerated a physical device, kept the selected capture track live for **2,000 ms**, sampled **34** windows, and measured **0 RMS**. X.A.A. rejected the silent recording, retained no samples, created no WAV, and stopped all tracks. No audio was sent to transcription or model inference. Evidence: [report](../../.acceptance/physical-microphone-474ce796-6626-4d48-a51d-f7ebcc2e22c5/report.json). Device enumeration, capture lifecycle, and silence rejection pass; positive physical speech and transcription acceptance remain open. Overall project progress remains approximately **74%**.
+
 ## Recheck release dependency coverage (2026-12-10)
 
-Release dependency coverage was rechecked on 2026-12-10. The verifier passed for Python=83, npm=5 and Windows-target Cargo=247 scoped packages; the complete resolution inventory matched Python=84 (including X.A.A.), npm=61 and Cargo=411. This does not establish full license-text accuracy, copyright, compatibility or legal approval. The authorized physical-microphone acceptance did not reach capture because the available package is stale against the runner; no new audio was recorded. A fresh native build and physical speech acceptance remain open. Overall progress remains approximately **74%**.
+Release dependency coverage was rechecked on 2026-12-10. The verifier passed for Python=83, npm=5 and Windows-target Cargo=247 scoped packages; the complete resolution inventory matched Python=84 (including X.A.A.), npm=61 and Cargo=411. This does not establish full license-text accuracy, copyright, compatibility or legal approval. Overall progress remains approximately **74%**.
 
 ## Add owner-opt-in LINE push fallback (2026-12-10)
 
