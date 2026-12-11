@@ -7924,6 +7924,8 @@ export interface components {
             required_permissions: ("workspace.read" | "workspace.write")[];
             /** Required Tools */
             required_tools: components["schemas"]["SkillTool"][];
+            /** Scope Path */
+            scope_path: string | null;
             /** Version */
             version: number;
         };

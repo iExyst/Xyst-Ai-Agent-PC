@@ -14,6 +14,7 @@ from xaa.storage.openai_files import OpenAIFileStore
 from xaa.storage.restore import restore_database
 from xaa.storage.runs import DATABASE_SCHEMA_VERSION, RunStore, utc_now
 from xaa.storage.schedules import ScheduleStore, parse_local_time
+from xaa.storage.skills import SkillConflict, SkillDraft, SkillStore
 from xaa.storage.tasks import TaskStore
 
 
@@ -2290,3 +2291,232 @@ def test_schema_seventy_one_migration_adds_project_scope_and_preserves_history(
         assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
         assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+
+
+def test_schema_seventy_two_scopes_procedure_name_uniqueness_and_preserves_versions(
+    workspace_tmp_path,
+):
+    database = workspace_tmp_path / "schema-72-procedure-scope-names.sqlite3"
+    connection = sqlite3.connect(database)
+    connection.execute("PRAGMA foreign_keys=ON")
+    connection.executescript(
+        """
+        CREATE TABLE skills (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL UNIQUE,
+            lifecycle_state TEXT NOT NULL,
+            active_version INTEGER,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            scope_path TEXT
+        );
+        CREATE TABLE skill_versions (
+            skill_id TEXT NOT NULL REFERENCES skills(id) ON DELETE CASCADE,
+            version INTEGER NOT NULL,
+            content TEXT NOT NULL,
+            required_tools TEXT NOT NULL,
+            required_permissions TEXT NOT NULL,
+            evaluation_evidence TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY(skill_id, version)
+        );
+        CREATE TABLE skill_version_assets (
+            skill_id TEXT NOT NULL,
+            version INTEGER NOT NULL,
+            relative_path TEXT NOT NULL,
+            media_type TEXT NOT NULL,
+            size_bytes INTEGER NOT NULL,
+            sha256 TEXT NOT NULL,
+            content BLOB NOT NULL,
+            PRIMARY KEY(skill_id,version,relative_path),
+            FOREIGN KEY(skill_id,version) REFERENCES skill_versions(skill_id,version) ON DELETE CASCADE
+        );
+        CREATE TABLE skill_lifecycle_events (
+            skill_id TEXT NOT NULL REFERENCES skills(id) ON DELETE CASCADE,
+            sequence INTEGER NOT NULL,
+            payload TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY(skill_id,sequence)
+        );
+        CREATE TABLE skill_pins (
+            skill_id TEXT PRIMARY KEY REFERENCES skills(id) ON DELETE CASCADE,
+            actor TEXT NOT NULL CHECK(actor='local-user'),
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE skill_python_dependency_locks (
+            skill_id TEXT NOT NULL,
+            skill_version INTEGER NOT NULL,
+            environment_digest TEXT NOT NULL CHECK(length(environment_digest)=64),
+            source_sha256 TEXT NOT NULL CHECK(length(source_sha256)=64),
+            lock_json TEXT NOT NULL,
+            decision TEXT NOT NULL DEFAULT 'pending_review'
+                CHECK(decision IN ('pending_review','approved','rejected')),
+            created_at TEXT NOT NULL,
+            reviewed_at TEXT,
+            PRIMARY KEY(skill_id,skill_version,environment_digest),
+            FOREIGN KEY(skill_id,skill_version)
+                REFERENCES skill_versions(skill_id,version) ON DELETE CASCADE
+        );
+        CREATE TABLE skill_npm_dependency_locks (
+            skill_id TEXT NOT NULL,
+            skill_version INTEGER NOT NULL,
+            environment_digest TEXT NOT NULL CHECK(length(environment_digest)=64),
+            source_sha256 TEXT NOT NULL CHECK(length(source_sha256)=64),
+            lock_json TEXT NOT NULL,
+            decision TEXT NOT NULL DEFAULT 'pending_review'
+                CHECK(decision IN ('pending_review','approved','rejected')),
+            created_at TEXT NOT NULL,
+            reviewed_at TEXT,
+            PRIMARY KEY(skill_id,skill_version,environment_digest),
+            FOREIGN KEY(skill_id,skill_version)
+                REFERENCES skill_versions(skill_id,version) ON DELETE CASCADE
+        );
+        CREATE TABLE skill_python_dependency_environments (
+            skill_id TEXT NOT NULL,
+            skill_version INTEGER NOT NULL,
+            environment_digest TEXT NOT NULL CHECK(length(environment_digest)=64),
+            distribution TEXT NOT NULL,
+            tree_sha256 TEXT NOT NULL CHECK(length(tree_sha256)=64),
+            installed_bytes INTEGER NOT NULL CHECK(installed_bytes BETWEEN 1 AND 671088640),
+            file_count INTEGER NOT NULL CHECK(file_count BETWEEN 1 AND 20000),
+            installed_at TEXT NOT NULL,
+            PRIMARY KEY(skill_id,skill_version,environment_digest),
+            FOREIGN KEY(skill_id,skill_version,environment_digest)
+                REFERENCES skill_python_dependency_locks(skill_id,skill_version,environment_digest)
+                ON DELETE CASCADE
+        );
+        CREATE TABLE skill_npm_dependency_environments (
+            skill_id TEXT NOT NULL,
+            skill_version INTEGER NOT NULL,
+            environment_digest TEXT NOT NULL CHECK(length(environment_digest)=64),
+            distribution TEXT NOT NULL,
+            node_version TEXT NOT NULL,
+            npm_version TEXT NOT NULL,
+            tree_sha256 TEXT NOT NULL CHECK(length(tree_sha256)=64),
+            installed_bytes INTEGER NOT NULL CHECK(installed_bytes BETWEEN 1 AND 1610612736),
+            file_count INTEGER NOT NULL CHECK(file_count BETWEEN 1 AND 50000),
+            installed_at TEXT NOT NULL,
+            PRIMARY KEY(skill_id,skill_version,environment_digest),
+            FOREIGN KEY(skill_id,skill_version,environment_digest)
+                REFERENCES skill_npm_dependency_locks(skill_id,skill_version,environment_digest)
+                ON DELETE CASCADE
+        );
+        INSERT INTO skills VALUES
+            ('legacy-skill','Existing profile procedure','candidate',NULL,'t0','t0',NULL);
+        INSERT INTO skill_versions VALUES
+            ('legacy-skill',1,'Keep immutable procedure body','[]','[]','{}','t0');
+        INSERT INTO skill_version_assets VALUES
+            ('legacy-skill',1,'notes/readme.md','text/markdown',7,'hash',X'7072657365727665');
+        INSERT INTO skill_lifecycle_events VALUES
+            ('legacy-skill',1,'{"action":"activate"}','t1');
+        INSERT INTO skill_pins VALUES('legacy-skill','local-user','t1');
+        INSERT INTO skill_python_dependency_locks VALUES
+            ('legacy-skill',1,printf('%064d',1),printf('%064d',2),'{"wheels":[]}','approved','t1',NULL);
+        INSERT INTO skill_python_dependency_environments VALUES
+            ('legacy-skill',1,printf('%064d',1),'sample-python',printf('%064d',3),4,1,'t2');
+        INSERT INTO skill_npm_dependency_locks VALUES
+            ('legacy-skill',1,printf('%064d',4),printf('%064d',5),'{"packages":[]}','approved','t1',NULL);
+        INSERT INTO skill_npm_dependency_environments VALUES
+            ('legacy-skill',1,printf('%064d',4),'sample-npm','v22.0.0','10.0.0',
+                printf('%064d',6),5,1,'t2');
+        PRAGMA user_version=72;
+        """
+    )
+    connection.close()
+
+    migrated = RunStore(database)
+    with migrated.connection() as connection:
+        row = connection.execute(
+            "SELECT name,scope_path FROM skills WHERE id='legacy-skill'"
+        ).fetchone()
+        assert tuple(row) == ("Existing profile procedure", None)
+        assert (
+            connection.execute(
+                "SELECT content FROM skill_versions WHERE skill_id='legacy-skill' AND version=1"
+            ).fetchone()[0]
+            == "Keep immutable procedure body"
+        )
+        assert tuple(
+            connection.execute(
+                "SELECT relative_path,content FROM skill_version_assets "
+                "WHERE skill_id='legacy-skill' AND version=1"
+            ).fetchone()
+        ) == ("notes/readme.md", b"preserve")
+        assert (
+            connection.execute(
+                "SELECT payload FROM skill_lifecycle_events WHERE skill_id='legacy-skill'"
+            ).fetchone()[0]
+            == '{"action":"activate"}'
+        )
+        assert (
+            connection.execute(
+                "SELECT actor FROM skill_pins WHERE skill_id='legacy-skill'"
+            ).fetchone()[0]
+            == "local-user"
+        )
+        assert (
+            connection.execute(
+                "SELECT decision FROM skill_python_dependency_locks WHERE skill_id='legacy-skill'"
+            ).fetchone()[0]
+            == "approved"
+        )
+        assert (
+            connection.execute(
+                "SELECT distribution FROM skill_python_dependency_environments "
+                "WHERE skill_id='legacy-skill'"
+            ).fetchone()[0]
+            == "sample-python"
+        )
+        assert (
+            connection.execute(
+                "SELECT decision FROM skill_npm_dependency_locks WHERE skill_id='legacy-skill'"
+            ).fetchone()[0]
+            == "approved"
+        )
+        assert (
+            connection.execute(
+                "SELECT distribution FROM skill_npm_dependency_environments "
+                "WHERE skill_id='legacy-skill'"
+            ).fetchone()[0]
+            == "sample-npm"
+        )
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == DATABASE_SCHEMA_VERSION
+        assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+
+    project_a = workspace_tmp_path / "scope-names-a"
+    project_b = workspace_tmp_path / "scope-names-b"
+    project_a.mkdir()
+    project_b.mkdir()
+    skills = SkillStore(migrated)
+
+    def draft(name: str, content: str) -> SkillDraft:
+        return SkillDraft(
+            name=name,
+            content=content,
+            required_tools=[],
+            required_permissions=[],
+        )
+
+    with pytest.raises(SkillConflict, match="already exists"):
+        skills.create(
+            draft("Existing profile procedure", "project shadow"),
+            scope_path=str(project_a),
+        )
+    first = skills.create(draft("shared-project-name", "project A"), scope_path=str(project_a))
+    second = skills.create(draft("shared-project-name", "project B"), scope_path=str(project_b))
+    assert first["id"] != second["id"]
+    with pytest.raises(SkillConflict, match="already exists"):
+        skills.create(draft("shared-project-name", "duplicate in A"), scope_path=str(project_a))
+    with pytest.raises(sqlite3.IntegrityError), migrated.connection() as connection:
+        connection.execute(
+            "UPDATE skills SET name='Existing profile procedure' WHERE id=?",
+            (first["id"],),
+        )
+
+    for project, expected in ((project_a, first["id"]), (project_b, second["id"])):
+        catalog = skills.catalog(workspace=str(project))
+        assert any(item["id"] == expected for item in catalog["procedures"])
+        other = second["id"] if expected == first["id"] else first["id"]
+        assert all(item["id"] != other for item in catalog["procedures"])

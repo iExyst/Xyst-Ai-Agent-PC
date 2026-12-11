@@ -2338,6 +2338,7 @@ class SpecialistProcedureChoice(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     id: str
     name: str
+    scope_path: str | None
     version: int = Field(ge=1, le=128)
     linked_resource_count: int = Field(ge=0, le=32)
     required_tools: list[SkillTool] = Field(max_length=32)
@@ -9361,7 +9362,7 @@ def create_app(
     ) -> list[dict[str, Any]]:
         with run_store.connection() as connection:
             rows = connection.execute(
-                "SELECT s.id,s.name,s.active_version,v.content,v.required_tools,v.required_permissions FROM skills s "
+                "SELECT s.id,s.name,s.scope_path,s.active_version,v.content,v.required_tools,v.required_permissions FROM skills s "
                 "JOIN skill_versions v ON v.skill_id=s.id AND v.version=s.active_version "
                 "WHERE s.lifecycle_state='active' ORDER BY s.name COLLATE NOCASE,s.id LIMIT 100"
             ).fetchall()
@@ -9386,6 +9387,7 @@ def create_app(
                     {
                         "id": row["id"],
                         "name": row["name"],
+                        "scope_path": row["scope_path"],
                         "version": row["active_version"],
                         "linked_resource_count": len(resources),
                         "required_tools": json.loads(row["required_tools"]),

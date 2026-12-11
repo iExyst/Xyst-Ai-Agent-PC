@@ -155,11 +155,11 @@ def test_project_scoped_procedures_are_isolated_from_other_workspaces(workspace_
     store = SkillStore(runs)
     profile = store.create(draft())
     scoped_a = store.create(
-        SkillDraft.model_validate({**draft().model_dump(), "name": "Project A inspect"}),
+        SkillDraft.model_validate({**draft().model_dump(), "name": "Project inspect"}),
         scope_path=str(project_a),
     )
     scoped_b = store.create(
-        SkillDraft.model_validate({**draft().model_dump(), "name": "Project B inspect"}),
+        SkillDraft.model_validate({**draft().model_dump(), "name": "Project inspect"}),
         scope_path=str(project_b),
     )
 
@@ -193,7 +193,10 @@ def test_project_scoped_procedures_are_isolated_from_other_workspaces(workspace_
         with pytest.raises(ValueError, match="exact workspace"):
             resolve_trial(connection, selection, mode="observe", workspace=None)
     with pytest.raises(SkillConflict, match="name already exists"):
-        store.create(draft(), scope_path=str(project_a))
+        store.create(
+            SkillDraft.model_validate({**draft().model_dump(), "name": "Project inspect"}),
+            scope_path=str(project_a),
+        )
 
 
 def test_project_scoped_procedure_requires_existing_absolute_directory(workspace_tmp_path):
@@ -291,6 +294,22 @@ def test_candidate_api_is_authenticated_and_never_executes_text(workspace_tmp_pa
         )
         assert project_created.status_code == 201
         assert project_created.json()["scope_path"] == normalize_procedure_scope_path(str(project))
+        other_project = workspace_tmp_path / "api-other-project"
+        other_project.mkdir()
+        other_project_created = client.post(
+            f"/skills?scope_path={other_project}",
+            headers=headers,
+            json={**draft().model_dump(), "name": "Project procedure"},
+        )
+        assert other_project_created.status_code == 201
+        assert (
+            client.post(
+                f"/skills?scope_path={project}",
+                headers=headers,
+                json={**draft().model_dump(), "name": "Project procedure"},
+            ).status_code
+            == 409
+        )
         invalid_scope = client.post(
             "/skills?scope_path=relative", headers=headers, json=draft().model_dump()
         )

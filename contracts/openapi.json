@@ -11458,6 +11458,17 @@
             "title": "Required Tools",
             "type": "array"
           },
+          "scope_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Path"
+          },
           "version": {
             "maximum": 128.0,
             "minimum": 1.0,
@@ -11468,6 +11479,7 @@
         "required": [
           "id",
           "name",
+          "scope_path",
           "version",
           "linked_resource_count",
           "required_tools",

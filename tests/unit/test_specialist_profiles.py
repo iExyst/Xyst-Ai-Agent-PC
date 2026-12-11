@@ -692,9 +692,21 @@ def test_legacy_resource_free_specialist_snapshot_remains_valid():
 
 def test_specialist_procedure_api_lists_only_active_bounded_text_choices(workspace_tmp_path):
     store = RunStore(workspace_tmp_path / "specialist-procedure-api.sqlite3")
+    project_a = workspace_tmp_path / "project-a"
+    project_b = workspace_tmp_path / "project-b"
+    project_a.mkdir()
+    project_b.mkdir()
     _active_procedure(store)
+    _active_procedure(store, identity="project-b")
     _add_text_resource(store, "procedure-a", "references/guide.md", b"Short guide.")
     with store.connection() as connection:
+        connection.execute(
+            "UPDATE skills SET scope_path=? WHERE id='procedure-a'", (str(project_a),)
+        )
+        connection.execute(
+            "UPDATE skills SET name='procedure-a',scope_path=? WHERE id='project-b'",
+            (str(project_b),),
+        )
         connection.execute(
             "UPDATE skill_versions SET required_tools=?,required_permissions=? WHERE skill_id='procedure-a' AND version=1",
             ('[{"name":"workspace.search","version":"1"}]', '["workspace.read"]'),
@@ -727,6 +739,7 @@ def test_specialist_procedure_api_lists_only_active_bounded_text_choices(workspa
             {
                 "id": "expanded-procedure",
                 "name": "expanded-procedure",
+                "scope_path": None,
                 "version": 1,
                 "linked_resource_count": 0,
                 "required_tools": [],
@@ -737,10 +750,22 @@ def test_specialist_procedure_api_lists_only_active_bounded_text_choices(workspa
             {
                 "id": "procedure-a",
                 "name": "procedure-a",
+                "scope_path": str(project_a),
                 "version": 1,
                 "linked_resource_count": 1,
                 "required_tools": [{"name": "workspace.search", "version": "1"}],
                 "required_permissions": ["workspace.read"],
+                "python_environments": [],
+                "npm_environments": [],
+            },
+            {
+                "id": "project-b",
+                "name": "procedure-a",
+                "scope_path": str(project_b),
+                "version": 1,
+                "linked_resource_count": 0,
+                "required_tools": [],
+                "required_permissions": [],
                 "python_environments": [],
                 "npm_environments": [],
             },

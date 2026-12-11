@@ -24,7 +24,247 @@ from xaa.runtime.states import ALLOWED_TRANSITIONS, RunState
 from xaa.storage.artifact_names import safe_upload_filename
 from xaa.storage.conversation_index import install_cli_session_index, install_index
 
-DATABASE_SCHEMA_VERSION = 72
+DATABASE_SCHEMA_VERSION = 73
+
+_SKILL_SCOPE_MIGRATION_TABLES = (
+    "skills",
+    "skill_versions",
+    "skill_python_dependency_locks",
+    "skill_npm_dependency_locks",
+    "skill_lifecycle_events",
+    "skill_pins",
+    "skill_version_assets",
+    "skill_python_dependency_environments",
+    "skill_npm_dependency_environments",
+)
+_SKILL_SCOPE_MIGRATION_DDL = {
+    "skills": (
+        (
+            "id",
+            "name",
+            "scope_path",
+            "lifecycle_state",
+            "active_version",
+            "created_at",
+            "updated_at",
+        ),
+        (
+            "CREATE TABLE skills (id TEXT PRIMARY KEY,name TEXT NOT NULL,scope_path TEXT,"
+            "lifecycle_state TEXT NOT NULL,active_version INTEGER,created_at TEXT NOT NULL,"
+            "updated_at TEXT NOT NULL)"
+        ),
+    ),
+    "skill_versions": (
+        (
+            "skill_id",
+            "version",
+            "content",
+            "required_tools",
+            "required_permissions",
+            "evaluation_evidence",
+            "created_at",
+        ),
+        (
+            "CREATE TABLE skill_versions (skill_id TEXT NOT NULL REFERENCES skills(id) ON DELETE CASCADE,"
+            "version INTEGER NOT NULL,content TEXT NOT NULL,required_tools TEXT NOT NULL,"
+            "required_permissions TEXT NOT NULL,evaluation_evidence TEXT NOT NULL,created_at TEXT NOT NULL,"
+            "PRIMARY KEY(skill_id,version))"
+        ),
+    ),
+    "skill_python_dependency_locks": (
+        (
+            "skill_id",
+            "skill_version",
+            "environment_digest",
+            "source_sha256",
+            "lock_json",
+            "decision",
+            "created_at",
+            "reviewed_at",
+        ),
+        (
+            "CREATE TABLE skill_python_dependency_locks (skill_id TEXT NOT NULL,skill_version INTEGER NOT NULL,"
+            "environment_digest TEXT NOT NULL CHECK(length(environment_digest)=64),"
+            "source_sha256 TEXT NOT NULL CHECK(length(source_sha256)=64),lock_json TEXT NOT NULL,"
+            "decision TEXT NOT NULL DEFAULT 'pending_review' CHECK(decision IN ('pending_review','approved','rejected')),"
+            "created_at TEXT NOT NULL,reviewed_at TEXT,PRIMARY KEY(skill_id,skill_version,environment_digest),"
+            "FOREIGN KEY(skill_id,skill_version) REFERENCES skill_versions(skill_id,version) ON DELETE CASCADE)"
+        ),
+    ),
+    "skill_npm_dependency_locks": (
+        (
+            "skill_id",
+            "skill_version",
+            "environment_digest",
+            "source_sha256",
+            "lock_json",
+            "decision",
+            "created_at",
+            "reviewed_at",
+        ),
+        (
+            "CREATE TABLE skill_npm_dependency_locks (skill_id TEXT NOT NULL,skill_version INTEGER NOT NULL,"
+            "environment_digest TEXT NOT NULL CHECK(length(environment_digest)=64),"
+            "source_sha256 TEXT NOT NULL CHECK(length(source_sha256)=64),lock_json TEXT NOT NULL,"
+            "decision TEXT NOT NULL DEFAULT 'pending_review' CHECK(decision IN ('pending_review','approved','rejected')),"
+            "created_at TEXT NOT NULL,reviewed_at TEXT,PRIMARY KEY(skill_id,skill_version,environment_digest),"
+            "FOREIGN KEY(skill_id,skill_version) REFERENCES skill_versions(skill_id,version) ON DELETE CASCADE)"
+        ),
+    ),
+    "skill_lifecycle_events": (
+        ("skill_id", "sequence", "payload", "created_at"),
+        (
+            "CREATE TABLE skill_lifecycle_events (skill_id TEXT NOT NULL REFERENCES skills(id) ON DELETE CASCADE,"
+            "sequence INTEGER NOT NULL,payload TEXT NOT NULL,created_at TEXT NOT NULL,"
+            "PRIMARY KEY(skill_id,sequence))"
+        ),
+    ),
+    "skill_pins": (
+        ("skill_id", "actor", "created_at"),
+        (
+            "CREATE TABLE skill_pins (skill_id TEXT PRIMARY KEY REFERENCES skills(id) ON DELETE CASCADE,"
+            "actor TEXT NOT NULL CHECK(actor='local-user'),created_at TEXT NOT NULL)"
+        ),
+    ),
+    "skill_version_assets": (
+        ("skill_id", "version", "relative_path", "media_type", "size_bytes", "sha256", "content"),
+        (
+            "CREATE TABLE skill_version_assets (skill_id TEXT NOT NULL,version INTEGER NOT NULL,"
+            "relative_path TEXT NOT NULL,media_type TEXT NOT NULL,size_bytes INTEGER NOT NULL,"
+            "sha256 TEXT NOT NULL,content BLOB NOT NULL,PRIMARY KEY(skill_id,version,relative_path),"
+            "FOREIGN KEY(skill_id,version) REFERENCES skill_versions(skill_id,version) ON DELETE CASCADE)"
+        ),
+    ),
+    "skill_python_dependency_environments": (
+        (
+            "skill_id",
+            "skill_version",
+            "environment_digest",
+            "distribution",
+            "tree_sha256",
+            "installed_bytes",
+            "file_count",
+            "installed_at",
+        ),
+        (
+            "CREATE TABLE skill_python_dependency_environments (skill_id TEXT NOT NULL,skill_version INTEGER NOT NULL,"
+            "environment_digest TEXT NOT NULL CHECK(length(environment_digest)=64),distribution TEXT NOT NULL,"
+            "tree_sha256 TEXT NOT NULL CHECK(length(tree_sha256)=64),"
+            "installed_bytes INTEGER NOT NULL CHECK(installed_bytes BETWEEN 1 AND 671088640),"
+            "file_count INTEGER NOT NULL CHECK(file_count BETWEEN 1 AND 20000),installed_at TEXT NOT NULL,"
+            "PRIMARY KEY(skill_id,skill_version,environment_digest),FOREIGN KEY(skill_id,skill_version,environment_digest) "
+            "REFERENCES skill_python_dependency_locks(skill_id,skill_version,environment_digest) ON DELETE CASCADE)"
+        ),
+    ),
+    "skill_npm_dependency_environments": (
+        (
+            "skill_id",
+            "skill_version",
+            "environment_digest",
+            "distribution",
+            "node_version",
+            "npm_version",
+            "tree_sha256",
+            "installed_bytes",
+            "file_count",
+            "installed_at",
+        ),
+        (
+            "CREATE TABLE skill_npm_dependency_environments (skill_id TEXT NOT NULL,skill_version INTEGER NOT NULL,"
+            "environment_digest TEXT NOT NULL CHECK(length(environment_digest)=64),distribution TEXT NOT NULL,"
+            "node_version TEXT NOT NULL,npm_version TEXT NOT NULL,tree_sha256 TEXT NOT NULL CHECK(length(tree_sha256)=64),"
+            "installed_bytes INTEGER NOT NULL CHECK(installed_bytes BETWEEN 1 AND 1610612736),"
+            "file_count INTEGER NOT NULL CHECK(file_count BETWEEN 1 AND 50000),installed_at TEXT NOT NULL,"
+            "PRIMARY KEY(skill_id,skill_version,environment_digest),FOREIGN KEY(skill_id,skill_version,environment_digest) "
+            "REFERENCES skill_npm_dependency_locks(skill_id,skill_version,environment_digest) ON DELETE CASCADE)"
+        ),
+    ),
+}
+
+
+def _migrate_skill_scope_names(connection: sqlite3.Connection) -> None:
+    """Replace global procedure-name uniqueness with deterministic scoped uniqueness."""
+    tables = set(_SKILL_SCOPE_MIGRATION_TABLES)
+    existing_tables = {
+        str(row[0])
+        for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
+    }
+    if not tables.issubset(existing_tables):
+        raise RuntimeError("Procedure scope migration is missing a required table.")
+
+    triggers = connection.execute(
+        "SELECT name,tbl_name FROM sqlite_master WHERE type='trigger' AND tbl_name IN ("
+        + ",".join("?" for _ in _SKILL_SCOPE_MIGRATION_TABLES)
+        + ")",
+        _SKILL_SCOPE_MIGRATION_TABLES,
+    ).fetchall()
+    if any(
+        row["name"] not in {"skills_scope_name_insert", "skills_scope_name_update"}
+        or row["tbl_name"] != "skills"
+        for row in triggers
+    ):
+        raise RuntimeError("Procedure scope migration requires an explicit trigger migration.")
+
+    for table_name in existing_tables:
+        safe_table_name = table_name.replace('"', '""')
+        for foreign_key in connection.execute(f'PRAGMA foreign_key_list("{safe_table_name}")'):
+            if str(foreign_key["table"]) in tables and table_name not in tables:
+                raise RuntimeError("Procedure scope migration found an unhandled dependent table.")
+    for table_name in _SKILL_SCOPE_MIGRATION_TABLES:
+        expected_columns, _ddl = _SKILL_SCOPE_MIGRATION_DDL[table_name]
+        actual_columns = tuple(
+            str(row["name"]) for row in connection.execute(f'PRAGMA table_info("{table_name}")')
+        )
+        if len(actual_columns) != len(expected_columns) or set(actual_columns) != set(
+            expected_columns
+        ):
+            raise RuntimeError("Procedure scope migration found an unexpected table layout.")
+    extra_index = connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='index' AND sql IS NOT NULL AND tbl_name IN ("
+        + ",".join("?" for _ in _SKILL_SCOPE_MIGRATION_TABLES)
+        + ") AND NOT (tbl_name='skills' AND name IN ('skills_scope_path_name',"
+        "'skills_profile_name_unique','skills_project_name_unique')) LIMIT 1",
+        _SKILL_SCOPE_MIGRATION_TABLES,
+    ).fetchone()
+    if extra_index is not None:
+        raise RuntimeError("Procedure scope migration requires an explicit index migration.")
+
+    for table_name in _SKILL_SCOPE_MIGRATION_TABLES:
+        connection.execute(f'ALTER TABLE "{table_name}" RENAME TO "{table_name}_schema72"')
+    for table_name in _SKILL_SCOPE_MIGRATION_TABLES:
+        connection.execute(_SKILL_SCOPE_MIGRATION_DDL[table_name][1])
+    for table_name in _SKILL_SCOPE_MIGRATION_TABLES:
+        columns = ",".join(f'"{column}"' for column in _SKILL_SCOPE_MIGRATION_DDL[table_name][0])
+        connection.execute(
+            f'INSERT INTO "{table_name}" ({columns}) SELECT {columns} FROM "{table_name}_schema72"'
+        )
+    for table_name in reversed(_SKILL_SCOPE_MIGRATION_TABLES):
+        connection.execute(f'DROP TABLE "{table_name}_schema72"')
+    connection.execute("CREATE INDEX skills_scope_path_name ON skills(scope_path,name)")
+
+    connection.execute(
+        "CREATE UNIQUE INDEX skills_profile_name_unique ON skills(name) WHERE scope_path IS NULL"
+    )
+    connection.execute(
+        "CREATE UNIQUE INDEX skills_project_name_unique ON skills(scope_path,name) "
+        "WHERE scope_path IS NOT NULL"
+    )
+    connection.execute(
+        "CREATE TRIGGER skills_scope_name_insert BEFORE INSERT ON skills "
+        "WHEN (NEW.scope_path IS NULL AND EXISTS ("
+        "SELECT 1 FROM skills WHERE scope_path IS NOT NULL AND name=NEW.name)) "
+        "OR (NEW.scope_path IS NOT NULL AND EXISTS ("
+        "SELECT 1 FROM skills WHERE scope_path IS NULL AND name=NEW.name)) "
+        "BEGIN SELECT RAISE(ABORT,'Procedure name conflicts with profile scope'); END"
+    )
+    connection.execute(
+        "CREATE TRIGGER skills_scope_name_update BEFORE UPDATE OF name,scope_path ON skills "
+        "WHEN (NEW.scope_path IS NULL AND EXISTS ("
+        "SELECT 1 FROM skills WHERE scope_path IS NOT NULL AND name=NEW.name AND id<>NEW.id)) "
+        "OR (NEW.scope_path IS NOT NULL AND EXISTS ("
+        "SELECT 1 FROM skills WHERE scope_path IS NULL AND name=NEW.name AND id<>NEW.id)) "
+        "BEGIN SELECT RAISE(ABORT,'Procedure name conflicts with profile scope'); END"
+    )
 
 
 def _is_normalized_relative_workspace_path(path: str) -> bool:
@@ -1532,6 +1772,8 @@ class RunStore:
                 connection.execute(
                     "CREATE INDEX IF NOT EXISTS skills_scope_path_name ON skills(scope_path,name)"
                 )
+                if previous_schema_version < 73:
+                    _migrate_skill_scope_names(connection)
             connection.execute(f"PRAGMA user_version={DATABASE_SCHEMA_VERSION}")
 
     @contextmanager

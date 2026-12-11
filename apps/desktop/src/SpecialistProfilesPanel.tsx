@@ -169,7 +169,7 @@ export function SpecialistProfilesPanel({ client }: Props) {
           onChange={event => void saveProcedure(profile, event.target.value || null)}
         >
           <option value="">No procedure</option>
-          {procedures.map(procedure => <option key={procedure.id} value={procedure.id}>{procedure.name} · v{procedure.version}{procedure.linked_resource_count ? ` · ${procedure.linked_resource_count} linked text resources` : ''}</option>)}
+          {procedures.map(procedure => <option key={procedure.id} value={procedure.id}>{procedure.name} · {procedure.scope_path ? `project ${procedure.scope_path}` : 'profile'} · v{procedure.version}{procedure.linked_resource_count ? ` · ${procedure.linked_resource_count} linked text resources` : ''}</option>)}
         </select>
       </label>
       {profile.procedure_skill_id && (() => {
