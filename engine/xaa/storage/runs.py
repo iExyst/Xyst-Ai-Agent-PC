@@ -1489,8 +1489,7 @@ class RunStore:
                 connection.execute(trigger)
             if previous_schema_version < 71:
                 telegram_update_columns = {
-                    str(row[1])
-                    for row in connection.execute("PRAGMA table_info(telegram_updates)")
+                    str(row[1]) for row in connection.execute("PRAGMA table_info(telegram_updates)")
                 }
                 if "topic_id" not in telegram_update_columns:
                     connection.execute(

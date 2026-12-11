@@ -698,8 +698,24 @@ class TelegramStore:
                 or image_rejection is not None
                 or document_bytes is not None
             ):
+                bot_suffix = f"@{identity.username.casefold()}" if identity.username else ""
+                is_help = content.casefold() in {
+                    "/start",
+                    "/help",
+                    f"/start{bot_suffix}" if bot_suffix else "/start",
+                    f"/help{bot_suffix}" if bot_suffix else "/help",
+                }
                 pair_match = PAIR_COMMAND.fullmatch(content)
-                if pair_match is not None:
+                if is_help:
+                    existing_binding = connection.execute(
+                        "SELECT session_id FROM channel_bindings WHERE channel='telegram' AND account_id=? AND external_identity=? AND authorized=1",
+                        (identity.account_id, user_key),
+                    ).fetchone()
+                    if existing_binding is not None:
+                        session_id = str(existing_binding["session_id"])
+                    state = "help"
+                    delivery_state = "pending"
+                elif pair_match is not None:
                     code_hash = self.hash_pairing_code(pair_match.group(1))
                     pairing = connection.execute(
                         "SELECT code_hash FROM telegram_pairing_codes WHERE code_hash=? AND expires_at>? AND consumed_at IS NULL",
@@ -747,6 +763,9 @@ class TelegramStore:
                         state = "paired"
                     else:
                         state = "pairing_rejected"
+                elif content.startswith("/"):
+                    state = "help"
+                    delivery_state = "pending"
                 elif user_key is not None:
                     binding = connection.execute(
                         "SELECT session_id FROM channel_bindings WHERE channel='telegram' AND account_id=? AND external_identity=? AND authorized=1",
@@ -858,7 +877,7 @@ class TelegramStore:
                             )
                             state = "queued"
                             delivery_state = "pending"
-            elif group and content and not PAIR_COMMAND.fullmatch(content):
+            elif group and content and not content.startswith("/"):
                 authorized_sender = connection.execute(
                     "SELECT 1 FROM channel_bindings WHERE channel='telegram' AND account_id=? AND external_identity=? AND authorized=1",
                     (identity.account_id, user_key),
@@ -966,7 +985,7 @@ class TelegramStore:
                 (utc_now(), account_id),
             )
             row = connection.execute(
-                "SELECT u.update_id,u.chat_id,u.topic_id,u.run_id,u.state,r.state AS run_state FROM telegram_updates u LEFT JOIN runs r ON r.id=u.run_id WHERE u.account_id=? AND u.delivery_state='pending' AND (u.state IN ('vision_unavailable','image_invalid') OR r.state IN (?,?,?,?)) ORDER BY u.update_id LIMIT 1",
+                "SELECT u.update_id,u.chat_id,u.topic_id,u.run_id,u.state,r.state AS run_state FROM telegram_updates u LEFT JOIN runs r ON r.id=u.run_id WHERE u.account_id=? AND u.delivery_state='pending' AND (u.state IN ('vision_unavailable','image_invalid','help') OR r.state IN (?,?,?,?)) ORDER BY u.update_id LIMIT 1",
                 (
                     account_id,
                     RunState.COMPLETED.value,
@@ -981,6 +1000,15 @@ class TelegramStore:
                 text = "I couldn't accept that image. Choose a vision-capable model and send a valid PNG or JPEG image."
             elif str(row["state"]) == "image_invalid":
                 text = "I couldn't read that image. Send a valid PNG or JPEG image within the documented size and dimension limits."
+            elif str(row["state"]) == "help":
+                text = (
+                    "X.A.A. can accept text objectives in private chats after pairing, and in "
+                    "owner-approved groups when your account is paired. To pair, open Messaging "
+                    "channels → Telegram in the desktop app, generate a one-time code, then send "
+                    "`/pair CODE` here within five minutes. Group messages are text-only; forum "
+                    "topic replies stay in their original topic. Use the desktop app to review "
+                    "runs and permissions."
+                )
             else:
                 events = connection.execute(
                     "SELECT payload FROM run_events WHERE run_id=? AND event_type='model.message' ORDER BY sequence DESC",

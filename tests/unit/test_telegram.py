@@ -367,6 +367,39 @@ def test_unpaired_users_and_group_chats_cannot_create_runs(workspace_tmp_path: P
         assert connection.execute("SELECT count(*) FROM channel_bindings").fetchone()[0] == 0
 
 
+def test_telegram_start_command_returns_local_help_without_creating_a_run(
+    workspace_tmp_path: Path,
+) -> None:
+    runs = RunStore(workspace_tmp_path / "telegram-help-command.sqlite3")
+    channel = TelegramStore(runs)
+    result = channel.process_update(
+        IDENTITY,
+        private_update(1, 555, "/start@xaa_test_bot"),
+        model=None,
+    )
+    unknown_command = channel.process_update(
+        IDENTITY, private_update(2, 555, "/not-a-command"), model=None
+    )
+    assert result["state"] == "help"
+    assert unknown_command["state"] == "help"
+    delivery = channel.claim_delivery(IDENTITY.account_id)
+    assert delivery is not None
+    assert delivery["chat_id"] == "555"
+    assert "generate a one-time code" in delivery["text"]
+    assert "/pair CODE" in delivery["text"]
+    channel.finish_delivery(
+        IDENTITY.account_id,
+        delivery["update_id"],
+        state="sent",
+        message_id=18,
+        text=delivery["text"],
+    )
+    assert channel.claim_delivery(IDENTITY.account_id) is not None
+    with runs.connection() as connection:
+        assert connection.execute("SELECT count(*) FROM runs").fetchone()[0] == 0
+        assert connection.execute("SELECT count(*) FROM channel_bindings").fetchone()[0] == 0
+
+
 def test_allowed_group_text_uses_isolated_forum_topic_sessions_and_delivery(
     workspace_tmp_path: Path,
 ) -> None:
@@ -398,6 +431,9 @@ def test_allowed_group_text_uses_isolated_forum_topic_sessions_and_delivery(
     bot_message = group_update(7, 77)
     bot_message["message"]["from"]["is_bot"] = True
     ignored_bot = channel.process_update(IDENTITY, bot_message, model="fixture/model")
+    group_command = channel.process_update(
+        IDENTITY, group_update(8, 77, "/help"), model="fixture/model"
+    )
     media = group_update(5, 77)
     media["message"].pop("text")
     media["message"]["photo"] = [{"file_id": "must-not-fetch"}]
@@ -407,6 +443,7 @@ def test_allowed_group_text_uses_isolated_forum_topic_sessions_and_delivery(
     assert duplicate["duplicate"] is True
     assert denied["state"] == ignored_media["state"] == "ignored"
     assert ignored_bot["state"] == "ignored"
+    assert group_command["state"] == "ignored"
     with runs.connection() as connection:
         sessions = connection.execute(
             "SELECT group_id,topic_id,session_id FROM telegram_group_sessions ORDER BY topic_id"
