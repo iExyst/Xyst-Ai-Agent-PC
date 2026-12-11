@@ -1,6 +1,10 @@
+## Verify exact-head Windows source acceptance (2026-12-11)
+
+Windows source workflow [48722644799](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/48722644799) passed on `18fe30cfd5dafa126c17f3a70bff72153a66d2f6`: **2,317 passed, 51 skipped in 1,142.22 seconds**. Browser/security, desktop/UI, API contract, and Windows offline-speech acceptance steps passed. The migration, WSL, installer, and Docker jobs were skipped by this push-triggered run; their latest full pass is [48717476122](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/48717476122) on the immediately preceding release revision. This run did not use a physical microphone or live model inference. Its 14 files (**16,584 bytes**) are preserved in [`.acceptance/hosted-source-48722644799/`](../../.acceptance/hosted-source-48722644799/). Overall progress remains approximately **74%**; the product is still unsigned and the broader Phase 9 parity remains partial.
+
 ## Record the single physical microphone retest (2026-12-11)
 
-The authorized 2-second local retest enumerated and selected a physical device and observed a live capture track, but all 34 sample windows had zero RMS. X.A.A. rejected silence, retained no audio, created no WAV, and stopped capture tracks; nothing was sent to transcription or model inference. Evidence is preserved in [the report](../.acceptance/physical-microphone-b46fe751-9a02-4072-8b71-21db0f10b4ef/report.json). Speech acceptance remains open for the final gate. No second attempt was made.
+The authorized 2-second local retest enumerated and selected a physical device and observed a live capture track, but all 34 sample windows had zero RMS. X.A.A. rejected silence, retained no audio, created no WAV, and stopped capture tracks; nothing was sent to transcription or model inference. Evidence is preserved in [the report](../../.acceptance/physical-microphone-b46fe751-9a02-4072-8b71-21db0f10b4ef/report.json). Speech acceptance remains open for the final gate. No second attempt was made.
 
 ## Normalize documented LINE postback parameters (2026-12-11)
 
