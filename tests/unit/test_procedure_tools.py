@@ -81,12 +81,22 @@ def test_procedure_catalog_keeps_external_pagination_independent_and_bounded() -
         catalog_sha256="0" * 64,
     )
     first = external_procedure_catalog_page(
-        [scan], limit=50, offset=0, category=None,
-        available_tools=set(), toolsets=set(), current_platform="windows",
+        [scan],
+        limit=50,
+        offset=0,
+        category=None,
+        available_tools=set(),
+        toolsets=set(),
+        current_platform="windows",
     )
     second = external_procedure_catalog_page(
-        [scan], limit=50, offset=50, category=None,
-        available_tools=set(), toolsets=set(), current_platform="windows",
+        [scan],
+        limit=50,
+        offset=50,
+        category=None,
+        available_tools=set(),
+        toolsets=set(),
+        current_platform="windows",
     )
     assert len(first["external_procedures"]) == 50
     assert first["external_next_offset"] == 50

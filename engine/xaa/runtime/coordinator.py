@@ -806,7 +806,7 @@ class Coordinator:
                 external_procedure_catalog_page(
                     ProcedureSearchRootStore(self.store).list_scans(),
                     limit=catalog_args.limit,
-                offset=catalog_args.external_offset,
+                    offset=catalog_args.external_offset,
                     category=catalog_args.category,
                     available_tools=available_tools,
                     toolsets=available_toolsets(available_tools),
