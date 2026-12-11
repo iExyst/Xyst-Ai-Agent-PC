@@ -5949,6 +5949,8 @@ export interface components {
             allowed_room_ids?: string[];
             /** Allowed User Ids */
             allowed_user_ids: string[];
+            /** Channel Access Token */
+            channel_access_token?: string | null;
             /**
              * Channel Secret
              * Format: password
@@ -5971,6 +5973,11 @@ export interface components {
             allowed_user_count: number;
             /** Configured */
             configured: boolean;
+            /**
+             * Image Ingress Configured
+             * @default false
+             */
+            image_ingress_configured: boolean;
             /**
              * Webhook Path
              * @default /webhooks/line

@@ -205,6 +205,7 @@ class WebhookChannelStatus(BaseModel):
 
 class LineChannelStatus(BaseModel):
     configured: bool
+    image_ingress_configured: bool = False
     allowed_user_count: int = Field(ge=0, le=100)
     allowed_group_count: int = Field(default=0, ge=0, le=100)
     allowed_room_count: int = Field(default=0, ge=0, le=100)
@@ -215,6 +216,7 @@ class LineChannelConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     channel_secret: SecretStr = Field(min_length=32, max_length=256)
+    channel_access_token: SecretStr | None = Field(default=None, min_length=16, max_length=4096)
     allowed_user_ids: list[str] = Field(min_length=1, max_length=100)
     allowed_group_ids: list[str] = Field(default_factory=list, max_length=100)
     allowed_room_ids: list[str] = Field(default_factory=list, max_length=100)

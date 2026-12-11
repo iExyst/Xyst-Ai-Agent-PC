@@ -76,13 +76,57 @@ def test_line_parser_normalizes_allowlistable_group_and_room_text() -> None:
     body, signature = _signed(payload)
 
     events = parse_line_webhook(secret=CHANNEL_SECRET, signature=signature, body=body)
-    assert len(events) == 2
+    assert len(events) == 3
     assert events[0].event_id == "evt-group"
     assert events[0].user_id == LINE_USER_ID
     assert events[0].group_id == group_id
     assert events[1].event_id == "evt-room"
     assert events[1].user_id == LINE_USER_ID
     assert events[1].room_id == room_id
+    assert events[2].event_id == "evt-image"
+    assert events[2].image_message_id == "msg-image"
+
+
+def test_line_parser_normalizes_first_party_image_and_ignores_external_images() -> None:
+    image_event = {
+        "type": "message",
+        "webhookEventId": "evt-image",
+        "source": {"type": "user", "userId": LINE_USER_ID},
+        "message": {"type": "image", "id": "line-image-1", "caption": "What is this?"},
+    }
+    external_event = {
+        **image_event,
+        "webhookEventId": "evt-external-image",
+        "message": {
+            "type": "image",
+            "id": "line-image-2",
+            "contentProvider": {"type": "external"},
+        },
+    }
+    body, signature = _signed({"events": [image_event, external_event]})
+
+    events = parse_line_webhook(secret=CHANNEL_SECRET, signature=signature, body=body)
+
+    assert len(events) == 1
+    assert events[0].image_message_id == "line-image-1"
+    assert events[0].text == "What is this?"
+
+
+def test_line_parser_uses_default_image_prompt_and_rejects_invalid_image_ids() -> None:
+    image_event = {
+        "type": "message",
+        "webhookEventId": "evt-image",
+        "source": {"type": "user", "userId": LINE_USER_ID},
+        "message": {"type": "image", "id": "line-image-1"},
+    }
+    body, signature = _signed({"events": [image_event]})
+    events = parse_line_webhook(secret=CHANNEL_SECRET, signature=signature, body=body)
+    assert events[0].text == "Describe the attached image."
+
+    image_event["message"] = {"type": "image", "id": "invalid/image/id"}
+    body, signature = _signed({"events": [image_event]})
+    with pytest.raises(InvalidLineWebhook, match="message ID"):
+        parse_line_webhook(secret=CHANNEL_SECRET, signature=signature, body=body)
 
 
 def test_line_parser_normalizes_allowlistable_postback_data() -> None:

@@ -5687,6 +5687,21 @@
             "title": "Allowed User Ids",
             "type": "array"
           },
+          "channel_access_token": {
+            "anyOf": [
+              {
+                "format": "password",
+                "maxLength": 4096,
+                "minLength": 16,
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Channel Access Token"
+          },
           "channel_secret": {
             "format": "password",
             "maxLength": 256,
@@ -5727,6 +5742,11 @@
           },
           "configured": {
             "title": "Configured",
+            "type": "boolean"
+          },
+          "image_ingress_configured": {
+            "default": false,
+            "title": "Image Ingress Configured",
             "type": "boolean"
           },
           "webhook_path": {

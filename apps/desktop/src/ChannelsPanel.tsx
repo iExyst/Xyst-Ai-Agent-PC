@@ -78,6 +78,7 @@ export function ChannelsPanel({client}:{client:EngineClient}) {
   const [confirmIdentityRevoke,setConfirmIdentityRevoke]=useState('');
   const [webhookSecret,setWebhookSecret]=useState('');
   const [lineChannelSecret,setLineChannelSecret]=useState('');
+  const [lineChannelAccessToken,setLineChannelAccessToken]=useState('');
   const [lineAllowedUserIds,setLineAllowedUserIds]=useState('');
   const [lineAllowedGroupIds,setLineAllowedGroupIds]=useState('');
   const [lineAllowedRoomIds,setLineAllowedRoomIds]=useState('');
@@ -184,8 +185,8 @@ export function ChannelsPanel({client}:{client:EngineClient}) {
   async function saveLineChannel() {
     setBusy(true);setError('');
     try {
-      setLineStatus(await client.setLineChannel({channel_secret:lineChannelSecret,allowed_user_ids:lineAllowedUserIds.split(',').map(value=>value.trim()).filter(Boolean),allowed_group_ids:lineAllowedGroupIds.split(',').map(value=>value.trim()).filter(Boolean),allowed_room_ids:lineAllowedRoomIds.split(',').map(value=>value.trim()).filter(Boolean)}));
-      setLineChannelSecret('');
+      setLineStatus(await client.setLineChannel({channel_secret:lineChannelSecret,channel_access_token:lineChannelAccessToken.trim()||null,allowed_user_ids:lineAllowedUserIds.split(',').map(value=>value.trim()).filter(Boolean),allowed_group_ids:lineAllowedGroupIds.split(',').map(value=>value.trim()).filter(Boolean),allowed_room_ids:lineAllowedRoomIds.split(',').map(value=>value.trim()).filter(Boolean)}));
+      setLineChannelSecret('');setLineChannelAccessToken('');
     }
     catch(failure) {setError(failure instanceof Error?failure.message:'Could not save LINE settings.');}
     finally {setBusy(false);}
@@ -193,7 +194,7 @@ export function ChannelsPanel({client}:{client:EngineClient}) {
 
   async function clearLineChannel() {
     setBusy(true);setError('');
-    try {setLineStatus(await client.clearLineChannel());setLineChannelSecret('');setLineAllowedUserIds('');setLineAllowedGroupIds('');setLineAllowedRoomIds('');}
+    try {setLineStatus(await client.clearLineChannel());setLineChannelSecret('');setLineChannelAccessToken('');setLineAllowedUserIds('');setLineAllowedGroupIds('');setLineAllowedRoomIds('');}
     catch(failure) {setError(failure instanceof Error?failure.message:'Could not clear LINE settings.');}
     finally {setBusy(false);}
   }
@@ -569,14 +570,15 @@ export function ChannelsPanel({client}:{client:EngineClient}) {
     <div className="controls"><button type="button" onClick={()=>void createWebhookRoute()} disabled={busy||!webhookRouteId.trim()||!webhookRouteName.trim()||!webhookCallbackUrl.trim()}>Add webhook route</button></div>
     {webhookRoutes.length>0&&<ul aria-label="Configured webhook routes">{webhookRoutes.map(route=><li key={route.id}><strong>{route.name}</strong> ({route.id}) — {route.callback_url} <span>{route.configured?'credential ready':'credential missing'}</span> <button type="button" onClick={()=>void rotateWebhookRouteCredential(route.id)} disabled={busy}>Rotate route secret</button> <button type="button" onClick={()=>void deleteWebhookRoute(route.id)} disabled={busy}>Remove route</button></li>)}</ul>}
     {webhookRouteSecret&&<div aria-label="New webhook route secret"><p>Copy this route secret to its sender now; it is shown once.</p><code>{webhookRouteSecret}</code><button type="button" onClick={()=>void navigator.clipboard.writeText(webhookRouteSecret).catch(()=>setError('Clipboard access failed; copy the displayed route secret manually.'))} disabled={busy}>Copy route secret</button></div>}
-    <h3>LINE (signed text ingress)</h3>
-    <p>Only allowlisted LINE users can start Observe-mode runs. Group or multi-person room text also requires that conversation ID to be allowlisted; media and LINE replies are not enabled. IDs and the channel secret are not read back, so re-enter the complete allowlists when changing settings. Configure your LINE webhook to reach <code>/webhooks/line</code> through an owner-managed HTTPS reverse proxy that exposes only this path; X.A.A. does not provide a public relay.</p>
+    <h3>LINE (signed text and image ingress)</h3>
+    <p>Only allowlisted LINE users can start Observe-mode runs. Group or multi-person room messages also require that conversation ID to be allowlisted. Optional LINE-hosted images require a channel access token and a vision-capable selected model; images are size-checked and stored with the run. Media other than images and LINE replies are not enabled. Secrets and IDs are not read back, so re-enter the complete settings when changing them. Configure your LINE webhook to reach <code>/webhooks/line</code> through an owner-managed HTTPS reverse proxy that exposes only this path; X.A.A. does not provide a public relay.</p>
     <label htmlFor="line-channel-secret">LINE channel secret</label><input id="line-channel-secret" type="password" autoComplete="new-password" value={lineChannelSecret} onChange={event=>setLineChannelSecret(event.target.value)} disabled={busy}/>
+    <label htmlFor="line-channel-access-token">LINE channel access token (optional, for image ingress)</label><input id="line-channel-access-token" type="password" autoComplete="new-password" value={lineChannelAccessToken} onChange={event=>setLineChannelAccessToken(event.target.value)} disabled={busy}/>
     <label htmlFor="line-allowed-user-ids">Authorized LINE user IDs (comma separated)</label><input id="line-allowed-user-ids" value={lineAllowedUserIds} onChange={event=>setLineAllowedUserIds(event.target.value)} placeholder="U followed by 32 lowercase hexadecimal characters" disabled={busy}/>
     <label htmlFor="line-allowed-group-ids">Authorized LINE group IDs (optional, comma separated)</label><input id="line-allowed-group-ids" value={lineAllowedGroupIds} onChange={event=>setLineAllowedGroupIds(event.target.value)} placeholder="C followed by 32 lowercase hexadecimal characters" disabled={busy}/>
     <label htmlFor="line-allowed-room-ids">Authorized LINE multi-person room IDs (optional, comma separated)</label><input id="line-allowed-room-ids" value={lineAllowedRoomIds} onChange={event=>setLineAllowedRoomIds(event.target.value)} placeholder="R followed by 32 lowercase hexadecimal characters" disabled={busy}/>
     <div className="controls"><button type="button" onClick={()=>void saveLineChannel()} disabled={busy||!lineChannelSecret||!lineAllowedUserIds.trim()}>Save LINE settings</button>{lineStatus?.configured&&<button type="button" onClick={()=>void clearLineChannel()} disabled={busy}>Clear LINE credentials</button>}</div>
-    {lineStatus&&<p role="status">{lineStatus.configured?`LINE is configured for ${lineStatus.allowed_user_count} allowlisted user(s), ${lineStatus.allowed_group_count} group(s) and ${lineStatus.allowed_room_count} multi-person room(s). Webhook path: ${lineStatus.webhook_path}`:'LINE is not configured.'}</p>}
+    {lineStatus&&<p role="status">{lineStatus.configured?`LINE is configured for ${lineStatus.allowed_user_count} allowlisted user(s), ${lineStatus.allowed_group_count} group(s) and ${lineStatus.allowed_room_count} multi-person room(s). Image ingress token: ${lineStatus.image_ingress_configured?'configured':'not configured'}. Webhook path: ${lineStatus.webhook_path}`:'LINE is not configured.'}</p>}
     <h3>Email (authorized senders)</h3>
     <p>Email uses IMAP over verified TLS and SMTP STARTTLS. Only exact allowed senders with a passing DMARC result from the configured receiving mail server can start Observe-mode runs. Replies are text only; ambiguous SMTP outcomes are never retried automatically.</p>
     <label htmlFor="email-address">Mailbox address</label><input id="email-address" type="email" autoComplete="username" value={emailAddress} onChange={event=>setEmailAddress(event.target.value)} disabled={busy}/>

@@ -9,11 +9,16 @@ import json
 import re
 from dataclasses import dataclass
 from typing import cast
+from urllib.parse import quote
+
+import httpx
 
 MAX_LINE_WEBHOOK_BYTES = 1_048_576
 MAX_LINE_EVENTS = 100
 MAX_LINE_TEXT_CHARS = 5_000
 MAX_LINE_POSTBACK_DATA_CHARS = 300
+MAX_LINE_IMAGE_BYTES = 3 * 1024 * 1024
+MAX_LINE_IMAGES_PER_WEBHOOK = 2
 _EVENT_ID = re.compile(r"[A-Za-z0-9._:-]{1,128}\Z")
 _USER_ID = re.compile(r"U[0-9a-f]{32}\Z")
 _GROUP_ID = re.compile(r"C[0-9a-f]{32}\Z")
@@ -24,12 +29,17 @@ class InvalidLineWebhook(ValueError):
     """A LINE webhook failed authentication or bounded payload validation."""
 
 
+class LineImageDownloadError(RuntimeError):
+    """A LINE image content request failed and may be retried by the webhook sender."""
+
+
 @dataclass(frozen=True, slots=True)
 class LineInboundEvent:
     event_id: str
     user_id: str
     group_id: str | None
     room_id: str | None
+    image_message_id: str | None
     text: str
     request_digest: str
 
@@ -88,14 +98,36 @@ def parse_line_webhook(
         if not isinstance(source_value, dict):
             raise InvalidLineWebhook("LINE event is missing source data.")
         source = cast(dict[str, object], source_value)
+        image_message_id: str | None = None
         if event_type == "message":
             message_value = event.get("message")
             if not isinstance(message_value, dict):
                 raise InvalidLineWebhook("LINE message event is missing message data.")
             message = cast(dict[str, object], message_value)
-            if message.get("type") != "text":
+            message_type = message.get("type")
+            if message_type == "text":
+                text = message.get("text")
+            elif message_type == "image":
+                message_id = message.get("id")
+                content_provider_value = message.get("contentProvider")
+                content_provider = (
+                    cast(dict[str, object], content_provider_value)
+                    if isinstance(content_provider_value, dict)
+                    else None
+                )
+                if content_provider is not None and content_provider.get("type") == "external":
+                    continue
+                if not isinstance(message_id, str) or _EVENT_ID.fullmatch(message_id) is None:
+                    raise InvalidLineWebhook("LINE image event is missing a valid message ID.")
+                image_message_id = message_id
+                caption = message.get("caption")
+                text = (
+                    caption
+                    if isinstance(caption, str) and caption.strip()
+                    else "Describe the attached image."
+                )
+            else:
                 continue
-            text = message.get("text")
         else:
             postback_value = event.get("postback")
             if not isinstance(postback_value, dict):
@@ -136,12 +168,12 @@ def parse_line_webhook(
             room_id = candidate_room_id
         elif source_type != "user":
             continue
-        if event_type == "message" and (
-            not isinstance(text, str) or not text.strip() or len(text) > MAX_LINE_TEXT_CHARS
-        ):
-            raise InvalidLineWebhook("LINE text message is empty or exceeds 5,000 characters.")
         if not isinstance(text, str):
             raise InvalidLineWebhook("LINE event data is not valid text.")
+        if event_type == "message" and len(text) > MAX_LINE_TEXT_CHARS:
+            raise InvalidLineWebhook("LINE text or image caption exceeds 5,000 characters.")
+        if not text.strip():
+            raise InvalidLineWebhook("LINE text message is empty.")
         canonical = json.dumps(event, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
         parsed.append(
             LineInboundEvent(
@@ -149,11 +181,70 @@ def parse_line_webhook(
                 user_id=user_id,
                 group_id=group_id,
                 room_id=room_id,
+                image_message_id=image_message_id,
                 text=text,
                 request_digest=hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
             )
         )
     return parsed
+
+
+async def download_line_message_image(
+    *,
+    message_id: str,
+    access_token: str,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> tuple[bytes, str, bytes | None, str | None]:
+    """Fetch and normalize one bounded image from LINE's fixed content API host."""
+    if _EVENT_ID.fullmatch(message_id) is None or not access_token:
+        raise ValueError("LINE image reference or access token is invalid.")
+    url = f"https://api-data.line.me/v2/bot/message/{quote(message_id, safe='')}/content"
+    try:
+        async with (
+            httpx.AsyncClient(
+                timeout=httpx.Timeout(8.0, connect=3.0),
+                follow_redirects=False,
+                trust_env=False,
+                transport=transport,
+            ) as client,
+            client.stream(
+                "GET", url, headers={"Authorization": f"Bearer {access_token}"}
+            ) as response,
+        ):
+            if response.status_code != 200:
+                if response.status_code == 429 or response.status_code >= 500:
+                    raise LineImageDownloadError(
+                        "LINE image content service is temporarily unavailable."
+                    )
+                raise ValueError("LINE image content is unavailable.")
+            declared_length = response.headers.get("content-length")
+            if declared_length is not None:
+                try:
+                    parsed_length = int(declared_length)
+                except ValueError:
+                    raise ValueError("LINE image has an invalid content length.") from None
+                if parsed_length < 0:
+                    raise ValueError("LINE image has an invalid content length.")
+                if parsed_length > MAX_LINE_IMAGE_BYTES:
+                    raise ValueError("LINE image exceeds the 3 MiB size limit.")
+            media_type = response.headers.get("content-type", "").split(";", 1)[0].lower()
+            if media_type not in {"image/png", "image/jpeg", "image/gif", "image/webp"}:
+                raise ValueError("LINE returned an unsupported image media type.")
+            content = bytearray()
+            async for chunk in response.aiter_bytes():
+                content.extend(chunk)
+                if len(content) > MAX_LINE_IMAGE_BYTES:
+                    raise ValueError("LINE image exceeds the 3 MiB size limit.")
+    except httpx.HTTPError:
+        raise LineImageDownloadError("LINE image content request failed.") from None
+
+    from xaa.runtime.image_input import decode_run_image_data_url
+
+    data_url = f"data:{media_type};base64," + base64.b64encode(content).decode("ascii")
+    try:
+        return decode_run_image_data_url(data_url)
+    except ValueError:
+        raise ValueError("LINE image failed bounded image validation.") from None
 
 
 def line_request_identity(event_id: str) -> str:
