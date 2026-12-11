@@ -5749,6 +5749,11 @@
             "title": "Image Ingress Configured",
             "type": "boolean"
           },
+          "media_ingress_configured": {
+            "default": false,
+            "title": "Media Ingress Configured",
+            "type": "boolean"
+          },
           "webhook_path": {
             "default": "/webhooks/line",
             "title": "Webhook Path",

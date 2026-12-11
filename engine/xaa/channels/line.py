@@ -19,6 +19,18 @@ MAX_LINE_TEXT_CHARS = 5_000
 MAX_LINE_POSTBACK_DATA_CHARS = 300
 MAX_LINE_IMAGE_BYTES = 3 * 1024 * 1024
 MAX_LINE_IMAGES_PER_WEBHOOK = 2
+MAX_LINE_DOCUMENT_BYTES = 4 * 1024 * 1024
+MAX_LINE_DOCUMENTS_PER_WEBHOOK = 1
+MAX_LINE_DOCUMENT_FILENAME_CHARS = 255
+LINE_DOCUMENT_MEDIA_TYPES = {
+    ".pdf": "application/pdf",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".txt": "text/plain",
+    ".md": "text/markdown",
+    ".markdown": "text/markdown",
+    ".csv": "text/csv",
+}
 _EVENT_ID = re.compile(r"[A-Za-z0-9._:-]{1,128}\Z")
 _USER_ID = re.compile(r"U[0-9a-f]{32}\Z")
 _GROUP_ID = re.compile(r"C[0-9a-f]{32}\Z")
@@ -40,6 +52,10 @@ class LineInboundEvent:
     group_id: str | None
     room_id: str | None
     image_message_id: str | None
+    document_message_id: str | None
+    document_filename: str | None
+    document_media_type: str | None
+    document_size_bytes: int | None
     text: str
     request_digest: str
 
@@ -99,6 +115,10 @@ def parse_line_webhook(
             raise InvalidLineWebhook("LINE event is missing source data.")
         source = cast(dict[str, object], source_value)
         image_message_id: str | None = None
+        document_message_id: str | None = None
+        document_filename: str | None = None
+        document_media_type: str | None = None
+        document_size_bytes: int | None = None
         if event_type == "message":
             message_value = event.get("message")
             if not isinstance(message_value, dict):
@@ -126,6 +146,33 @@ def parse_line_webhook(
                     if isinstance(caption, str) and caption.strip()
                     else "Describe the attached image."
                 )
+            elif message_type == "file":
+                message_id = message.get("id")
+                filename = message.get("fileName")
+                file_size = message.get("fileSize")
+                if not isinstance(message_id, str) or _EVENT_ID.fullmatch(message_id) is None:
+                    raise InvalidLineWebhook("LINE file event is missing a valid message ID.")
+                if (
+                    not isinstance(filename, str)
+                    or not filename.strip()
+                    or len(filename) > MAX_LINE_DOCUMENT_FILENAME_CHARS
+                    or any(ord(character) < 32 or character in "/\\:" for character in filename)
+                    or filename in {".", ".."}
+                    or not isinstance(file_size, int)
+                    or isinstance(file_size, bool)
+                    or file_size <= 0
+                ):
+                    raise InvalidLineWebhook("LINE file event metadata is invalid.")
+                media_type = LINE_DOCUMENT_MEDIA_TYPES.get(
+                    "." + filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+                )
+                if media_type is None:
+                    continue
+                document_message_id = message_id
+                document_filename = filename
+                document_media_type = media_type
+                document_size_bytes = file_size
+                text = "Review the attached document."
             else:
                 continue
         else:
@@ -182,6 +229,10 @@ def parse_line_webhook(
                 group_id=group_id,
                 room_id=room_id,
                 image_message_id=image_message_id,
+                document_message_id=document_message_id,
+                document_filename=document_filename,
+                document_media_type=document_media_type,
+                document_size_bytes=document_size_bytes,
                 text=text,
                 request_digest=hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
             )
@@ -196,8 +247,54 @@ async def download_line_message_image(
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> tuple[bytes, str, bytes | None, str | None]:
     """Fetch and normalize one bounded image from LINE's fixed content API host."""
+    content, media_type = await download_line_message_content(
+        message_id=message_id,
+        access_token=access_token,
+        max_bytes=MAX_LINE_IMAGE_BYTES,
+        allowed_media_types={"image/png", "image/jpeg", "image/gif", "image/webp"},
+        transport=transport,
+        content_label="image",
+    )
+
+    from xaa.runtime.image_input import decode_run_image_data_url
+
+    data_url = f"data:{media_type};base64," + base64.b64encode(content).decode("ascii")
+    try:
+        return decode_run_image_data_url(data_url)
+    except ValueError:
+        raise ValueError("LINE image failed bounded image validation.") from None
+
+
+async def download_line_message_document(
+    *,
+    message_id: str,
+    access_token: str,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> bytes:
+    """Fetch a bounded document from LINE's fixed content API host."""
+    content, _ = await download_line_message_content(
+        message_id=message_id,
+        access_token=access_token,
+        max_bytes=MAX_LINE_DOCUMENT_BYTES,
+        allowed_media_types=None,
+        transport=transport,
+        content_label="document",
+    )
+    return content
+
+
+async def download_line_message_content(
+    *,
+    message_id: str,
+    access_token: str,
+    max_bytes: int,
+    allowed_media_types: set[str] | None,
+    transport: httpx.AsyncBaseTransport | None,
+    content_label: str,
+) -> tuple[bytes, str]:
+    """Stream bounded raw content from the fixed LINE content API host."""
     if _EVENT_ID.fullmatch(message_id) is None or not access_token:
-        raise ValueError("LINE image reference or access token is invalid.")
+        raise ValueError(f"LINE {content_label} reference or access token is invalid.")
     url = f"https://api-data.line.me/v2/bot/message/{quote(message_id, safe='')}/content"
     try:
         async with (
@@ -219,37 +316,32 @@ async def download_line_message_image(
             if response.status_code != 200:
                 if response.status_code == 429 or response.status_code >= 500:
                     raise LineImageDownloadError(
-                        "LINE image content service is temporarily unavailable."
+                        f"LINE {content_label} content service is temporarily unavailable."
                     )
-                raise ValueError("LINE image content is unavailable.")
+                raise ValueError(f"LINE {content_label} content is unavailable.")
             declared_length = response.headers.get("content-length")
             if declared_length is not None:
                 try:
                     parsed_length = int(declared_length)
                 except ValueError:
-                    raise ValueError("LINE image has an invalid content length.") from None
+                    raise ValueError(
+                        f"LINE {content_label} has an invalid content length."
+                    ) from None
                 if parsed_length < 0:
-                    raise ValueError("LINE image has an invalid content length.")
-                if parsed_length > MAX_LINE_IMAGE_BYTES:
-                    raise ValueError("LINE image exceeds the 3 MiB size limit.")
+                    raise ValueError(f"LINE {content_label} has an invalid content length.")
+                if parsed_length > max_bytes:
+                    raise ValueError(f"LINE {content_label} exceeds its size limit.")
             media_type = response.headers.get("content-type", "").split(";", 1)[0].lower()
-            if media_type not in {"image/png", "image/jpeg", "image/gif", "image/webp"}:
-                raise ValueError("LINE returned an unsupported image media type.")
+            if allowed_media_types is not None and media_type not in allowed_media_types:
+                raise ValueError(f"LINE returned an unsupported {content_label} media type.")
             content = bytearray()
             async for chunk in response.aiter_raw():
                 content.extend(chunk)
-                if len(content) > MAX_LINE_IMAGE_BYTES:
-                    raise ValueError("LINE image exceeds the 3 MiB size limit.")
+                if len(content) > max_bytes:
+                    raise ValueError(f"LINE {content_label} exceeds its size limit.")
     except httpx.HTTPError:
-        raise LineImageDownloadError("LINE image content request failed.") from None
-
-    from xaa.runtime.image_input import decode_run_image_data_url
-
-    data_url = f"data:{media_type};base64," + base64.b64encode(content).decode("ascii")
-    try:
-        return decode_run_image_data_url(data_url)
-    except ValueError:
-        raise ValueError("LINE image failed bounded image validation.") from None
+        raise LineImageDownloadError(f"LINE {content_label} content request failed.") from None
+    return bytes(content), media_type
 
 
 def line_request_identity(event_id: str) -> str:

@@ -129,6 +129,62 @@ def test_line_parser_uses_default_image_prompt_and_rejects_invalid_image_ids() -
         parse_line_webhook(secret=CHANNEL_SECRET, signature=signature, body=body)
 
 
+def test_line_parser_accepts_supported_file_metadata_and_ignores_unsupported_files() -> None:
+    document_event = {
+        "type": "message",
+        "webhookEventId": "evt-document",
+        "source": {"type": "user", "userId": LINE_USER_ID},
+        "message": {
+            "type": "file",
+            "id": "line-document-1",
+            "fileName": "notes.csv",
+            "fileSize": 24,
+        },
+    }
+    unsupported_event = {
+        **document_event,
+        "webhookEventId": "evt-unsupported-document",
+        "message": {
+            "type": "file",
+            "id": "line-document-2",
+            "fileName": "archive.zip",
+            "fileSize": 24,
+        },
+    }
+    body, signature = _signed({"events": [document_event, unsupported_event]})
+
+    events = parse_line_webhook(secret=CHANNEL_SECRET, signature=signature, body=body)
+
+    assert len(events) == 1
+    assert events[0].document_message_id == "line-document-1"
+    assert events[0].document_filename == "notes.csv"
+    assert events[0].document_media_type == "text/csv"
+    assert events[0].document_size_bytes == 24
+    assert events[0].text == "Review the attached document."
+
+
+@pytest.mark.parametrize(
+    "filename,file_size",
+    [("../notes.csv", 24), ("notes.csv", 0), ("x" * 256 + ".txt", 1), ("notes.csv", True)],
+)
+def test_line_parser_rejects_invalid_file_metadata(filename: str, file_size: object) -> None:
+    event = {
+        "type": "message",
+        "webhookEventId": "evt-invalid-document",
+        "source": {"type": "user", "userId": LINE_USER_ID},
+        "message": {
+            "type": "file",
+            "id": "line-document-invalid",
+            "fileName": filename,
+            "fileSize": file_size,
+        },
+    }
+    body, signature = _signed({"events": [event]})
+
+    with pytest.raises(InvalidLineWebhook, match="file event metadata"):
+        parse_line_webhook(secret=CHANNEL_SECRET, signature=signature, body=body)
+
+
 def test_line_parser_normalizes_allowlistable_postback_data() -> None:
     event = {
         "type": "postback",

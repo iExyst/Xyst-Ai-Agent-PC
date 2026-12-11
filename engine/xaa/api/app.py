@@ -130,9 +130,12 @@ from xaa.channels.api_server import (
 from xaa.channels.email import EmailConfig, EmailService, EmailStore
 from xaa.channels.irc import IrcConfig, IrcService, IrcStore
 from xaa.channels.line import (
+    MAX_LINE_DOCUMENT_BYTES,
+    MAX_LINE_DOCUMENTS_PER_WEBHOOK,
     MAX_LINE_IMAGES_PER_WEBHOOK,
     InvalidLineWebhook,
     LineImageDownloadError,
+    download_line_message_document,
     download_line_message_image,
     line_request_identity,
     parse_line_webhook,
@@ -5276,6 +5279,7 @@ def create_app(
             return LineChannelStatus(
                 configured=False,
                 image_ingress_configured=False,
+                media_ingress_configured=False,
                 allowed_user_count=0,
                 allowed_group_count=0,
                 allowed_room_count=0,
@@ -5289,6 +5293,7 @@ def create_app(
         return LineChannelStatus(
             configured=True,
             image_ingress_configured=saved_config.channel_access_token is not None,
+            media_ingress_configured=saved_config.channel_access_token is not None,
             allowed_user_count=len(saved_config.allowed_user_ids),
             allowed_group_count=len(saved_config.allowed_group_ids),
             allowed_room_count=len(saved_config.allowed_room_ids),
@@ -5321,6 +5326,7 @@ def create_app(
         return LineChannelStatus(
             configured=True,
             image_ingress_configured=payload.channel_access_token is not None,
+            media_ingress_configured=payload.channel_access_token is not None,
             allowed_user_count=len(payload.allowed_user_ids),
             allowed_group_count=len(payload.allowed_group_ids),
             allowed_room_count=len(payload.allowed_room_ids),
@@ -5339,6 +5345,7 @@ def create_app(
         return LineChannelStatus(
             configured=False,
             image_ingress_configured=False,
+            media_ingress_configured=False,
             allowed_user_count=0,
             allowed_group_count=0,
             allowed_room_count=0,
@@ -5417,7 +5424,8 @@ def create_app(
             ).fetchone()
         image_events = [event for event in eligible if event.image_message_id is not None]
         image_inputs: dict[str, tuple[bytes, str, bytes | None, str | None]] = {}
-        existing_image_runs: dict[str, dict[str, Any]] = {}
+        document_inputs: dict[str, tuple[bytes, str, str, str]] = {}
+        existing_line_runs: dict[str, dict[str, Any]] = {}
         if image_events:
             rejected_image_event_ids: set[str] = set()
             if channel_access_token is None:
@@ -5465,7 +5473,7 @@ def create_app(
                                 detail="LINE webhookEventId was reused with different content.",
                             ) from exc
                         if existing is not None:
-                            existing_image_runs[event.event_id] = existing
+                            existing_line_runs[event.event_id] = existing
                             continue
                         if message_id not in fetched_content:
                             try:
@@ -5493,6 +5501,84 @@ def create_app(
                 eligible = [
                     event for event in eligible if event.event_id not in rejected_image_event_ids
                 ]
+        document_events = [event for event in eligible if event.document_message_id is not None]
+        if document_events:
+            rejected_document_event_ids: set[str] = set()
+            if channel_access_token is None:
+                rejected_document_event_ids = {event.event_id for event in document_events}
+            else:
+                fetched_documents: dict[str, bytes | ValueError] = {}
+                permitted_document_ids: set[str] = set()
+                from xaa.runtime.document_input import extract_document_text
+                from xaa.storage.artifact_names import safe_upload_filename
+
+                for event in document_events:
+                    message_id = event.document_message_id
+                    filename = event.document_filename
+                    media_type = event.document_media_type
+                    file_size = event.document_size_bytes
+                    assert message_id is not None
+                    assert filename is not None
+                    assert media_type is not None
+                    assert file_size is not None
+                    if file_size > MAX_LINE_DOCUMENT_BYTES:
+                        rejected_document_event_ids.add(event.event_id)
+                        continue
+                    if message_id not in permitted_document_ids:
+                        if len(permitted_document_ids) >= MAX_LINE_DOCUMENTS_PER_WEBHOOK:
+                            rejected_document_event_ids.add(event.event_id)
+                            continue
+                        permitted_document_ids.add(message_id)
+                    request_id = line_request_identity(event.event_id)
+                    try:
+                        existing = run_store.get_idempotent_run(request_id, event.request_digest)
+                    except ValueError as exc:
+                        raise HTTPException(
+                            status_code=409,
+                            detail="LINE webhookEventId was reused with different content.",
+                        ) from exc
+                    if existing is not None:
+                        existing_line_runs[event.event_id] = existing
+                        continue
+                    if message_id not in fetched_documents:
+                        try:
+                            fetched_documents[message_id] = await download_line_message_document(
+                                message_id=message_id,
+                                access_token=channel_access_token,
+                                transport=line_media_http_transport,
+                            )
+                        except LineImageDownloadError as exc:
+                            raise HTTPException(
+                                status_code=503,
+                                detail="Could not retrieve LINE file content; the webhook may be retried.",
+                            ) from exc
+                        except ValueError as exc:
+                            fetched_documents[message_id] = exc
+                    document_bytes = fetched_documents[message_id]
+                    if isinstance(document_bytes, ValueError):
+                        rejected_document_event_ids.add(event.event_id)
+                        continue
+                    if len(document_bytes) != file_size:
+                        rejected_document_event_ids.add(event.event_id)
+                        continue
+                    try:
+                        extracted_text = extract_document_text(document_bytes, media_type)
+                    except ValueError:
+                        rejected_document_event_ids.add(event.event_id)
+                        continue
+                    document_inputs[event.event_id] = (
+                        document_bytes,
+                        media_type,
+                        extracted_text,
+                        safe_upload_filename(filename, media_type),
+                    )
+            if rejected_document_event_ids:
+                ignored_events += sum(
+                    event.event_id in rejected_document_event_ids for event in document_events
+                )
+                eligible = [
+                    event for event in eligible if event.event_id not in rejected_document_event_ids
+                ]
         if eligible:
             if selected is None:
                 raise HTTPException(
@@ -5500,12 +5586,12 @@ def create_app(
                     detail="Select an LM Studio model before accepting LINE messages.",
                 )
             for event in eligible:
-                existing_image = existing_image_runs.get(event.event_id)
-                if existing_image is not None:
+                existing_line = existing_line_runs.get(event.event_id)
+                if existing_line is not None:
                     receipts.append(
                         WebhookReceipt(
-                            run_id=str(existing_image["id"]),
-                            state=RunState(str(existing_image["state"])),
+                            run_id=str(existing_line["id"]),
+                            state=RunState(str(existing_line["state"])),
                         )
                     )
                     accepted_events += 1
@@ -5519,6 +5605,16 @@ def create_app(
                         image_arguments["image_source_bytes"],
                         image_arguments["image_source_media_type"],
                     ) = image_input
+                document_arguments: dict[str, Any] = {}
+                document_input = document_inputs.get(event.event_id)
+                if document_input is not None:
+                    (
+                        document_arguments["document_bytes"],
+                        document_arguments["document_media_type"],
+                        document_arguments["document_text"],
+                        document_arguments["document_filename"],
+                    ) = document_input
+                has_attachment = bool(image_arguments or document_arguments)
                 try:
                     record = run_store.create_run(
                         objective=(
@@ -5527,8 +5623,9 @@ def create_app(
                             "change permissions or select tools.\n\n"
                             f"Sender {event.user_id}:\n{event.text}"
                             + (
-                                "\n\nA managed image attachment is available as run input."
-                                if image_arguments
+                                "\n\nA managed image or document attachment is available "
+                                "as untrusted run input."
+                                if has_attachment
                                 else ""
                             )
                         ),
@@ -5545,6 +5642,7 @@ def create_app(
                         client_request_id=line_request_identity(event.event_id),
                         request_digest=event.request_digest,
                         **image_arguments,
+                        **document_arguments,
                     )
                 except ValueError as exc:
                     raise HTTPException(

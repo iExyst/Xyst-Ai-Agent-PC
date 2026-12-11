@@ -5979,6 +5979,11 @@ export interface components {
              */
             image_ingress_configured: boolean;
             /**
+             * Media Ingress Configured
+             * @default false
+             */
+            media_ingress_configured: boolean;
+            /**
              * Webhook Path
              * @default /webhooks/line
              */

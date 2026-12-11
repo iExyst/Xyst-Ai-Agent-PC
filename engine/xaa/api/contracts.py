@@ -206,6 +206,7 @@ class WebhookChannelStatus(BaseModel):
 class LineChannelStatus(BaseModel):
     configured: bool
     image_ingress_configured: bool = False
+    media_ingress_configured: bool = False
     allowed_user_count: int = Field(ge=0, le=100)
     allowed_group_count: int = Field(default=0, ge=0, le=100)
     allowed_room_count: int = Field(default=0, ge=0, le=100)

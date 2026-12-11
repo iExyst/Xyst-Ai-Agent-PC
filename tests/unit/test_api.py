@@ -634,6 +634,7 @@ def test_line_channel_config_and_signed_direct_message_are_allowlisted_and_idemp
         assert initial.json() == {
             "configured": False,
             "image_ingress_configured": False,
+            "media_ingress_configured": False,
             "allowed_user_count": 0,
             "allowed_group_count": 0,
             "allowed_room_count": 0,
@@ -646,6 +647,7 @@ def test_line_channel_config_and_signed_direct_message_are_allowlisted_and_idemp
         legacy_config = client.get("/channels/line", headers=headers)
         assert legacy_config.status_code == 200
         assert legacy_config.json()["image_ingress_configured"] is False
+        assert legacy_config.json()["media_ingress_configured"] is False
         assert legacy_config.json()["allowed_group_count"] == 0
         assert legacy_config.json()["allowed_room_count"] == 0
 
@@ -662,6 +664,7 @@ def test_line_channel_config_and_signed_direct_message_are_allowlisted_and_idemp
         )
         assert configured.status_code == 200, configured.text
         assert configured.json()["image_ingress_configured"] is True
+        assert configured.json()["media_ingress_configured"] is True
         assert configured.json()["allowed_user_count"] == 1
         assert configured.json()["allowed_group_count"] == 1
         assert configured.json()["allowed_room_count"] == 1
@@ -982,7 +985,138 @@ def test_line_image_ingress_is_allowlisted_bounded_and_idempotent(workspace_tmp_
     image = next(item for item in artifacts if item["provenance"] == "user.input_image")
     assert image["media_type"] == "image/png"
     assert image["sha256"] == hashlib.sha256(png).hexdigest()
-    assert "managed image attachment is available" in store.get_run(run_id)["objective"]
+    assert "managed image or document attachment is available" in store.get_run(run_id)["objective"]
+
+
+def test_line_document_ingress_is_allowlisted_bounded_and_idempotent(workspace_tmp_path):
+    class Credentials:
+        def __init__(self):
+            self.values: dict[str, str] = {}
+
+        def get(self, profile="lm-studio"):
+            return self.values.get(profile)
+
+        def set(self, token, profile="lm-studio"):
+            self.values[profile] = token
+
+        def delete(self, profile="lm-studio"):
+            self.values.pop(profile, None)
+
+    document = b"item,quantity\napple,2\n"
+    secret = "line-channel-secret-" + "a" * 32
+    access_token = "line-access-token-that-is-long-enough"
+    allowed_user = "U" + "a" * 32
+    denied_user = "U" + "b" * 32
+    media_requests: list[httpx.Request] = []
+
+    class DocumentStream(httpx.AsyncByteStream):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            yield document
+
+        async def aclose(self) -> None:
+            return None
+
+    async def serve_document(request: httpx.Request) -> httpx.Response:
+        media_requests.append(request)
+        return httpx.Response(
+            200,
+            headers={"content-type": "application/octet-stream"},
+            stream=DocumentStream(),
+        )
+
+    store = RunStore(workspace_tmp_path / "line-document.sqlite3")
+    app = create_app(
+        FakeProvider(),
+        SecretStr(TOKEN),
+        store=store,
+        credential_store=Credentials(),
+        line_media_http_transport=httpx.MockTransport(serve_document),
+    )
+    with store.connection() as connection:
+        connection.execute(
+            "UPDATE provider_profiles SET selected_model='fixture/model' WHERE id='lm-studio'"
+        )
+    headers = {"Authorization": f"Bearer {TOKEN}"}
+    with TestClient(app) as client:
+        saved = client.put(
+            "/channels/line",
+            headers=headers,
+            json={
+                "channel_secret": secret,
+                "channel_access_token": access_token,
+                "allowed_user_ids": [allowed_user],
+            },
+        )
+        assert saved.status_code == 200, saved.text
+
+        def document_webhook(
+            user_id: str, event_id: str, *, declared_size: int | None = None
+        ) -> bytes:
+            return json.dumps(
+                {
+                    "events": [
+                        {
+                            "type": "message",
+                            "webhookEventId": event_id,
+                            "source": {"type": "user", "userId": user_id},
+                            "message": {
+                                "type": "file",
+                                "id": "line-document-1",
+                                "fileName": "notes.csv",
+                                "fileSize": len(document)
+                                if declared_size is None
+                                else declared_size,
+                            },
+                        }
+                    ]
+                },
+                separators=(",", ":"),
+            ).encode()
+
+        def signed_headers(body: bytes) -> dict[str, str]:
+            signature = base64.b64encode(
+                hmac.new(secret.encode(), body, hashlib.sha256).digest()
+            ).decode()
+            return {"X-Line-Signature": signature}
+
+        denied_body = document_webhook(denied_user, "line-document-denied")
+        denied = client.post(
+            "/webhooks/line", content=denied_body, headers=signed_headers(denied_body)
+        )
+        assert denied.status_code == 202
+        assert denied.json() == {"accepted_events": 0, "ignored_events": 1, "runs": []}
+        assert media_requests == []
+
+        oversized_body = document_webhook(
+            allowed_user, "line-document-oversized", declared_size=4 * 1024 * 1024 + 1
+        )
+        oversized = client.post(
+            "/webhooks/line", content=oversized_body, headers=signed_headers(oversized_body)
+        )
+        assert oversized.status_code == 202
+        assert oversized.json() == {"accepted_events": 0, "ignored_events": 1, "runs": []}
+        assert media_requests == []
+
+        body = document_webhook(allowed_user, "line-document-accepted")
+        accepted = client.post("/webhooks/line", content=body, headers=signed_headers(body))
+        replay = client.post("/webhooks/line", content=body, headers=signed_headers(body))
+        assert accepted.status_code == 202, accepted.text
+        assert replay.status_code == 202, replay.text
+        assert accepted.json()["runs"][0]["run_id"] == replay.json()["runs"][0]["run_id"]
+        assert len(media_requests) == 1
+        assert str(media_requests[0].url) == (
+            "https://api-data.line.me/v2/bot/message/line-document-1/content"
+        )
+        assert media_requests[0].headers["authorization"] == f"Bearer {access_token}"
+        assert media_requests[0].headers["accept-encoding"] == "identity"
+
+    run_id = accepted.json()["runs"][0]["run_id"]
+    artifacts = store.list_artifacts(run_id)
+    attachment = next(item for item in artifacts if item["provenance"] == "user.input_document")
+    assert attachment["media_type"] == "text/csv"
+    assert attachment["sha256"] == hashlib.sha256(document).hexdigest()
+    assert attachment["original_filename"] == "notes.csv"
+    assert store.document_text(run_id) == "item,quantity\napple,2"
 
 
 def test_configured_webhook_route_pins_destination_and_secret_to_owner_config(workspace_tmp_path):
