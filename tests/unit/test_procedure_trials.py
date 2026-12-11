@@ -49,6 +49,20 @@ def queue(store, root, skill, hermes_session_id=None):
     )
 
 
+def test_run_creation_rejects_procedure_owned_by_a_different_project(workspace_tmp_path):
+    project_a = workspace_tmp_path / "project-a"
+    project_b = workspace_tmp_path / "project-b"
+    project_a.mkdir()
+    project_b.mkdir()
+    store = RunStore(workspace_tmp_path / "procedure-scope-run.sqlite3")
+    skill = SkillStore(store).create(draft(), scope_path=str(project_a))
+
+    with pytest.raises(ValueError, match="exact workspace"):
+        queue(store, project_b, skill)
+    with store.connection() as connection:
+        assert connection.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 0
+
+
 async def test_explicit_trial_uses_immutable_snapshot_after_revision_and_deletion(
     workspace_tmp_path,
 ):

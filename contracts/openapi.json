@@ -11045,6 +11045,17 @@
             "title": "Pinned",
             "type": "boolean"
           },
+          "scope_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Path"
+          },
           "updated_at": {
             "format": "date-time",
             "title": "Updated At",
@@ -24003,6 +24014,24 @@
       },
       "post": {
         "operationId": "create_skill_skills_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "scope_path",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Scope Path"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {

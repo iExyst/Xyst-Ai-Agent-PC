@@ -740,8 +740,9 @@ export class EngineClient {
   installSkillPythonDependencyEnvironment(id:string,version:number,digest:string): Promise<components['schemas']['PythonDependencyLockRecord']> { return this.#request(`/skills/${encodeURIComponent(id)}/versions/${version}/python-dependency-locks/${encodeURIComponent(digest)}/install`,{method:'POST'}); }
   removeSkillPythonDependencyEnvironment(id:string,version:number,digest:string): Promise<components['schemas']['PythonDependencyLockRecord']> { return this.#request(`/skills/${encodeURIComponent(id)}/versions/${version}/python-dependency-locks/${encodeURIComponent(digest)}/install`,{method:'DELETE'}); }
   reviewSkillPythonDependencyLock(id:string,version:number,digest:string,decision:components['schemas']['SkillPythonDependencyReview']): Promise<components['schemas']['PythonDependencyLockRecord']> { return this.#request(`/skills/${encodeURIComponent(id)}/versions/${version}/python-dependency-locks/${encodeURIComponent(digest)}/review`,{method:'POST',body:JSON.stringify(decision)}); }
-  saveSkill(draft:components['schemas']['SkillDraft'],id?:string,expectedVersion?:number): Promise<components['schemas']['SkillSummary']> {
-    return this.#request(id?`/skills/${encodeURIComponent(id)}/versions`:'/skills',{method:'POST',body:JSON.stringify(id?{...draft,expected_version:expectedVersion}:draft)});
+  saveSkill(draft:components['schemas']['SkillDraft'],id?:string,expectedVersion?:number,scopePath?:string): Promise<components['schemas']['SkillSummary']> {
+    const path=!id&&scopePath?`?scope_path=${encodeURIComponent(scopePath)}`:'';
+    return this.#request(id?`/skills/${encodeURIComponent(id)}/versions`:`/skills${path}`,{method:'POST',body:JSON.stringify(id?{...draft,expected_version:expectedVersion}:draft)});
   }
   skillTrials(id:string,version:number): Promise<components['schemas']['SkillTrialRun'][]> { return this.#request(`/skills/${encodeURIComponent(id)}/versions/${version}/trials`); }
   evaluateSkill(id:string,version:number,review:components['schemas']['SkillEvaluation']): Promise<components['schemas']['SkillVersion']> { return this.#request(`/skills/${encodeURIComponent(id)}/versions/${version}/evaluations`,{method:'POST',body:JSON.stringify(review)}); }

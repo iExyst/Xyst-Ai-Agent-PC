@@ -3220,11 +3220,17 @@ def create_app(
         return skill_store.list()
 
     @app.post("/skills", status_code=201, response_model=SkillSummary)
-    def create_skill(payload: SkillDraft, _: None = Depends(authenticate)) -> dict[str, Any]:
+    def create_skill(
+        payload: SkillDraft,
+        scope_path: str | None = None,
+        _: None = Depends(authenticate),
+    ) -> dict[str, Any]:
         try:
-            return skill_store.create(payload)
+            return skill_store.create(payload, scope_path=scope_path)
         except SkillConflict as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     @app.get("/skills/{skill_id}", response_model=SkillSummary)
     def get_skill(skill_id: str, _: None = Depends(authenticate)) -> dict[str, Any]:

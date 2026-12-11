@@ -1284,6 +1284,30 @@ async def test_model_catalog_lists_untrusted_metadata_without_selecting_procedur
             required_permissions=[],
         )
     )
+    command_workspace = workspace_tmp_path / "command-workspace"
+    command_workspace.mkdir()
+    other_workspace = workspace_tmp_path / "other-workspace"
+    other_workspace.mkdir()
+    project_visible = SkillStore(store).create(
+        SkillDraft(
+            name="Project scoped visible",
+            content="Only for this project.",
+            category="engineering",
+            required_tools=[],
+            required_permissions=[],
+        ),
+        scope_path=str(command_workspace),
+    )
+    SkillStore(store).create(
+        SkillDraft(
+            name="Project scoped hidden",
+            content="Only for another project.",
+            category="engineering",
+            required_tools=[],
+            required_permissions=[],
+        ),
+        scope_path=str(other_workspace),
+    )
 
     def add_imported(name, declared):
         return SkillStore(store).import_agent_plugin(
@@ -1321,6 +1345,7 @@ async def test_model_catalog_lists_untrusted_metadata_without_selecting_procedur
         "Unknown fallback stays visible",
         "Always visible",
         "Current platform",
+        "Project scoped visible",
     }
     add_imported("Requires files", {"hermes_toolsets": ["files"]})
     add_imported("Requires read file", {"hermes_required_tools": ["read_file"]})
@@ -1333,8 +1358,6 @@ async def test_model_catalog_lists_untrusted_metadata_without_selecting_procedur
     add_imported("Current platform", {"platforms": [current_platform]})
     add_imported("Other platform", {"platforms": [other_platform]})
 
-    command_workspace = workspace_tmp_path / "command-workspace"
-    command_workspace.mkdir()
     run_id = store.create_run(
         objective="Find a reusable procedure",
         acceptance_criteria=[],
@@ -1381,11 +1404,13 @@ async def test_model_catalog_lists_untrusted_metadata_without_selecting_procedur
             assert result["trust"] == "untrusted_procedure_metadata"
             assert result["selection"] == "explicit_user_only"
             assert {item["name"] for item in result["procedures"]} == expected_visible
+            assert all("scope_path" not in item for item in result["procedures"])
             catalog_fixture = next(
                 item for item in result["procedures"] if item["name"] == "Catalog fixture"
             )
             assert catalog_fixture["id"] == procedure["id"]
             assert catalog_fixture["category"] == "engineering"
+            assert any(item["id"] == project_visible["id"] for item in result["procedures"])
             return {
                 "choices": [
                     {"message": {"role": "assistant", "content": "Ask the user to select it."}}

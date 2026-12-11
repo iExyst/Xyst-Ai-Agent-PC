@@ -795,6 +795,7 @@ class Coordinator:
                 limit=catalog_args.limit,
                 offset=catalog_args.offset,
                 category=catalog_args.category,
+                workspace=run.get("workspace"),
                 available_tools=available_tools,
                 toolsets=available_toolsets(available_tools),
                 current_platform=execution_platform,

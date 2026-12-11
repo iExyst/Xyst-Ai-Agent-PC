@@ -5,6 +5,7 @@ import binascii
 import builtins
 import hashlib
 import json
+import os
 import re
 import sqlite3
 import sys
@@ -49,6 +50,24 @@ SUPPORTED_PROCEDURE_BINARY_MEDIA_TYPES = frozenset(
 def is_text_asset_media_type(media_type: str) -> bool:
     """Whether a versioned package asset is safe to offer through text reads."""
     return media_type.startswith("text/") or media_type in _PROCEDURE_TEXT_MEDIA_TYPES
+
+
+def normalize_procedure_scope_path(value: str | None) -> str | None:
+    """Canonicalize an owner-selected project root; None denotes profile scope."""
+    if value is None:
+        return None
+    candidate = Path(value)
+    if not candidate.is_absolute():
+        raise ValueError("Project-scoped procedures require an absolute project directory.")
+    try:
+        resolved = candidate.resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise ValueError(
+            "Project-scoped procedures require an existing project directory."
+        ) from exc
+    if not resolved.is_dir():
+        raise ValueError("Project-scoped procedures require an existing project directory.")
+    return os.path.normcase(str(resolved))
 
 
 _HERMES_TOOL_ALIASES = {
@@ -417,11 +436,14 @@ def resolve_trial(
     if mode not in {"observe", "workspace", "authorized_automation"}:
         raise ValueError("Invalid procedure trial operating mode.")
     row = connection.execute(
-        "SELECT skill_versions.*,skills.name,skills.lifecycle_state,skills.active_version FROM skill_versions JOIN skills ON skills.id=skill_versions.skill_id WHERE skill_id=? AND version=?",
+        "SELECT skill_versions.*,skills.name,skills.scope_path,skills.lifecycle_state,skills.active_version FROM skill_versions JOIN skills ON skills.id=skill_versions.skill_id WHERE skill_id=? AND version=?",
         (selection.skill_id, selection.version),
     ).fetchone()
     if row is None:
         raise ValueError("Selected procedure version no longer exists.")
+    scoped_path = normalize_procedure_scope_path(row["scope_path"])
+    if scoped_path is not None and scoped_path != normalize_procedure_scope_path(workspace):
+        raise ValueError("Project-scoped procedures are available only in their exact workspace.")
     if row["lifecycle_state"] == "deprecated":
         raise ValueError("Deprecated procedures cannot be selected for new runs.")
     if selection.purpose == "active_use" and (
@@ -483,6 +505,7 @@ class SkillRevision(SkillDraft):
 class SkillSummary(BaseModel):
     id: str
     name: str
+    scope_path: str | None = None
     description: str = Field(default="", max_length=1024)
     category: str = Field(default="", max_length=64)
     lifecycle_state: Literal["candidate", "evaluated", "active", "deprecated"]
@@ -656,16 +679,18 @@ class SkillStore:
                 (identity, version, asset.path, asset.media_type, len(raw), asset.sha256, raw),
             )
 
-    def create(self, draft: SkillDraft) -> dict[str, Any]:
+    def create(self, draft: SkillDraft, *, scope_path: str | None = None) -> dict[str, Any]:
         identity, now = str(uuid4()), utc_now()
+        normalized_scope = normalize_procedure_scope_path(scope_path)
         with self.runs.connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             if connection.execute("SELECT COUNT(*) FROM skills").fetchone()[0] >= 100:
                 raise SkillConflict("The current procedure library limit is 100.")
             try:
                 connection.execute(
-                    "INSERT INTO skills VALUES (?,?,'candidate',NULL,?,?)",
-                    (identity, draft.name.strip(), now, now),
+                    "INSERT INTO skills (id,name,scope_path,lifecycle_state,active_version,created_at,updated_at) "
+                    "VALUES (?,?,?,'candidate',NULL,?,?)",
+                    (identity, draft.name.strip(), normalized_scope, now, now),
                 )
             except sqlite3.IntegrityError:
                 raise SkillConflict("A procedure with that name already exists.") from None
@@ -733,7 +758,8 @@ class SkillStore:
                 }
                 try:
                     connection.execute(
-                        "INSERT INTO skills VALUES (?,?,'candidate',NULL,?,?)",
+                        "INSERT INTO skills (id,name,scope_path,lifecycle_state,active_version,created_at,updated_at) "
+                        "VALUES (?, ?, NULL, 'candidate', NULL, ?, ?)",
                         (identity, draft.name.strip(), now, now),
                     )
                 except sqlite3.IntegrityError:
@@ -1687,7 +1713,8 @@ class SkillStore:
                 raise SkillConflict("The current procedure library limit is 100.")
             try:
                 connection.execute(
-                    "INSERT INTO skills VALUES (?,?,'candidate',NULL,?,?)",
+                    "INSERT INTO skills (id,name,scope_path,lifecycle_state,active_version,created_at,updated_at) "
+                    "VALUES (?, ?, NULL, 'candidate', NULL, ?, ?)",
                     (identity, draft.name.strip(), now, now),
                 )
             except sqlite3.IntegrityError:
@@ -2411,6 +2438,7 @@ class SkillStore:
         limit: int = 20,
         offset: int = 0,
         category: str | None = None,
+        workspace: str | None = None,
         available_tools: set[str] | None = None,
         toolsets: set[str] | None = None,
         current_platform: str | None = None,
@@ -2422,7 +2450,7 @@ class SkillStore:
             raise ValueError("Procedure category must be a lowercase slug.")
         with self.runs.connection() as connection:
             rows = connection.execute(
-                "SELECT skills.id,skills.name,skills.lifecycle_state,skills.active_version,"
+                "SELECT skills.id,skills.name,skills.scope_path,skills.lifecycle_state,skills.active_version,"
                 "(SELECT MAX(v.version) FROM skill_versions v WHERE v.skill_id=skills.id) AS latest_version,skill_versions.content,"
                 "skill_versions.required_tools,skill_versions.required_permissions,"
                 "skill_versions.evaluation_evidence FROM skills JOIN skill_versions "
@@ -2432,7 +2460,13 @@ class SkillStore:
                 "ORDER BY skills.name COLLATE NOCASE,skills.id LIMIT 100"
             ).fetchall()
         procedures: list[dict[str, Any]] = []
+        try:
+            normalized_workspace = normalize_procedure_scope_path(workspace)
+        except ValueError:
+            normalized_workspace = None
         for row in rows:
+            if row["scope_path"] is not None and row["scope_path"] != normalized_workspace:
+                continue
             evidence = cast(dict[str, Any], json.loads(row["evaluation_evidence"]))
             raw_source: Any = evidence.get("source", {})
             source = cast(dict[str, Any], raw_source) if isinstance(raw_source, dict) else {}

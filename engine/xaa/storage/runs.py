@@ -24,7 +24,7 @@ from xaa.runtime.states import ALLOWED_TRANSITIONS, RunState
 from xaa.storage.artifact_names import safe_upload_filename
 from xaa.storage.conversation_index import install_cli_session_index, install_index
 
-DATABASE_SCHEMA_VERSION = 71
+DATABASE_SCHEMA_VERSION = 72
 
 
 def _is_normalized_relative_workspace_path(path: str) -> bool:
@@ -603,6 +603,7 @@ class RunStore:
                 CREATE TABLE IF NOT EXISTS skills (
                     id TEXT PRIMARY KEY,
                     name TEXT NOT NULL UNIQUE,
+                    scope_path TEXT,
                     lifecycle_state TEXT NOT NULL,
                     active_version INTEGER,
                     created_at TEXT NOT NULL,
@@ -1522,6 +1523,15 @@ class RunStore:
                     "WHERE session_id IS NOT NULL AND revoked_at IS NULL"
                 )
             install_cli_session_index(connection)
+            if previous_schema_version < DATABASE_SCHEMA_VERSION:
+                skill_columns = {
+                    str(row[1]) for row in connection.execute("PRAGMA table_info(skills)")
+                }
+                if "scope_path" not in skill_columns:
+                    connection.execute("ALTER TABLE skills ADD COLUMN scope_path TEXT")
+                connection.execute(
+                    "CREATE INDEX IF NOT EXISTS skills_scope_path_name ON skills(scope_path,name)"
+                )
             connection.execute(f"PRAGMA user_version={DATABASE_SCHEMA_VERSION}")
 
     @contextmanager

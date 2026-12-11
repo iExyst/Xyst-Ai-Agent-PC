@@ -63,11 +63,12 @@ function hasNpmDependencySpecs(raw:string|undefined):boolean {
     return false;
   }
 }
-export function SkillsPanel({client,onTrial,refreshKey,objective,executionDistribution}:{client:EngineClient;onTrial:(selection:ProcedureTrialSelection)=>void;refreshKey:number;objective:string;executionDistribution?:string}){
+export function SkillsPanel({client,onTrial,refreshKey,objective,executionDistribution,workspace}:{client:EngineClient;onTrial:(selection:ProcedureTrialSelection)=>void;refreshKey:number;objective:string;executionDistribution?:string;workspace?:string}){
   const [items,setItems]=useState<Summary[]>([]);
   const [selected,setSelected]=useState<Summary>();
   const [version,setVersion]=useState(1);
   const [name,setName]=useState('');
+  const [projectScoped,setProjectScoped]=useState(false);
   const [description,setDescription]=useState('');
   const [category,setCategory]=useState('');
   const [content,setContent]=useState('');
@@ -93,7 +94,7 @@ export function SkillsPanel({client,onTrial,refreshKey,objective,executionDistri
   useEffect(()=>{let active=true;void client.skills().then(rows=>{if(!Array.isArray(rows))throw new Error('Procedure library unavailable.');if(active)setItems(rows);}).catch(failure=>{if(active)setError(String(failure));});return()=>{active=false;};},[client,refreshKey]);
   useEffect(()=>setSuggestions(undefined),[objective]);
   useEffect(()=>setDependencyReadiness(undefined),[executionDistribution]);
-  function reset(){setLifecycle([]);setLifecycleReason('');setEvidence(undefined);setDependencyReadiness(undefined);setDependencyLocks([]);setHasNodeScripts(false);setTrials([]);setSelected(undefined);setVersion(1);setName('');setDescription('');setCategory('');setContent('');setAssets([]);setAssetsChanged(false);setResourceFolder('resources');setTools('');setRead(false);setWrite(false);setError('');}
+  function reset(){setLifecycle([]);setLifecycleReason('');setEvidence(undefined);setDependencyReadiness(undefined);setDependencyLocks([]);setHasNodeScripts(false);setTrials([]);setSelected(undefined);setVersion(1);setName('');setProjectScoped(false);setDescription('');setCategory('');setContent('');setAssets([]);setAssetsChanged(false);setResourceFolder('resources');setTools('');setRead(false);setWrite(false);setError('');}
   async function inspect(item:Summary,revision=item.latest_version){
     setBusy(true);setError('');
     try{const [data,actions,locks]=await Promise.all([client.skillVersion(item.id,revision),client.skillLifecycle(item.id),client.skillPythonDependencyLocks(item.id,revision)]);if(!Array.isArray(actions))throw new Error('Procedure lifecycle unavailable.');if(!Array.isArray(locks.locks))throw new Error('Python dependency lock list unavailable.');setLifecycle(actions);setEvidence(data.evaluation_evidence);setAssets(data.assets??[]);setAssetsChanged(false);setDependencyReadiness(undefined);setDependencyLocks(locks.locks);setHasNodeScripts(data.assets?.some(asset=>['.js','.mjs','.cjs'].some(extension=>asset.path.toLowerCase().endsWith(extension)))??false);setTrials([]);setTrialOne('');setTrialTwo('');setConfirmed(false);setSelected(item);setVersion(revision);setName(item.name);setDescription(data.description??'');setCategory(data.category??'');setContent(data.content);setTools(data.required_tools.map(tool=>`${tool.name}@${tool.version}`).join('\n'));setRead(data.required_permissions.includes('workspace.read'));setWrite(data.required_permissions.includes('workspace.write'));}
@@ -114,7 +115,7 @@ export function SkillsPanel({client,onTrial,refreshKey,objective,executionDistri
     try{
       const dependencies=tools.split('\n').filter(line=>line.trim()).map(line=>{const parts=line.trim().split('@');if(parts.length!==2)throw new Error('Each tool dependency needs name@version.');return {name:parts[0]!,version:parts[1]!};});
       const permissions:('workspace.read'|'workspace.write')[]=[];if(read)permissions.push('workspace.read');if(write)permissions.push('workspace.write');
-      const saved=await client.saveSkill({name,description,category,content,required_tools:dependencies,required_permissions:permissions,assets:assetsChanged?assets:[],replace_assets:assetsChanged},selected?.id,selected?.latest_version);
+      const saved=await client.saveSkill({name,description,category,content,required_tools:dependencies,required_permissions:permissions,assets:assetsChanged?assets:[],replace_assets:assetsChanged},selected?.id,selected?.latest_version,projectScoped?workspace:undefined);
       await refresh();await inspect(saved);
     }catch(failure){setError(String(failure));}finally{setBusy(false);}
   }
@@ -146,10 +147,12 @@ export function SkillsPanel({client,onTrial,refreshKey,objective,executionDistri
     <section aria-label="Active procedure suggestions"><h3>Find a verified procedure</h3><p>Suggestions use only objective and procedure metadata. They never select or load procedure instructions; inspect a match and choose its active version yourself.</p><button disabled={busy||!objective.trim()} onClick={()=>setSuggestions(suggestActiveProcedures(items,objective))}>Find matching active procedures</button>{suggestions&&<>{suggestions.length===0?<p>No clear active-procedure match. You can inspect the full library below.</p>:<ul>{suggestions.map(({item,matchedTerms})=><li key={item.id}>{item.name} v{item.active_version} · matched: {matchedTerms.join(', ')||'exact name'} <button disabled={busy} onClick={()=>void inspect(item,item.active_version??item.latest_version)}>Inspect active version</button></li>)}</ul>}</>}</section>
     <div className="controls"><button disabled={busy} onClick={reset}>New procedure</button>
     <button disabled={busy} onClick={()=>{setBusy(true);void refresh().then(()=>reset()).catch(failure=>setError(String(failure))).finally(()=>setBusy(false));}}>Refresh procedure list</button></div>
-    <ul>{items.map(item=><li key={item.id}><button disabled={busy} onClick={()=>void inspect(item)}>Inspect {item.name}</button> · {item.lifecycle_state}{item.pinned?' · pinned':''} &middot; latest version {item.latest_version} &middot; active version {item.active_version??'none'}</li>)}</ul>
+    <ul>{items.map(item=><li key={item.id}><button disabled={busy} onClick={()=>void inspect(item)}>Inspect {item.name}</button> · {item.lifecycle_state}{item.pinned?' · pinned':''} &middot; {item.scope_path?`project: ${item.scope_path}`:'profile'} &middot; latest version {item.latest_version} &middot; active version {item.active_version??'none'}</li>)}</ul>
     {selected&&<label>Procedure version<select aria-label="Procedure version" value={version} disabled={busy} onChange={event=>void inspect(selected,Number(event.target.value))}>{Array.from({length:selected.latest_version},(_,i)=><option key={i+1} value={i+1}>{i+1}</option>)}</select></label>}
     <form onSubmit={event=>{event.preventDefault();void save();}}>
       <label>Procedure name<input aria-label="Procedure name" value={name} maxLength={80} disabled={busy} onChange={event=>setName(event.target.value)}/></label>
+      {!selected&&<label className="procedure-permission"><input type="checkbox" checked={projectScoped} disabled={busy||!workspace} onChange={event=>setProjectScoped(event.target.checked)}/>Limit this procedure to the selected project{workspace?` (${workspace})`: ' (choose a project in the workspace header first)'}</label>}
+      {selected&&<p>Ownership scope: {selected.scope_path??'Profile (available to all projects)'}</p>}
       <label>Procedure description<input aria-label="Procedure description" value={description} maxLength={1024} disabled={busy} onChange={event=>setDescription(event.target.value)}/></label>
       <label>Procedure category<input aria-label="Procedure category" value={category} maxLength={64} pattern="[a-z0-9]+(-[a-z0-9]+)*" placeholder="writing" disabled={busy} onChange={event=>setCategory(event.target.value)}/></label>
       <label>Procedure text<textarea aria-label="Procedure text" value={content} maxLength={81920} disabled={busy} onChange={event=>setContent(event.target.value)}/></label>

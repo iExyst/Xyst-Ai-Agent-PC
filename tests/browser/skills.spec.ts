@@ -203,8 +203,9 @@ test('create, revise, inspect, export and delete an unverified procedure',async(
       if(request.method()==='POST'){
         const body=request.postDataJSON();
         if(summary)expect(body.expected_version).toBe(versions.length);
+        else expect(url.searchParams.get('scope_path')).toBe('C:\\fixture');
         versions.push({skill_id:'procedure-1',version:versions.length+1,content:body.content,description:body.description,category:body.category,required_tools:body.required_tools,required_permissions:body.required_permissions,assets:body.assets??[],replace_assets:body.replace_assets,evaluation_evidence:{state:'candidate',provenance:'user',evaluations:[]},created_at:'2026-11-04T00:00:00Z'});
-        summary={id:'procedure-1',name:body.name,lifecycle_state:'candidate',pinned:false,active_version:null,lifecycle_revision:0,latest_version:versions.length,created_at:'2026-11-04T00:00:00Z',updated_at:'2026-11-04T00:00:00Z'};
+        summary={id:'procedure-1',name:body.name,scope_path:'C:\\fixture',lifecycle_state:'candidate',pinned:false,active_version:null,lifecycle_revision:0,latest_version:versions.length,created_at:'2026-11-04T00:00:00Z',updated_at:'2026-11-04T00:00:00Z'};
         return route.fulfill({status:201,json:summary,headers});
       }
       if(path.includes('/versions/'))return route.fulfill({json:versions[Number(path.split('/').at(-1))-1],headers});
@@ -214,12 +215,15 @@ test('create, revise, inspect, export and delete an unverified procedure',async(
   });
   await page.goto('/');await page.getByLabel('Engine token').fill('x'.repeat(32));
   await page.getByRole('button',{name:'Connect',exact:true}).click();
+  await navigateMainSection(page,'New objective');
+  await page.getByLabel('Workspace path').fill('C:\\fixture');
   await navigateMainSection(page,'Skills');
   const panel=page.getByRole('region',{name:'Procedure candidates',exact:true});
   await panel.getByLabel('Procedure name',{exact:true}).fill('Inspect safely');
   await panel.getByLabel('Procedure description',{exact:true}).fill('Read-only project inspection');
   await panel.getByLabel('Procedure category',{exact:true}).fill('engineering');
   await panel.getByLabel('Procedure text',{exact:true}).fill('Read files and preserve evidence.');
+  await panel.getByRole('checkbox',{name:/Limit this procedure to the selected project/}).check();
   const resources=panel.getByRole('region',{name:'Procedure linked resources'});
   const linkedFile={name:'guide.txt',mimeType:'text/plain',buffer:Buffer.from('Keep this reference versioned.')};
   await resources.getByLabel('Resource folder').fill('../outside');

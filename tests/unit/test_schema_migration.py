@@ -2240,3 +2240,53 @@ def test_schema_sixty_seven_migration_adds_session_mutation_receipts(workspace_t
         }
         assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_schema_seventy_one_migration_adds_project_scope_and_preserves_history(
+    workspace_tmp_path,
+):
+    database = workspace_tmp_path / "schema-71-procedure-scope.sqlite3"
+    connection = sqlite3.connect(database)
+    connection.executescript(
+        """
+        CREATE TABLE skills (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL UNIQUE,
+            lifecycle_state TEXT NOT NULL,
+            active_version INTEGER,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE skill_versions (
+            skill_id TEXT NOT NULL REFERENCES skills(id) ON DELETE CASCADE,
+            version INTEGER NOT NULL,
+            content TEXT NOT NULL,
+            required_tools TEXT NOT NULL,
+            required_permissions TEXT NOT NULL,
+            evaluation_evidence TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY(skill_id, version)
+        );
+        INSERT INTO skills VALUES('legacy-skill','Legacy procedure','candidate',NULL,'t0','t0');
+        INSERT INTO skill_versions VALUES('legacy-skill',1,'Keep body','[]','[]','{}','t0');
+        PRAGMA user_version=71;
+        """
+    )
+    connection.close()
+
+    migrated = RunStore(database)
+    with migrated.connection() as connection:
+        row = connection.execute(
+            "SELECT name,scope_path FROM skills WHERE id='legacy-skill'"
+        ).fetchone()
+        assert tuple(row) == ("Legacy procedure", None)
+        assert (
+            connection.execute(
+                "SELECT content FROM skill_versions WHERE skill_id='legacy-skill' AND version=1"
+            ).fetchone()[0]
+            == "Keep body"
+        )
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == DATABASE_SCHEMA_VERSION
+        assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert connection.execute("PRAGMA foreign_keys").fetchone()[0] == 1

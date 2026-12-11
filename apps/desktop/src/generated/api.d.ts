@@ -7777,6 +7777,8 @@ export interface components {
             name: string;
             /** Pinned */
             pinned: boolean;
+            /** Scope Path */
+            scope_path?: string | null;
             /**
              * Updated At
              * Format: date-time
@@ -15557,7 +15559,9 @@ export interface operations {
     };
     create_skill_skills_post: {
         parameters: {
-            query?: never;
+            query?: {
+                scope_path?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
