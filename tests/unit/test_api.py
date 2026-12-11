@@ -894,9 +894,20 @@ def test_line_image_ingress_is_allowlisted_bounded_and_idempotent(workspace_tmp_
     png = png_fixture_bytes()
     media_requests: list[httpx.Request] = []
 
+    class ImageStream(httpx.AsyncByteStream):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            yield png
+
+        async def aclose(self) -> None:
+            return None
+
     async def serve_image(request: httpx.Request) -> httpx.Response:
         media_requests.append(request)
-        return httpx.Response(200, headers={"content-type": "image/png"}, content=png)
+        return httpx.Response(
+            200,
+            headers={"content-type": "image/png"},
+            stream=ImageStream(),
+        )
 
     store = RunStore(workspace_tmp_path / "line-image.sqlite3")
     credentials = Credentials()
@@ -964,6 +975,7 @@ def test_line_image_ingress_is_allowlisted_bounded_and_idempotent(workspace_tmp_
             "https://api-data.line.me/v2/bot/message/line-image-1/content"
         )
         assert media_requests[0].headers["authorization"] == f"Bearer {access_token}"
+        assert media_requests[0].headers["accept-encoding"] == "identity"
 
     run_id = accepted.json()["runs"][0]["run_id"]
     artifacts = store.list_artifacts(run_id)

@@ -208,7 +208,12 @@ async def download_line_message_image(
                 transport=transport,
             ) as client,
             client.stream(
-                "GET", url, headers={"Authorization": f"Bearer {access_token}"}
+                "GET",
+                url,
+                headers={
+                    "Authorization": f"Bearer {access_token}",
+                    "Accept-Encoding": "identity",
+                },
             ) as response,
         ):
             if response.status_code != 200:
@@ -231,7 +236,7 @@ async def download_line_message_image(
             if media_type not in {"image/png", "image/jpeg", "image/gif", "image/webp"}:
                 raise ValueError("LINE returned an unsupported image media type.")
             content = bytearray()
-            async for chunk in response.aiter_bytes():
+            async for chunk in response.aiter_raw():
                 content.extend(chunk)
                 if len(content) > MAX_LINE_IMAGE_BYTES:
                     raise ValueError("LINE image exceeds the 3 MiB size limit.")

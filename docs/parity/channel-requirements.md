@@ -8,7 +8,7 @@ This is source-declaration and selected-path evidence. A declared method may del
 
 ## Shared acceptance gates
 
-Current LINE implementation slice: `engine/xaa/channels/line.py` verifies signed, bounded webhook requests and starts Observe-mode runs for allowlisted private-user text, bounded postback action data, and group/room text whose sender and conversation are both allowlisted. The secret and all allowlists are stored in Windows Credential Manager. Media, postback parameters, LINE replies, and live HTTPS ingress remain open. See [LINE setup and scope](../channels/line.md).
+Current LINE implementation slice: `engine/xaa/channels/line.py` verifies signed, bounded webhook requests and starts Observe-mode runs for allowlisted private-user text, bounded postback action data, group/room text whose sender and conversation are both allowlisted, and bounded LINE-hosted images when the optional access token and vision-capable selected model are available. The secret, access token, and allowlists are stored in Windows Credential Manager. Other media, postback parameters, LINE replies, push, and live HTTPS ingress remain open. See [LINE setup and scope](../channels/line.md).
 
 | ID | Observable X.A.A. requirement | Evidence needed before a claim |
 |---|---|---|
