@@ -95,7 +95,7 @@ export function ChannelsPanel({client}:{client:EngineClient}) {
 
   async function refresh() {
     try {
-      const currentTelegram=await client.telegramStatus();setStatus(currentTelegram);setTelegramAllowedGroups(currentTelegram.allowed_group_ids.join(', '));setWebhook(await client.webhookStatus());const currentLine=await client.lineStatus();setLineStatus(currentLine);setLineReplyEnabled(currentLine.reply_enabled);setLinePushFallbackEnabled(currentLine.push_fallback_enabled);setWebhookRoutes(await client.webhookRoutes());setA2a(await client.a2aStatus());
+      const currentTelegram=await client.telegramStatus();setStatus(currentTelegram);setTelegramAllowedGroups((currentTelegram.allowed_group_ids??[]).join(', '));setWebhook(await client.webhookStatus());const currentLine=await client.lineStatus();setLineStatus(currentLine);setLineReplyEnabled(currentLine.reply_enabled);setLinePushFallbackEnabled(currentLine.push_fallback_enabled);setWebhookRoutes(await client.webhookRoutes());setA2a(await client.a2aStatus());
       const listener=await client.a2aListenerStatus();setA2aListener(listener);setA2aNetwork(listener.allow_network);setA2aPort(String(listener.port));setA2aTlsCertPath(listener.tls_cert_path??'');setA2aTlsKeyPath(listener.tls_key_path??'');
       const peers=await client.a2aOutboundPeers();setA2aOutboundPeers(peers);setA2aSelectedPeerId(current=>peers.some(peer=>peer.id===current)?current:(peers[0]?.id??''));setA2aOutboundTasks(await client.a2aOutboundTasks());
       setIdentityBindings(await client.channelIdentityBindings());setError('');

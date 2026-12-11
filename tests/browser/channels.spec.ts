@@ -20,7 +20,7 @@ async function visibleUnnamedControls(panel:import('@playwright/test').Locator){
 
 test('save Telegram token securely, pair an account and clear the credential',async({page})=>{
   const errors:string[]=[];const requests:any[]=[];
-  let status:any={configured:false,bot_username:null,linked_users:0,processed_updates:0,deliveries:{},unknown_deliveries:[]};
+  let status:any={configured:false,bot_username:null,linked_users:0,allowed_group_ids:[],processed_updates:0,deliveries:{},unknown_deliveries:[]};
   let emailStatus:any={configured:false,address:null,processed_messages:0,deliveries:{},unknown_deliveries:[]};
   let ntfyStatus:any={configured:false,server_url:null,topic:null,publish_topic:null,deliveries:{},unknown_deliveries:[]};
   let ircStatus:any={configured:false,connected:false,server:null,port:null,nickname:null,sasl_account:null,channels:[],allowed_accounts:[],deliveries:{},unknown_deliveries:[]};
@@ -84,7 +84,7 @@ test('save Telegram token securely, pair an account and clear the credential',as
     if(path==='/channels/telegram'&&request.method()==='GET')return route.fulfill({json:status,headers});
     if(path==='/channels/telegram/credential'&&request.method()==='PUT'){
       const body=request.postDataJSON();requests.push(body);expect(body.token).toBe('123456:telegram-test-secret');
-      status={configured:true,bot_username:'xaa_test_bot',linked_users:0,processed_updates:2,deliveries:{unknown:1},unknown_deliveries:[{update_id:17,user_id:'456',run_id:'fixture-run',updated_at:'2026-11-08T12:00:00Z'}]};
+      status={configured:true,bot_username:'xaa_test_bot',linked_users:0,allowed_group_ids:[],processed_updates:2,deliveries:{unknown:1},unknown_deliveries:[{update_id:17,user_id:'456',chat_id:'456',topic_id:0,run_id:'fixture-run',updated_at:'2026-11-08T12:00:00Z'}]};
       return route.fulfill({json:status,headers});
     }
     if(path==='/channels/telegram/deliveries/17/reconcile'&&request.method()==='POST'){
@@ -93,7 +93,7 @@ test('save Telegram token securely, pair an account and clear the credential',as
       return route.fulfill({json:status,headers});
     }
     if(path==='/channels/telegram/credential'&&request.method()==='DELETE'){
-      status={configured:false,bot_username:null,linked_users:0,processed_updates:0,deliveries:{}};
+      status={configured:false,bot_username:null,linked_users:0,allowed_group_ids:[],processed_updates:0,deliveries:{},unknown_deliveries:[]};
       return route.fulfill({json:status,headers});
     }
     if(path==='/channels/telegram/pairing'&&request.method()==='POST'){
@@ -339,7 +339,7 @@ test('save Telegram token securely, pair an account and clear the credential',as
   expect(requests).toHaveLength(1);
   await panel.getByRole('button',{name:'Generate one-time pairing code',exact:true}).click();
   await expect(panel.getByLabel('Telegram pairing instructions')).toContainText('/pair one-time-pair-code');
-  await expect(panel.getByText(/Update 17 · Telegram user 456/)).toBeVisible();
+  await expect(panel.getByText(/Update 17 · chat 456 · user 456/)).toBeVisible();
   expect(await visibleTextContrastFailures(page)).toEqual([]);
   await panel.getByRole('button',{name:'I checked; retry reply',exact:true}).click();
   const telegramConfirmation=panel.getByRole('group',{name:'Confirm Telegram delivery reconciliation'});
