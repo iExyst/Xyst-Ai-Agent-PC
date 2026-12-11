@@ -4,6 +4,7 @@ from pathlib import Path
 from threading import Barrier
 
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from xaa.api.app import create_app
@@ -1373,8 +1374,9 @@ def test_service_transcribes_bounded_ogg_voice_note_once_for_paired_private_user
     assert runs.document_text(row["run_id"]) == "Voice note transcript."
 
 
+@pytest.mark.parametrize("telegram_mime_type", ["audio/mpeg", "audio/mp3"])
 def test_service_transcribes_bounded_mp3_audio_file_once_for_paired_private_user(
-    workspace_tmp_path: Path,
+    workspace_tmp_path: Path, telegram_mime_type: str
 ) -> None:
     import asyncio
 
@@ -1394,7 +1396,7 @@ def test_service_transcribes_bounded_mp3_audio_file_once_for_paired_private_user
             "audio": {
                 "file_id": "fixture-mp3",
                 "file_name": "briefing.mp3",
-                "mime_type": "audio/mpeg",
+                "mime_type": telegram_mime_type,
                 "file_size": len(source),
                 "duration": 1,
             },

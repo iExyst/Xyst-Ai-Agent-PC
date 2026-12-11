@@ -1256,6 +1256,10 @@ class TelegramService:
                     and self.store.is_authorized_private_update(identity, update)
                 ):
                     media_type = "audio/ogg" if is_voice else media_input.get("mime_type")
+                    if isinstance(media_type, str):
+                        media_type = media_type.lower()
+                        if media_type == "audio/mp3":
+                            media_type = "audio/mpeg"
                     file_id = media_input.get("file_id")
                     file_size = media_input.get("file_size")
                     transcriber = (
