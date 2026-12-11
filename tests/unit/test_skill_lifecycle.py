@@ -155,7 +155,9 @@ async def test_active_verified_procedure_reuses_saved_preference_in_coordinator(
                     for item in tools
                     if item["function"]["name"] == "procedure_view"
                 )
-                assert view["parameters"]["properties"] == {}
+                assert view["parameters"]["properties"] == {
+                    "preprocess": {"type": "boolean", "default": False}
+                }
                 assert view["parameters"]["additionalProperties"] is False
                 return {
                     "choices": [
