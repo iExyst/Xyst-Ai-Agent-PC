@@ -85,7 +85,7 @@ test('configure persistent specialist model routes from discovered local models'
       return route.fulfill({json:profile,headers});
     }
     if (path === '/memory' || path === '/skills' || path === '/schedules') return route.fulfill({json:[],headers});
-    if (path === '/channels/telegram') return route.fulfill({json:{configured:false,bot_username:null,linked_users:0,processed_updates:0,deliveries:{}},headers});
+    if (path === '/channels/telegram') return route.fulfill({json:{configured:false,bot_username:null,linked_users:0,allowed_group_ids:[],processed_updates:0,deliveries:{},unknown_deliveries:[]},headers});
     if (path === '/mcp/servers') return route.fulfill({json:[],headers});
     if (path === '/execution/distributions') return route.fulfill({json:{state:'unsupported',distributions:[]},headers});
     return route.fulfill({json:[],headers});

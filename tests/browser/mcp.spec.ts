@@ -76,7 +76,7 @@ test('configure an MCP server, discover tools and explicitly grant write access'
       importedSkill={id:'imported-procedure',name:'sample-package@13e8061aac56::summarize',lifecycle_state:'candidate',pinned:false,active_version:null,lifecycle_revision:0,latest_version:1,created_at:'2026-11-05T00:00:00Z',updated_at:'2026-11-05T00:00:00Z'};
       return route.fulfill({status:201,json:importedSkill,headers});
     }
-    if (path === '/channels/telegram') return route.fulfill({json:{configured:false,bot_username:null,linked_users:0,processed_updates:0,deliveries:{}},headers});
+    if (path === '/channels/telegram') return route.fulfill({json:{configured:false,bot_username:null,linked_users:0,allowed_group_ids:[],processed_updates:0,deliveries:{},unknown_deliveries:[]},headers});
     if (path === '/mcp/servers' && request.method() === 'GET') return route.fulfill({json:[...(server?[server]:[]),...(importedPackageServer?[importedPackageServer]:[]),...(importedPackageHTTPServer?[importedPackageHTTPServer]:[])],headers});
     if (path === '/mcp/servers' && request.method() === 'POST') {
       server = {...body,id:serverId,created_at:'2026-11-05T00:00:00Z',updated_at:'2026-11-05T00:00:00Z',state:'disconnected',error:null,secret_env_configured:{},tools:[]};
