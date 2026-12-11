@@ -353,6 +353,112 @@ def test_discovery_and_import_accept_standalone_hermes_skill_directory(tmp_path:
     assert base64.b64decode(imported.assets[3]["content_base64"]) == javascript
 
 
+def test_external_skill_discovery_walks_nested_directories_and_prunes_support_or_hidden_paths(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "external"
+    skill_directory = root / "team" / "writing" / "summarize"
+    skill_directory.mkdir(parents=True)
+    (skill_directory / "SKILL.md").write_text(
+        "---\nname: summarize\ndescription: Summarize selected material.\n---\nUse sources.\n",
+        encoding="utf-8",
+    )
+    (skill_directory / "references" / "nested").mkdir(parents=True)
+    (skill_directory / "references" / "nested" / "SKILL.md").write_text(
+        "---\nname: support\ndescription: Not a standalone procedure.\n---\n",
+        encoding="utf-8",
+    )
+    for excluded in (".private", "node_modules"):
+        hidden_skill = root / excluded / "ignored"
+        hidden_skill.mkdir(parents=True)
+        (hidden_skill / "SKILL.md").write_text(
+            "---\nname: ignored\ndescription: Hidden fixture.\n---\n",
+            encoding="utf-8",
+        )
+
+    discovery = discover_agent_plugins(str(root))
+
+    assert [
+        (item.name, Path(item.path).relative_to(root).as_posix()) for item in discovery.packages
+    ] == [("summarize", "team/writing/summarize")]
+    imported = read_plugin_skill(str(root), "summarize", "summarize")
+    assert "Use sources." in imported.content
+    app = create_app(
+        FakeProvider(), SecretStr(TOKEN), store=RunStore(tmp_path / "nested-root-import.sqlite3")
+    )
+    with TestClient(app) as client:
+        created = client.post(
+            "/extensions/packages/import-skill",
+            headers={"Authorization": f"Bearer {TOKEN}"},
+            json={"root": str(root), "package_name": "summarize", "skill_name": "summarize"},
+        )
+    assert created.status_code == 201
+    assert created.json()["lifecycle_state"] == "candidate"
+
+
+def test_nested_external_discovery_reports_symlink_directories_without_following_them(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "external"
+    root.mkdir()
+    outside = tmp_path / "outside"
+    skill = outside / "private"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text(
+        "---\nname: private\ndescription: Outside root.\n---\n", encoding="utf-8"
+    )
+    try:
+        (root / "linked").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("directory symlink creation is unavailable")
+
+    discovery = discover_agent_plugins(str(root))
+
+    assert discovery.packages == []
+    assert any(
+        "directory links are not traversed" in item.message for item in discovery.diagnostics
+    )
+
+
+def test_nested_external_discovery_reports_its_package_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "external"
+    for name in ("first", "second"):
+        skill = root / name
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text(
+            f"---\nname: {name}\ndescription: Fixture.\n---\n", encoding="utf-8"
+        )
+    monkeypatch.setattr(agent_plugins, "MAX_PACKAGES", 1)
+
+    discovery = discover_agent_plugins(str(root))
+
+    assert [item.name for item in discovery.packages] == ["first"]
+    assert any("package limit (1)" in item.message for item in discovery.diagnostics)
+
+
+def test_nested_skill_name_collisions_are_reported_and_not_importable(tmp_path: Path) -> None:
+    root = tmp_path / "external"
+    for parent, content in (("first", "First."), ("second", "Second.")):
+        directory = root / parent / "summarize"
+        directory.mkdir(parents=True)
+        (directory / "SKILL.md").write_text(
+            f"---\nname: summarize\ndescription: {content}\n---\n{content}\n",
+            encoding="utf-8",
+        )
+
+    discovery = discover_agent_plugins(str(root))
+
+    assert discovery.packages == []
+    assert any(
+        "multiple discovered packages share the name 'summarize'" in row.message
+        for row in discovery.diagnostics
+    )
+    with pytest.raises(ValueError, match="selected package is not a valid discovered package"):
+        read_plugin_skill(str(root), "summarize", "summarize")
+
+
 def test_skill_import_rejects_mislabeled_binary_resource(tmp_path: Path) -> None:
     package = make_package(tmp_path)
     skill_directory = package / "skills" / "summarize"

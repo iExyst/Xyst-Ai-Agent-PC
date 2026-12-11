@@ -26,6 +26,7 @@ test('configure persistent specialist model routes from discovered local models'
   const externalRootPath = 'C:\\external-skills';
   let externalRoots = [{id:'external-root-1',root_path:externalRootPath,created_at:'2026-11-05T00:00:00Z'}];
   const discoveredRoots: string[] = [];
+  const nestedSkillImports: {root:string;package_name:string;skill_name:string}[] = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('request', request => {
     if (/SpecialistProfilesPanel|ChannelsPanel|SearchProviderPanel|MCPPanel|AgentPluginsPanel|ExecutionSetup/.test(request.url())) integrationModuleRequests.push(request.url());
@@ -49,7 +50,8 @@ test('configure persistent specialist model routes from discovered local models'
     if (path === '/specialists/profiles' && request.method() === 'GET') return route.fulfill({json:profiles,headers});
     if (path === '/extensions/skill-roots' && request.method() === 'GET') return route.fulfill({json:externalRoots,headers});
     if (path === '/extensions/skill-roots/external-root-1' && request.method() === 'DELETE') {externalRoots=[];return route.fulfill({status:204,headers});}
-    if (path === '/extensions/packages/discover' && request.method() === 'POST') {const body=request.postDataJSON() as {root:string};discoveredRoots.push(body.root);return route.fulfill({json:{root:body.root,packages:[],diagnostics:[]},headers});}
+    if (path === '/extensions/packages/discover' && request.method() === 'POST') {const body=request.postDataJSON() as {root:string};discoveredRoots.push(body.root);return route.fulfill({json:{root:body.root,packages:[{name:'nested-package',version:'1.0.0',description:'',path:`${externalRootPath}\\team\\writing\\nested-package`,skills:[{name:'summarize',path:'SKILL.md',description:'Nested procedure',category:null,allowed_tools:[],declared_requirements:{},requirement_readiness:{}}],servers:[]}],diagnostics:[]},headers});}
+    if (path === '/extensions/packages/import-skill' && request.method() === 'POST') {nestedSkillImports.push(request.postDataJSON() as {root:string;package_name:string;skill_name:string});return route.fulfill({status:201,json:{id:'nested-candidate',name:'nested-package@root::summarize',lifecycle_state:'candidate'},headers});}
     if (path === '/specialists/procedures') return route.fulfill({json:[{id:'procedure-profile',name:'Evidence procedure',scope_path:null,version:2,linked_resource_count:0,required_tools:[],required_permissions:[],python_environments:[],npm_environments:[]},{id:'procedure-1',name:'Evidence procedure',scope_path:'C:\\fixture',version:3,linked_resource_count:2,required_tools:[{name:'workspace.search',version:'1'}],required_permissions:['workspace.read'],python_environments:[{environment_digest:'a'.repeat(64),distribution:'Ubuntu-24.04',installed_bytes:1234}],npm_environments:[]}],headers});
     const memoryMatch = path.match(/^\/specialists\/profiles\/([^/]+)\/memory(?:\/([^/]+))?$/);
     if (memoryMatch) {
@@ -151,8 +153,12 @@ test('configure persistent specialist model routes from discovered local models'
   const plugins = page.getByRole('region',{name:'Agent plugin package discovery'});
   await expect(plugins.getByText(externalRootPath)).toBeVisible();
   await plugins.getByRole('button',{name:'Discover this root'}).click();
-  await expect(plugins.getByText(`Scanned ${externalRootPath}. 0 package(s) found.`)).toBeVisible();
+  await expect(plugins.getByText(`Scanned ${externalRootPath}. 1 package(s) found.`)).toBeVisible();
+  await expect(plugins.getByText('Nested procedure')).toBeVisible();
   expect(discoveredRoots).toEqual([externalRootPath]);
+  await plugins.getByRole('button',{name:'Import as candidate'}).click();
+  await expect(plugins.getByRole('status')).toContainText('inactive candidate');
+  expect(nestedSkillImports).toEqual([{root:externalRootPath,package_name:'nested-package',skill_name:'summarize'}]);
   await plugins.getByRole('button',{name:'Forget root'}).click();
   await expect(plugins.getByText(externalRootPath,{exact:true})).toHaveCount(0);
   await expect(plugins.getByText(`Forgot ${externalRootPath}. Imported procedure versions were kept.`)).toBeVisible();

@@ -35,6 +35,30 @@ from xaa.storage.skills import (
 
 MAX_PACKAGES = 128
 MAX_SKILLS = 128
+MAX_DISCOVERY_DIRECTORIES = 4096
+MAX_DISCOVERY_DEPTH = 32
+_DISCOVERY_EXCLUDED_DIRS = frozenset(
+    {
+        ".git",
+        ".github",
+        ".hub",
+        ".archive",
+        ".curator_backups",
+        ".locks",
+        ".hermes-dist",
+        ".venv",
+        "venv",
+        "node_modules",
+        "site-packages",
+        "__pycache__",
+        ".tox",
+        ".nox",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".ruff_cache",
+    }
+)
+_SKILL_SUPPORT_DIRS = frozenset({"references", "templates", "assets", "scripts"})
 MAX_SERVERS = 64
 MAX_MANIFEST_BYTES = 256 * 1024
 MAX_SKILL_RESOURCE_COUNT = 32
@@ -1158,8 +1182,112 @@ def _package(
     return summary, skill_diagnostics + server_diagnostics
 
 
+def _discover_package_directories(root: Path) -> tuple[list[Path], list[PluginDiagnostic]]:
+    """Find bounded plugin and Hermes skill directories without following directory links."""
+    candidates: list[Path] = []
+    diagnostics: list[PluginDiagnostic] = []
+    stack: list[tuple[Path, int]] = [(root, 0)]
+    visited = 0
+    while stack:
+        directory, depth = stack.pop()
+        visited += 1
+        if visited > MAX_DISCOVERY_DIRECTORIES:
+            diagnostics.append(
+                PluginDiagnostic(
+                    path=".",
+                    message=f"discovery stopped after {MAX_DISCOVERY_DIRECTORIES} directories",
+                )
+            )
+            break
+        try:
+            with os.scandir(directory) as scanned:
+                entries = sorted(scanned, key=lambda entry: entry.name)
+        except OSError as exc:
+            diagnostics.append(
+                PluginDiagnostic(
+                    path=directory.relative_to(root).as_posix() or ".",
+                    message=f"directory could not be enumerated: {str(exc)[:220]}",
+                )
+            )
+            continue
+
+        has_plugin = any(
+            entry.name == "plugin.json"
+            and (entry.is_symlink() or entry.is_file(follow_symlinks=False))
+            for entry in entries
+        )
+        has_skill = any(
+            entry.name == "SKILL.md" and entry.is_file(follow_symlinks=True) for entry in entries
+        )
+        if has_plugin or has_skill:
+            candidates.append(directory)
+            if len(candidates) > MAX_PACKAGES:
+                candidates.pop()
+                diagnostics.append(
+                    PluginDiagnostic(
+                        path=directory.relative_to(root).as_posix() or ".",
+                        message=f"discovery reached its package limit ({MAX_PACKAGES})",
+                    )
+                )
+                break
+            # A plugin owns its complete subtree. Skill support folders are
+            # resources for the containing procedure, not independent packages.
+            if has_plugin:
+                continue
+
+        if depth >= MAX_DISCOVERY_DEPTH:
+            if any(entry.is_dir(follow_symlinks=False) for entry in entries):
+                diagnostics.append(
+                    PluginDiagnostic(
+                        path=directory.relative_to(root).as_posix() or ".",
+                        message=f"discovery stopped at depth {MAX_DISCOVERY_DEPTH}",
+                    )
+                )
+            continue
+
+        descend: list[Path] = []
+        for entry in entries:
+            if (
+                entry.name.startswith(".")
+                or entry.name in _DISCOVERY_EXCLUDED_DIRS
+                or (has_skill and entry.name in _SKILL_SUPPORT_DIRS)
+            ):
+                continue
+            try:
+                is_junction = getattr(Path(entry.path), "is_junction", lambda: False)()
+                if entry.is_symlink():
+                    if entry.is_dir(follow_symlinks=True):
+                        diagnostics.append(
+                            PluginDiagnostic(
+                                path=Path(entry.path).relative_to(root).as_posix(),
+                                message="directory links are not traversed during discovery",
+                            )
+                        )
+                    continue
+                if is_junction:
+                    diagnostics.append(
+                        PluginDiagnostic(
+                            path=Path(entry.path).relative_to(root).as_posix(),
+                            message="directory links are not traversed during discovery",
+                        )
+                    )
+                    continue
+                if not entry.is_dir(follow_symlinks=False):
+                    continue
+                descend.append(Path(entry.path))
+            except OSError as exc:
+                diagnostics.append(
+                    PluginDiagnostic(
+                        path=Path(entry.path).relative_to(root).as_posix(),
+                        message=f"directory entry could not be inspected: {str(exc)[:220]}",
+                    )
+                )
+        stack.extend((child, depth + 1) for child in reversed(descend))
+    return candidates, diagnostics
+
+
 def discover_agent_plugins(directory: str) -> PluginDiscovery:
-    """Inspect bounded package and standalone Hermes skill directories without execution."""
+    """Inspect bounded nested package and Hermes skill directories without execution."""
     requested = Path(directory).expanduser()
     try:
         root = requested.resolve(strict=True)
@@ -1167,18 +1295,11 @@ def discover_agent_plugins(directory: str) -> PluginDiscovery:
         raise ValueError("selected package directory does not exist") from exc
     if not root.is_dir():
         raise ValueError("selected package root is not a directory")
-    candidates = (
-        [root]
-        if (root / "plugin.json").exists()
-        else [root]
-        if (root / "SKILL.md").exists()
-        else sorted(islice(root.iterdir(), MAX_PACKAGES), key=lambda item: item.name)
-    )
+    candidates, diagnostics = _discover_package_directories(root)
     packages: list[PluginSummary] = []
-    diagnostics: list[PluginDiagnostic] = []
     command_cache: dict[str, bool] = {}
     dependency_cache: dict[str, str | None] = {}
-    for candidate in candidates[:MAX_PACKAGES]:
+    for candidate in candidates:
         if candidate.name.startswith("."):
             continue
         try:
@@ -1229,6 +1350,23 @@ def discover_agent_plugins(directory: str) -> PluginDiscovery:
                 )
         except (OSError, RuntimeError, ValueError) as exc:
             diagnostics.append(PluginDiagnostic(path=candidate.name[:256], message=str(exc)[:300]))
+    names: dict[str, list[PluginSummary]] = {}
+    for package in packages:
+        names.setdefault(package.name.casefold(), []).append(package)
+    ambiguous = {name for name, matches in names.items() if len(matches) > 1}
+    if ambiguous:
+        for name in sorted(ambiguous):
+            matches = names[name]
+            diagnostics.append(
+                PluginDiagnostic(
+                    path=name[:256],
+                    message=(
+                        f"multiple discovered packages share the name {matches[0].name!r}; "
+                        "rename or select one package directory directly"
+                    ),
+                )
+            )
+        packages = [package for package in packages if package.name.casefold() not in ambiguous]
     return PluginDiscovery(root=str(root), packages=packages, diagnostics=diagnostics)
 
 
