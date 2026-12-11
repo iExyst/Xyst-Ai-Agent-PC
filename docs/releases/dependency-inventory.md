@@ -13,6 +13,7 @@ License expressions below are copied from package metadata without normalization
 
 ## Release review findings
 
+- Rechecked security metadata on 2026-12-10: `uv audit` found no known vulnerabilities in 83 third-party Python packages, `npm audit --omit=dev` found none in production npm dependencies, and `cargo audit` found no vulnerability advisories in 411 locked crates. It reported three non-vulnerability warnings (`chrono`, `proc-macro-error`, `glib`); `cargo tree --target x86_64-pc-windows-msvc -i` found none in the shipped Windows graph. The scan also identified yanked Serde 1.0.229 packages in the Windows graph; they are updated to 1.0.230, and the locked Windows desktop builds successfully. The MIT and Apache license file SHA-256 values for serde, serde_core and serde_derive 1.0.230 match their 1.0.229 source copies. These automated checks do not replace the remaining manual license, copyright or compatibility review.
 - Rechecked on 2026-12-10 with `uv run python scripts/verify_release_notice_coverage.py`: the notice verifier passed for all scoped locked packages (Python=83, npm=5, Windows-target Cargo=247), and the complete lock-resolution inventory matched (Python=84 including X.A.A., npm=61, Cargo=411). This verifies package/version coverage and its documented set of selected license texts; it does not complete full-text, copyright, compatibility, or legal review.
 
 - The Windows installer workflow runs `scripts/verify_release_notice_coverage.py` after restoring Python, npm, and Rust tooling. It compares all locked Python third-party packages, the resolved npm production tree, and Cargo's `x86_64-pc-windows-msvc` dependency graph with explicit package/version attribution lists and verified-source records in `THIRD_PARTY_NOTICES.md`; names appearing only in license text or SPDX metadata do not count as attributed packages. It also checks that those scoped lock packages appear in this inventory. The verifier compares all displayed PDFium license texts with the locked pypdfium2 wheel; the license source files for PyInstaller, PyInstaller hooks, Pillow, Playwright, Agent Client Protocol, PyYAML, uritemplate, tzdata and packaging with their pinned installed wheels; all five shipped npm runtime package notices with their installed sources; and the bundled SoundFile/NumPy audio license files plus SoundFile's native codec copyright/source inventory with their locked wheel sources. Other license text accuracy, copyright notices, license compatibility, and legal completeness remain unverified.
@@ -434,10 +435,10 @@ License expressions below are copied from package metadata without normalization
 | Rust/Cargo | scopeguard | 1.2.0 | MIT OR Apache-2.0 | https://github.com/bluss/scopeguard |
 | Rust/Cargo | selectors | 0.38.0 | MPL-2.0 | https://github.com/servo/stylo |
 | Rust/Cargo | semver | 1.0.28 | MIT OR Apache-2.0 | https://github.com/dtolnay/semver |
-| Rust/Cargo | serde | 1.0.229 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde |
+| Rust/Cargo | serde | 1.0.230 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde |
 | Rust/Cargo | serde-untagged | 0.1.9 | MIT OR Apache-2.0 | https://github.com/dtolnay/serde-untagged |
-| Rust/Cargo | serde_core | 1.0.229 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde |
-| Rust/Cargo | serde_derive | 1.0.229 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde |
+| Rust/Cargo | serde_core | 1.0.230 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde |
+| Rust/Cargo | serde_derive | 1.0.230 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde |
 | Rust/Cargo | serde_derive_internals | 0.29.1 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde |
 | Rust/Cargo | serde_json | 1.0.157 | MIT OR Apache-2.0 | https://github.com/serde-rs/json |
 | Rust/Cargo | serde_repr | 0.1.21 | MIT OR Apache-2.0 | https://github.com/dtolnay/serde-repr |

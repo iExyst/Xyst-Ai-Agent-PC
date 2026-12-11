@@ -1,3 +1,7 @@
+## Refresh locked dependency security evidence (2026-12-10)
+
+The refreshed Python and npm production audits found zero vulnerabilities; Cargo found no vulnerability advisories among 411 locked crates. Its three remaining maintenance/soundness warnings (`chrono`, `proc-macro-error`, `glib`) are absent from the shipped Windows dependency graph. Serde, serde_core and serde_derive were updated from yanked 1.0.229 releases to 1.0.230; the native Windows desktop builds with the new lock, and the package inventory and notice references now match. Full legal review remains open. Overall project progress remains approximately **74%**.
+
 ## Complete microphone device and silence acceptance (2026-12-10)
 
 A fresh native development build completed the approved two-second physical capture check. Windows enumerated a physical device, kept the selected capture track live for **2,000 ms**, sampled **34** windows, and measured **0 RMS**. X.A.A. rejected the silent recording, retained no samples, created no WAV, and stopped all tracks. No audio was sent to transcription or model inference. Evidence: [report](../../.acceptance/physical-microphone-474ce796-6626-4d48-a51d-f7ebcc2e22c5/report.json). Device enumeration, capture lifecycle, and silence rejection pass; positive physical speech and transcription acceptance remain open. Overall project progress remains approximately **74%**.

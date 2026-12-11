@@ -1,3 +1,7 @@
+## Refresh locked dependency security evidence (2026-12-10)
+
+`uv audit` found no known vulnerabilities in 83 third-party Python packages; `npm audit --omit=dev` found none; `cargo audit` found no vulnerability advisories among 411 crates. It reported three maintenance/soundness warnings for crates absent from the shipped Windows dependency graph. Three yanked Serde packages used by Windows were updated from 1.0.229 to 1.0.230; their MIT/Apache license files hash-match the previous package versions. The Windows desktop build passes with the new lock. Release notice coverage was refreshed to match the updated package versions. Full legal review remains open. Overall progress remains approximately **74%**.
+
 ## Complete microphone device and silence acceptance (2026-12-10)
 
 A fresh native development build completed the approved two-second physical capture check. Windows enumerated a physical device, kept the selected capture track live for **2,000 ms**, sampled **34** windows, and measured **0 RMS**. X.A.A. rejected the silent recording, retained no samples, created no WAV, and stopped all tracks. No audio was sent to transcription or model inference. Evidence: [report](../.acceptance/physical-microphone-474ce796-6626-4d48-a51d-f7ebcc2e22c5/report.json). Device enumeration, capture lifecycle, and silence rejection pass; positive physical speech and transcription acceptance remain open. Overall progress remains approximately **74%**.
