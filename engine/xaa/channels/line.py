@@ -8,6 +8,7 @@ import hmac
 import json
 import re
 from dataclasses import dataclass
+from datetime import date, datetime, time
 from typing import cast
 from urllib.parse import quote
 
@@ -17,6 +18,7 @@ MAX_LINE_WEBHOOK_BYTES = 1_048_576
 MAX_LINE_EVENTS = 100
 MAX_LINE_TEXT_CHARS = 5_000
 MAX_LINE_POSTBACK_DATA_CHARS = 300
+MAX_LINE_POSTBACK_PARAMS_CHARS = 128
 MAX_LINE_LOCATION_FIELD_CHARS = 2_048
 MAX_LINE_STICKER_KEYWORDS = 15
 MAX_LINE_STICKER_KEYWORD_CHARS = 256
@@ -40,6 +42,17 @@ _EVENT_ID = re.compile(r"[A-Za-z0-9._:-]{1,128}\Z")
 _USER_ID = re.compile(r"U[0-9a-f]{32}\Z")
 _GROUP_ID = re.compile(r"C[0-9a-f]{32}\Z")
 _ROOM_ID = re.compile(r"R[0-9a-f]{32}\Z")
+_LINE_POSTBACK_PARAM_PATTERNS = {
+    "date": re.compile(r"\d{4}-\d{2}-\d{2}\Z"),
+    "time": re.compile(r"\d{2}:\d{2}\Z"),
+    "datetime": re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}\Z"),
+}
+_LINE_RICH_MENU_SWITCH_STATUSES = {
+    "SUCCESS",
+    "RICHMENU_ALIAS_ID_NOTFOUND",
+    "RICHMENU_NOTFOUND",
+    "FAILED",
+}
 
 
 class InvalidLineWebhook(ValueError):
@@ -84,7 +97,7 @@ def parse_line_webhook(
 ) -> list[LineInboundEvent]:
     """Authenticate and normalize at most 100 bounded user-authored events.
 
-    Text, bounded location labels/addresses, and postback action data are accepted.
+    Text, bounded location labels/addresses, and postback action data and picker values are accepted.
     Group and room events are only admitted later when both source IDs are allowlisted.
     Lifecycle and unsupported media events are ignored; malformed supported events fail closed.
     """
@@ -236,6 +249,57 @@ def parse_line_webhook(
             ):
                 raise InvalidLineWebhook("LINE postback data is empty or exceeds 300 characters.")
             text = f"Postback action data: {postback_data}"
+            params_value = postback.get("params")
+            if params_value is not None:
+                if not isinstance(params_value, dict):
+                    raise InvalidLineWebhook("LINE postback parameters must be an object.")
+                params = cast(dict[str, object], params_value)
+                if not params:
+                    raise InvalidLineWebhook("LINE postback parameters are empty.")
+                if all(key in _LINE_POSTBACK_PARAM_PATTERNS for key in params):
+                    if len(params) != 1:
+                        raise InvalidLineWebhook(
+                            "LINE postback parameters must contain one picker value."
+                        )
+                    key, value = next(iter(params.items()))
+                    if (
+                        not isinstance(value, str)
+                        or len(value) > MAX_LINE_POSTBACK_PARAMS_CHARS
+                        or _LINE_POSTBACK_PARAM_PATTERNS[key].fullmatch(value) is None
+                    ):
+                        raise InvalidLineWebhook("LINE postback picker value is invalid.")
+                    try:
+                        if key == "date":
+                            date.fromisoformat(value)
+                        elif key == "time":
+                            time.fromisoformat(value)
+                        else:
+                            datetime.fromisoformat(value)
+                    except ValueError as exc:
+                        raise InvalidLineWebhook("LINE postback picker value is invalid.") from exc
+                    text += f"\nPostback selection ({key}): {value}"
+                elif set(params).issubset({"newRichMenuAliasId", "status"}) and "status" in params:
+                    status = params["status"]
+                    alias = params.get("newRichMenuAliasId")
+                    if (
+                        not isinstance(status, str)
+                        or status not in _LINE_RICH_MENU_SWITCH_STATUSES
+                        or (
+                            alias is not None
+                            and (
+                                not isinstance(alias, str)
+                                or not alias
+                                or len(alias) > MAX_LINE_POSTBACK_PARAMS_CHARS
+                                or any(ord(character) < 33 for character in alias)
+                            )
+                        )
+                    ):
+                        raise InvalidLineWebhook("LINE rich menu switch parameters are invalid.")
+                    text += f"\nRich menu switch status: {status}"
+                    if alias is not None:
+                        text += f"; alias: {alias}"
+                else:
+                    raise InvalidLineWebhook("LINE postback parameter shape is unsupported.")
         event_id = event.get("webhookEventId")
         reply_token_value = event.get("replyToken")
         if reply_token_value is not None and (

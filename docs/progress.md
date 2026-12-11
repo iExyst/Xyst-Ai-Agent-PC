@@ -1,3 +1,11 @@
+## Record the single physical microphone retest (2026-12-11)
+
+The authorized 2-second local retest enumerated and selected a physical device and observed a live capture track, but all 34 sample windows had zero RMS. X.A.A. rejected silence, retained no audio, created no WAV, and stopped capture tracks; nothing was sent to transcription or model inference. Evidence is preserved in [the report](../.acceptance/physical-microphone-b46fe751-9a02-4072-8b71-21db0f10b4ef/report.json). Speech acceptance remains open for the final gate. No second attempt was made.
+
+## Normalize documented LINE postback parameters (2026-12-11)
+
+LINE postbacks now normalize valid date-time picker values (`date`, `time`, or `datetime`) and documented rich menu switch status/alias metadata into the local Observe-mode objective. Dates/times and status values are validated; unknown shapes fail closed. These fields remain untrusted input and cannot trigger actions. The parser suite passes (48 tests), the signed LINE API integration regression passes (1 test), and Ruff, formatting, and strict Pyright for the parser pass. This is a bounded X.A.A. extension, not a claim of additional Hermes parity; LINE remains partial. No LINE account or live webhook was used. Overall progress remains approximately 74%.
+
 ## Pass full acceptance with refreshed Rust lock (2026-12-11)
 
 Exact-head `acceptance=all` run [48717476122](https://github.com/iExyst/Xyst-Ai-Agent-PC/actions/runs/48717476122) passed all five lanes on `bc74751e8046e151927ab24d309cacd145344622`. Windows: **2,302 passed, 51 skipped in 944.02 seconds**; unsigned installer install/boot/upgrade/standard-account install/AppContainer/recovery/backup/restore/uninstall; populated schema-1 and schema-35 migration through schema 70, with SQLite integrity `ok`, zero foreign-key violations, and preserved records/artifact bytes; WSL procedures; Docker **21/21**. The unsigned 0.1.1 x64 installer is **80,718,335 bytes**, SHA-256 `5ae64437227265049d3abe86f25454a22fdb67d8f0c897dac2a616f01f0079ab`. All **409 files (105,748,909 bytes)** are retained in [`.acceptance/hosted-full-48717476122/`](../.acceptance/hosted-full-48717476122/). No live model inference or physical microphone was used. Overall progress remains approximately **74%**.

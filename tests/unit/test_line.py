@@ -295,7 +295,7 @@ def test_line_parser_normalizes_allowlistable_postback_data() -> None:
         "type": "postback",
         "webhookEventId": "evt-postback",
         "source": {"type": "user", "userId": LINE_USER_ID},
-        "postback": {"data": "action=help", "params": {"date": "2026-12-10"}},
+        "postback": {"data": "action=help"},
     }
     body, signature = _signed({"events": [event]})
 
@@ -306,6 +306,64 @@ def test_line_parser_normalizes_allowlistable_postback_data() -> None:
     assert events[0].text == "Postback action data: action=help"
     assert events[0].group_id is None
     assert events[0].room_id is None
+
+
+@pytest.mark.parametrize(
+    ("params", "expected"),
+    [
+        ({"date": "2026-12-11"}, "Postback selection (date): 2026-12-11"),
+        ({"time": "09:45"}, "Postback selection (time): 09:45"),
+        ({"datetime": "2026-12-11T09:45"}, "Postback selection (datetime): 2026-12-11T09:45"),
+        (
+            {"newRichMenuAliasId": "support_menu", "status": "SUCCESS"},
+            "Rich menu switch status: SUCCESS; alias: support_menu",
+        ),
+        ({"status": "RICHMENU_NOTFOUND"}, "Rich menu switch status: RICHMENU_NOTFOUND"),
+    ],
+)
+def test_line_parser_normalizes_picker_postback_params(
+    params: dict[str, str], expected: str
+) -> None:
+    event = {
+        "type": "postback",
+        "webhookEventId": "evt-picker-postback",
+        "source": {"type": "user", "userId": LINE_USER_ID},
+        "postback": {"data": "action=remind", "params": params},
+    }
+    body, signature = _signed({"events": [event]})
+
+    events = parse_line_webhook(secret=CHANNEL_SECRET, signature=signature, body=body)
+
+    assert len(events) == 1
+    assert events[0].text == f"Postback action data: action=remind\n{expected}"
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        [],
+        {},
+        {"date": "2026-02-30"},
+        {"time": "24:00"},
+        {"datetime": "2026-12-11T09:45Z"},
+        {"date": "2026-12-11", "time": "09:45"},
+        {"richMenuAliasId": "alias"},
+        {"date": "x" * 65},
+        {"status": "UNKNOWN"},
+        {"status": "SUCCESS", "newRichMenuAliasId": "\nalias"},
+    ],
+)
+def test_line_parser_rejects_invalid_picker_postback_params(params: object) -> None:
+    event = {
+        "type": "postback",
+        "webhookEventId": "evt-picker-postback-invalid",
+        "source": {"type": "user", "userId": LINE_USER_ID},
+        "postback": {"data": "action=remind", "params": params},
+    }
+    body, signature = _signed({"events": [event]})
+
+    with pytest.raises(InvalidLineWebhook, match="postback|rich menu"):
+        parse_line_webhook(secret=CHANNEL_SECRET, signature=signature, body=body)
 
 
 def test_line_parser_rejects_group_message_without_valid_group_id() -> None:

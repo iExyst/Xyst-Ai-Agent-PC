@@ -838,7 +838,10 @@ def test_line_channel_config_and_signed_direct_message_are_allowlisted_and_idemp
                         "type": "postback",
                         "webhookEventId": "line-postback-accepted",
                         "source": {"type": "user", "userId": allowed_user},
-                        "postback": {"data": "action=help"},
+                        "postback": {
+                            "data": "action=help",
+                            "params": {"datetime": "2026-12-11T09:45"},
+                        },
                     }
                 ]
             },
@@ -851,6 +854,7 @@ def test_line_channel_config_and_signed_direct_message_are_allowlisted_and_idemp
         )
         assert accepted_postback_response.status_code == 202
         assert accepted_postback_response.json()["accepted_events"] == 1
+        postback_run_id = accepted_postback_response.json()["runs"][0]["run_id"]
 
         location_body = json.dumps(
             {
@@ -967,6 +971,9 @@ def test_line_channel_config_and_signed_direct_message_are_allowlisted_and_idemp
     sticker_run = store.get_run(sticker_run_id)
     assert sticker_run is not None
     assert "[sticker: smile, hello]" in sticker_run["objective"]
+    postback_run = store.get_run(postback_run_id)
+    assert postback_run is not None
+    assert "Postback selection (datetime): 2026-12-11T09:45" in postback_run["objective"]
 
 
 def test_line_image_ingress_is_allowlisted_bounded_and_idempotent(workspace_tmp_path):
