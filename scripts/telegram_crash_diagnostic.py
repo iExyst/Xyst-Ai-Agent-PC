@@ -57,9 +57,13 @@ class AcceptingTelegramApi(TelegramBotApi):
         del offset
         return []
 
-    async def send_message(self, chat_id: str, text: str) -> int:
+    async def send_message(
+        self, chat_id: str, text: str, *, message_thread_id: int | None = None
+    ) -> int:
         entries = self.accepted_log.read_text(encoding="utf-8").splitlines()
         entry = {"sequence": len(entries) + 1, "chat_id": chat_id, "text": text}
+        if message_thread_id is not None:
+            entry["message_thread_id"] = message_thread_id
         with self.accepted_log.open("a", encoding="utf-8", newline="\n") as sink:
             sink.write(json.dumps(entry, sort_keys=True) + "\n")
             sink.flush()
