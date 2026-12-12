@@ -290,7 +290,7 @@ test('configure an MCP server, discover tools and explicitly grant write access'
   await expect(plugins.getByRole('status')).toContainText('inactive candidate');
   await page.getByRole('navigation',{name:'Main sections'}).getByRole('link',{name:'Skills',exact:true}).click();
   await expect(page.getByRole('button',{name:'Inspect sample-package@13e8061aac56::summarize',exact:true})).toBeVisible();
-  expect(requests.some(item=>item.method==='POST'&&item.path==='/extensions/packages/import-skill'&&item.body.package_name==='sample-package'&&item.body.skill_name==='summarize'&&item.body.expected_source_sha256==='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')).toBe(true);
+  expect(requests.some(item=>item.method==='POST'&&item.path==='/extensions/packages/import-skill'&&item.body.package_name==='sample-package'&&item.body.skill_name==='summarize'&&item.body.expected_source_path==='skills/summarize/SKILL.md'&&item.body.expected_source_sha256==='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')).toBe(true);
   await page.getByRole('navigation',{name:'Main sections'}).getByRole('link',{name:'Tools & integrations',exact:true}).click();
   for(const packageServer of ['sample-package:remote-helper','sample-package:local-helper','HTTP MCP']) {
     await mcpPanel.locator('article').filter({hasText:packageServer}).getByRole('button',{name:'Remove server'}).click();

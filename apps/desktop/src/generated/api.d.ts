@@ -6884,6 +6884,8 @@ export interface components {
         };
         /** PluginSkillImportRequest */
         PluginSkillImportRequest: {
+            /** Expected Source Path */
+            expected_source_path?: string | null;
             /** Expected Source Sha256 */
             expected_source_sha256?: string | null;
             /** Package Name */

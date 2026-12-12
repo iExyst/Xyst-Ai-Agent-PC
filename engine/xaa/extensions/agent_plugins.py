@@ -1800,15 +1800,40 @@ def read_plugin_skill(
     package_name: str,
     skill_name: str,
     expected_source_sha256: str | None = None,
+    expected_source_path: str | None = None,
 ) -> PluginSkillImport:
     """Read one bounded in-root skill selected from a fresh static discovery result."""
     discovery = discover_agent_plugins(directory)
     package = next((item for item in discovery.packages if item.name == package_name), None)
     if package is None:
+        if expected_source_sha256 is not None or expected_source_path is not None:
+            raise PluginSkillSourceChanged(
+                "Selected skill changed. Rediscover it before importing."
+            )
         raise ValueError("selected package is not a valid discovered package")
-    skill = next((item for item in package.skills if item.name == skill_name), None)
-    if skill is None:
+    matches = [item for item in package.skills if item.name == skill_name]
+    if expected_source_path is not None:
+        relative = PurePosixPath(expected_source_path)
+        if (
+            relative.is_absolute()
+            or "\\" in expected_source_path
+            or any(part in {"", ".", ".."} for part in expected_source_path.split("/"))
+        ):
+            raise ValueError("selected skill path must be normalized and package-relative")
+        matches = [item for item in matches if item.path == expected_source_path]
+    elif expected_source_sha256 is not None:
+        matches = [item for item in matches if item.source_sha256 == expected_source_sha256]
+    if not matches:
+        if expected_source_sha256 is not None or expected_source_path is not None:
+            raise PluginSkillSourceChanged(
+                "Selected skill changed. Rediscover it before importing."
+            )
         raise ValueError("selected skill is not present in the discovered package")
+    if len(matches) != 1:
+        raise PluginSkillSourceChanged(
+            "Selected skill name is ambiguous. Rediscover it and select the displayed path."
+        )
+    skill = matches[0]
     if expected_source_sha256 is not None and skill.source_sha256 != expected_source_sha256:
         raise PluginSkillSourceChanged("Selected skill changed. Rediscover it before importing.")
     package_root = Path(package.path)

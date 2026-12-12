@@ -477,6 +477,62 @@ def test_legacy_flat_markdown_discovery_imports_inactive_without_reading_links(
     assert created.json()["lifecycle_state"] == "candidate"
 
 
+def test_plugin_import_selects_duplicate_skill_name_by_discovered_path(tmp_path: Path) -> None:
+    root = tmp_path / "duplicate-skills"
+    root.mkdir()
+    (root / "first.md").write_text(
+        "---\nname: summarize\ndescription: First copy.\n---\nFirst body.\n",
+        encoding="utf-8",
+    )
+    (root / "second.md").write_text(
+        "---\nname: summarize\ndescription: Second copy.\n---\nSecond body.\n",
+        encoding="utf-8",
+    )
+    discovery = discover_agent_plugins(str(root))
+    package = next(
+        item for item in discovery.packages if item.description == "Legacy flat Markdown skills"
+    )
+    matches = [item for item in package.skills if item.name == "summarize"]
+    assert {item.path for item in matches} == {"first.md", "second.md"}
+    selected = next(item for item in matches if item.path == "second.md")
+
+    imported = read_plugin_skill(
+        str(root),
+        package.name,
+        selected.name,
+        selected.source_sha256,
+        selected.path,
+    )
+
+    assert "Second body." in imported.content
+    with pytest.raises(ValueError, match="normalized"):
+        read_plugin_skill(
+            str(root), package.name, selected.name, selected.source_sha256, "../first.md"
+        )
+    app = create_app(
+        FakeProvider(), SecretStr(TOKEN), store=RunStore(tmp_path / "duplicate-import.sqlite3")
+    )
+    with TestClient(app) as client:
+        response = client.post(
+            "/extensions/packages/import-skill",
+            headers={"Authorization": f"Bearer {TOKEN}"},
+            json={
+                "root": str(root),
+                "package_name": package.name,
+                "skill_name": selected.name,
+                "expected_source_path": selected.path,
+                "expected_source_sha256": selected.source_sha256,
+            },
+        )
+        version = client.get(
+            f"/skills/{response.json()['id']}/versions/1",
+            headers={"Authorization": f"Bearer {TOKEN}"},
+        )
+    assert response.status_code == 201
+    assert response.json()["lifecycle_state"] == "candidate"
+    assert "Second body." in version.json()["content"]
+
+
 def test_legacy_flat_markdown_scan_catalog_keeps_hash_private_and_ranks_skill_md(
     tmp_path: Path,
 ) -> None:
@@ -1470,6 +1526,7 @@ def test_plugin_skill_import_rejects_stale_owner_selection_without_candidate(
                 "root": str(root),
                 "package_name": "sample-package",
                 "skill_name": "summarize",
+                "expected_source_path": "skills/summarize/SKILL.md",
                 "expected_source_sha256": source_sha256,
             },
         )

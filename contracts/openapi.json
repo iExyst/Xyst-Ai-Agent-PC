@@ -8087,6 +8087,19 @@
       "PluginSkillImportRequest": {
         "additionalProperties": false,
         "properties": {
+          "expected_source_path": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Source Path"
+          },
           "expected_source_sha256": {
             "anyOf": [
               {

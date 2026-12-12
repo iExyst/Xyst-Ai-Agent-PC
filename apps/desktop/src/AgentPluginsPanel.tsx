@@ -226,10 +226,10 @@ export function AgentPluginsPanel({client,onImported}:{client:EngineClient;onImp
     } catch (failure) {setError(failure instanceof Error?failure.message:String(failure));}
     finally {setBusy(false);}
   }
-  async function importSkill(packageName:string,skillName:string,sourceSha256:string) {
+  async function importSkill(packageName:string,skillName:string,sourcePath:string,sourceSha256:string) {
     setBusy(true);setError('');setNotice('');
     try {
-      const created=await client.importAgentPluginSkill({root:result?.root??root.trim(),package_name:packageName,skill_name:skillName,expected_source_sha256:sourceSha256});
+      const created=await client.importAgentPluginSkill({root:result?.root??root.trim(),package_name:packageName,skill_name:skillName,expected_source_path:sourcePath,expected_source_sha256:sourceSha256});
       setNotice(`${created.name} was imported as an inactive candidate. Review it in Reusable procedures before trials or activation.`);
       onImported();
     } catch (failure) {setError(failure instanceof Error?failure.message:String(failure));}
@@ -263,7 +263,7 @@ export function AgentPluginsPanel({client,onImported}:{client:EngineClient;onImp
       {result.packages.map(item=><article key={item.path}>
         <h3>{item.name}{item.version?` · ${item.version}`:''}</h3>{managedRoot&&result.root===managedRoot&&<button disabled={busy} onClick={()=>void removePackage(item.name)}>Remove {item.name}</button>}{item.description&&<p>{item.description}</p>}
         <p>Package: <code>{item.path}</code></p>
-        <h4>Skills ({item.skills.length})</h4><ul>{item.skills.map(skill=><li key={skill.path} className="plugin-skill-card"><div className="plugin-skill-heading"><div><strong>{skill.name}</strong><p>{skill.description}</p></div><code>{skill.path}</code></div><p className="plugin-skill-tools">Package-declared tools: {skill.allowed_tools?.join(', ')||'none'}</p><div className="plugin-requirement-grid"><RequirementSummaryCard label="Declared requirements" detail="Package metadata only. These declarations do not grant X.A.A. permissions." value={declaredRequirementsSummary(skill.declared_requirements)}/><RequirementSummaryCard label="Current-machine readiness" detail="A local metadata check only. Command versions and credential validity are not verified." value={requirementReadinessSummary(skill.requirement_readiness)}/></div><div className="plugin-skill-actions"><button disabled={busy} onClick={()=>void importSkill(item.name,skill.name,skill.source_sha256)}>Import as candidate</button></div></li>)}</ul>
+        <h4>Skills ({item.skills.length})</h4><ul>{item.skills.map(skill=><li key={skill.path} className="plugin-skill-card"><div className="plugin-skill-heading"><div><strong>{skill.name}</strong><p>{skill.description}</p></div><code>{skill.path}</code></div><p className="plugin-skill-tools">Package-declared tools: {skill.allowed_tools?.join(', ')||'none'}</p><div className="plugin-requirement-grid"><RequirementSummaryCard label="Declared requirements" detail="Package metadata only. These declarations do not grant X.A.A. permissions." value={declaredRequirementsSummary(skill.declared_requirements)}/><RequirementSummaryCard label="Current-machine readiness" detail="A local metadata check only. Command versions and credential validity are not verified." value={requirementReadinessSummary(skill.requirement_readiness)}/></div><div className="plugin-skill-actions"><button disabled={busy} onClick={()=>void importSkill(item.name,skill.name,skill.path,skill.source_sha256)}>Import as candidate</button></div></li>)}</ul>
         <h4>MCP servers ({item.servers.length})</h4><ul>{item.servers.map(server=><li key={server.name}>{server.name}: {server.transport==='stdio'?`stdio · ${server.command_name} · ${server.argument_count} arguments · environment names: ${server.environment_names.join(', ')||'none'}`:`${server.transport} · ${server.endpoint} · environment names: ${server.environment_names.join(', ')||'none'}`} <button disabled={busy} onClick={()=>void importMCPServer(item.name,server.name)}>Add disconnected server</button></li>)}</ul>
       </article>)}
       {result.diagnostics.length>0&&<><h3>Package diagnostics</h3><ul>{result.diagnostics.map((diagnostic,index)=><li key={`${diagnostic.path}:${index}`}><code>{diagnostic.path}</code>: {diagnostic.message}</li>)}</ul></>}

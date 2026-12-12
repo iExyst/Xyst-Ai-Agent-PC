@@ -1572,6 +1572,7 @@ class PluginSkillImportRequest(BaseModel):
     root: str = Field(min_length=1, max_length=2048)
     package_name: str = Field(min_length=1, max_length=128)
     skill_name: str = Field(min_length=1, max_length=80)
+    expected_source_path: str | None = Field(default=None, min_length=1, max_length=4096)
     expected_source_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
@@ -2999,6 +3000,7 @@ def create_app(
                 payload.package_name,
                 payload.skill_name,
                 payload.expected_source_sha256,
+                payload.expected_source_path,
             )
             root_scope_sha256 = _plugin_root_scope_sha256(payload.root)
             mapped_tools = list(
