@@ -3605,9 +3605,14 @@ def test_hermes_session_list_get_and_delete_are_authenticated(workspace_tmp_path
         assert content_search.status_code == 200
         content_result = content_search.json()["results"][0]
         assert content_result["session_id"] == "parity-session"
+        assert content_result["id"] == "parity-session"
+        assert content_result["source"] == "xaa"
         assert content_result["lineage_root"] == "parity-session"
         assert content_result["snippet"] == "Find the cobalt lantern in the transcript"
         assert content_result["role"] == "user"
+        assert content_result["message_count"] == 1
+        assert isinstance(content_result["last_active"], (int, float))
+        assert "workspace" not in content_result
         assert (
             client.get("/api/sessions/search?q=cobalt+lantern", headers=HEADERS).json()["results"][
                 0
@@ -6875,7 +6880,8 @@ def test_chat_completion_request_schema_is_published_in_openapi(workspace_tmp_pa
         store=RunStore(workspace_tmp_path / "api-server-openapi.sqlite3"),
     )
     with TestClient(app) as client:
-        operation = client.get("/openapi.json").json()["paths"]["/v1/chat/completions"]["post"]
+        openapi = client.get("/openapi.json").json()
+        operation = openapi["paths"]["/v1/chat/completions"]["post"]
         schema = operation["requestBody"]["content"]["application/json"]["schema"]
         assert set(schema["required"]) == {"model", "messages"}
         assert set(schema["properties"]) == {
@@ -6902,6 +6908,23 @@ def test_chat_completion_request_schema_is_published_in_openapi(workspace_tmp_pa
         stream_options_schema = stream_options["anyOf"][0]
         assert set(stream_options_schema["properties"]) == {"include_usage"}
         assert stream_options_schema["properties"]["include_usage"]["type"] == "boolean"
+        search_operation = openapi["paths"]["/api/sessions/search"]["get"]
+        search_response = search_operation["responses"]["200"]["content"]["application/json"][
+            "schema"
+        ]
+        assert search_response["$ref"] == "#/components/schemas/HermesSessionSearchResponse"
+        search_schema = openapi["components"]["schemas"]["HermesSessionSearchResult"]
+        assert set(search_schema["required"]) >= {
+            "id",
+            "source",
+            "model",
+            "title",
+            "last_active",
+            "message_count",
+            "session_id",
+            "lineage_root",
+            "snippet",
+        }
 
 
 def test_hermes_empty_session_count_and_cleanup_are_authenticated_and_bounded(

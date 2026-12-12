@@ -70,12 +70,7 @@ export type SpecialistProfile = components['schemas']['SpecialistProfileResponse
 export type SpecialistProcedure = components['schemas']['SpecialistProcedureChoice'];
 export type ChatSession = components['schemas']['CLIChatSessionRecord'];
 export type ChatSessionSummary = components['schemas']['CLIChatSessionSummary'];
-export type ChatSessionSearchResult = Pick<ChatSessionSummary, 'model'|'title'> & {
-  session_id: string;
-  lineage_root: string;
-  snippet: string;
-  role: string|null;
-};
+export type ChatSessionSearchResult = components['schemas']['HermesSessionSearchResult'];
 export type ChatSessionSettings = components['schemas']['CLIChatSessionSettings'];
 export type SessionProtocolMessage = components['schemas']['HermesSessionProtocolMessage'];
 export type SessionHistoryMessage = components['schemas']['HermesSessionMessageRecord'];

@@ -5967,6 +5967,59 @@ export interface components {
             /** Request Id */
             request_id: string;
         };
+        /** HermesSessionSearchResponse */
+        HermesSessionSearchResponse: {
+            /** Results */
+            results: components["schemas"]["HermesSessionSearchResult"][];
+        };
+        /** HermesSessionSearchResult */
+        HermesSessionSearchResult: {
+            /** Archived */
+            archived: boolean;
+            /** End Reason */
+            end_reason?: string | null;
+            /** Ended At */
+            ended_at?: string | null;
+            /** Hidden */
+            hidden: boolean;
+            /** Id */
+            id: string;
+            /** Last Active */
+            last_active: number | string;
+            /** Lineage Root */
+            lineage_root: string;
+            /** Message Count */
+            message_count: number;
+            /** Mode */
+            mode?: ("observe" | "workspace") | null;
+            /** Model */
+            model: string;
+            /** Parent Session Id */
+            parent_session_id?: string | null;
+            /** Pinned */
+            pinned: boolean;
+            /** Preview */
+            preview: string;
+            /** Role */
+            role?: string | null;
+            /** Session Id */
+            session_id: string;
+            /** Session Started */
+            session_started?: string | null;
+            /** Snippet */
+            snippet: string;
+            /**
+             * Source
+             * @constant
+             */
+            source: "xaa";
+            /** Title */
+            title: string;
+            /** Unread */
+            unread: boolean;
+            /** Workspace */
+            workspace?: string | null;
+        };
         /** InstalledDistribution */
         InstalledDistribution: {
             /** Name */
@@ -9843,9 +9896,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["HermesSessionSearchResponse"];
                 };
             };
             /** @description Validation Error */

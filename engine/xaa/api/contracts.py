@@ -634,6 +634,38 @@ class CLIChatSessionSummary(BaseModel):
     updated_at: datetime
 
 
+class HermesSessionSearchResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    source: Literal["xaa"]
+    model: str
+    title: str
+    pinned: bool
+    archived: bool
+    hidden: bool
+    unread: bool
+    last_active: float | str
+    message_count: int = Field(ge=0)
+    preview: str
+    parent_session_id: str | None = None
+    ended_at: str | None = None
+    end_reason: str | None = None
+    workspace: str | None = None
+    mode: Literal["observe", "workspace"] | None = None
+    session_id: str
+    lineage_root: str
+    snippet: str = Field(max_length=500)
+    role: str | None = None
+    session_started: str | None = None
+
+
+class HermesSessionSearchResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    results: list[HermesSessionSearchResult]
+
+
 class CLIChatSessionSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

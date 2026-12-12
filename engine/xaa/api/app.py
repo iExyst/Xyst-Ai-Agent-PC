@@ -73,6 +73,8 @@ from xaa.api.contracts import (
     EmergencyStopResult,
     HermesSessionMessagePage,
     HermesSessionMessagesAroundPage,
+    HermesSessionSearchResponse,
+    HermesSessionSearchResult,
     LineChannelConfig,
     LineChannelStatus,
     LineReplyReconciliationDecision,
@@ -14415,7 +14417,11 @@ def create_app(
             "has_more": len(sessions) > limit,
         }
 
-    @app.get("/api/sessions/search", response_model=dict[str, Any])
+    @app.get(
+        "/api/sessions/search",
+        response_model=HermesSessionSearchResponse,
+        response_model_exclude_unset=True,
+    )
     async def search_hermes_sessions(
         q: str = Query(default="", max_length=500),
         limit: int = Query(default=20, ge=1, le=100),
@@ -14423,7 +14429,7 @@ def create_app(
         sources: str | None = Query(default=None, max_length=500),
         exclude_sources: str | None = Query(default=None, max_length=500),
         _: None = Depends(authenticate),
-    ) -> dict[str, Any]:
+    ) -> HermesSessionSearchResponse:
         records = cli_chat_store.search_session_summaries(
             q,
             limit=limit,
@@ -14449,7 +14455,9 @@ def create_app(
                 }
             )
             results.append(result)
-        return {"results": results}
+        return HermesSessionSearchResponse(
+            results=[HermesSessionSearchResult.model_validate(result) for result in results]
+        )
 
     @app.get("/api/sessions/stats", response_model=dict[str, Any])
     async def get_hermes_session_stats(_: None = Depends(authenticate)) -> dict[str, Any]:
