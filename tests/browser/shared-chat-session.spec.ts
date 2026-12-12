@@ -38,6 +38,7 @@ test('desktop resumes a terminal chat session through coordinator runs and saves
   let resetChildId='';
   let forkRequestWasFenced=false;
   let resetRequestWasFenced=false;
+  let searchedSessionQuery='';
   const headers={'access-control-allow-origin':'http://127.0.0.1:5173','access-control-allow-headers':'authorization,content-type,last-event-id','access-control-allow-methods':'GET,POST,PUT,PATCH,DELETE,OPTIONS'};
   page.on('pageerror',error=>{throw error;});
   await page.route('http://127.0.0.1:8765/**',async route=>{
@@ -52,6 +53,10 @@ test('desktop resumes a terminal chat session through coordinator runs and saves
     if(path==='/providers/lm-studio/credential')return route.fulfill({json:{configured:false},headers});
     if(path==='/memory'||path==='/skills'||path==='/specialists/profiles'||path==='/schedules'||path==='/mcp/servers'||path==='/extensions/packages/discover')return route.fulfill({json:[],headers});
     if(path==='/chat/sessions'&&request.method()==='GET')return route.fulfill({json:[{session_id:'terminal-chat',title:sessionTitle,model:'fixture/model',workspace:'C:\\fixture',mode:'observe',updated_at:stamp},...(forkChildId?[{session_id:forkChildId,title:sessionTitle,model:'fixture/model',workspace:'C:\\fixture',mode:'observe',updated_at:stamp}]:[]),...(resetChildId?[{session_id:resetChildId,title:sessionTitle,model:'fixture/model',workspace:'C:\\fixture',mode:'observe',updated_at:stamp}]:[])],headers});
+    if(path==='/api/sessions/search'&&request.method()==='GET'){
+      searchedSessionQuery=url.searchParams.get('q')??'';
+      return route.fulfill({json:{results:[{session_id:'terminal-chat',lineage_root:'terminal-chat',title:sessionTitle,model:'fixture/model',snippet:'Earlier question',role:'user'}]},headers});
+    }
     const newSessionMatch=path.match(/^\/chat\/sessions\/(desktop-[^/]+)$/);
     if(newSessionMatch&&request.method()==='POST'){const id=newSessionMatch[1]!;return route.fulfill({json:{session_id:id,title:id,model:'fixture/model',workspace:'C:\\fixture',mode:'observe',messages:[]},headers});}
     if(newSessionMatch&&request.method()==='GET'){const id=newSessionMatch[1]!;return route.fulfill({json:{session_id:id,title:'New conversation',model:'fixture/model',workspace:'C:\\fixture',mode:'observe',messages:[]},headers});}
@@ -137,7 +142,10 @@ test('desktop resumes a terminal chat session through coordinator runs and saves
   await page.getByRole('link',{name:'Chats',exact:true}).click();
   await expect(page.locator('.app-topbar h1')).toHaveText('Chats');
   await page.getByRole('button',{name:'Load shared conversations'}).click();
-  await page.getByLabel('Saved terminal and desktop sessions').selectOption('terminal-chat');
+  await page.getByLabel('Search saved conversations').fill('Earlier question');
+  await page.getByRole('button',{name:'Search conversations'}).click();
+  await page.getByRole('list',{name:'Conversation search results'}).getByRole('button',{name:/Project conversation.*Earlier question/}).click();
+  expect(searchedSessionQuery).toBe('Earlier question');
   await expect(page.getByText(/Session ID terminal-chat/)).toBeVisible();
   await page.getByRole('button',{name:'Continue in workspace'}).click();
   await expect(page.getByRole('heading',{name:'Continue the conversation'})).toBeVisible();

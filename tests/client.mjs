@@ -16,6 +16,22 @@ test('procedure suggestions are conservative and include only active versions', 
   assert.deepEqual(suggestActiveProcedures(items, 'Read a workspace'), []);
 });
 
+test('saved conversation search encodes its query and limit and uses engine authentication', async () => {
+  let requestedUrl;
+  let authorization;
+  const client = new EngineClient('http://127.0.0.1:8765', 'x'.repeat(32), async (input, init) => {
+    requestedUrl = new URL(String(input));
+    authorization = new Headers(init.headers).get('Authorization');
+    return new Response(JSON.stringify({results:[{session_id:'chat-1',lineage_root:'chat-1',title:'Project',model:'fixture/model',snippet:'Earlier question',role:'user'}]}), {headers:{'content-type':'application/json'}});
+  });
+  const result = await client.searchChatSessions('oil & water', 7);
+  assert.equal(requestedUrl.pathname, '/api/sessions/search');
+  assert.equal(requestedUrl.searchParams.get('q'), 'oil & water');
+  assert.equal(requestedUrl.searchParams.get('limit'), '7');
+  assert.equal(authorization, `Bearer ${'x'.repeat(32)}`);
+  assert.equal(result.results[0].session_id, 'chat-1');
+});
+
 const wireEvent = sequence => `id: ${sequence}\nevent: run_event\ndata: ${JSON.stringify({sequence,event_type:'model.delta',payload:{text:String(sequence)},created_at:'2026-11-03T00:00:00Z'})}\n\n`;
 
 test('interrupted stream reconnects from delivered cursor without duplicate events', async () => {

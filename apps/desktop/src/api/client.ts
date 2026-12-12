@@ -70,6 +70,12 @@ export type SpecialistProfile = components['schemas']['SpecialistProfileResponse
 export type SpecialistProcedure = components['schemas']['SpecialistProcedureChoice'];
 export type ChatSession = components['schemas']['CLIChatSessionRecord'];
 export type ChatSessionSummary = components['schemas']['CLIChatSessionSummary'];
+export type ChatSessionSearchResult = Pick<ChatSessionSummary, 'model'|'title'> & {
+  session_id: string;
+  lineage_root: string;
+  snippet: string;
+  role: string|null;
+};
 export type ChatSessionSettings = components['schemas']['CLIChatSessionSettings'];
 export type SessionProtocolMessage = components['schemas']['HermesSessionProtocolMessage'];
 export type SessionHistoryMessage = components['schemas']['HermesSessionMessageRecord'];
@@ -155,6 +161,10 @@ export class EngineClient {
   }
 
   chatSessions(): Promise<ChatSessionSummary[]> { return this.#request('/chat/sessions'); }
+  searchChatSessions(query: string, limit = 20): Promise<{results:ChatSessionSearchResult[]}> {
+    const params = new URLSearchParams({q:query,limit:String(limit)});
+    return this.#request(`/api/sessions/search?${params.toString()}`);
+  }
   chatSession(sessionId: string, includeCompacted = false): Promise<ChatSession> {
     return this.#request(`/chat/sessions/${encodeURIComponent(sessionId)}${includeCompacted ? '?include_compacted=true' : ''}`);
   }

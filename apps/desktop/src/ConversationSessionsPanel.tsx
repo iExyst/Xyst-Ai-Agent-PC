@@ -1,5 +1,5 @@
-import {useEffect,useRef,useState} from 'react';
-import {EngineClient,type ChatSession,type ChatSessionSummary} from './api/client.ts';
+import {useEffect,useRef,useState,type FormEvent} from 'react';
+import {EngineClient,type ChatSession,type ChatSessionSearchResult,type ChatSessionSummary} from './api/client.ts';
 
 type ChatMode='observe'|'workspace';
 
@@ -15,6 +15,10 @@ export function ConversationSessionsPanel({
   onContinue?:()=>void;
 }) {
   const [items,setItems]=useState<ChatSessionSummary[]>([]);
+  const [searchText,setSearchText]=useState('');
+  const [searchResults,setSearchResults]=useState<ChatSessionSearchResult[]>([]);
+  const [searching,setSearching]=useState(false);
+  const [hasSearched,setHasSearched]=useState(false);
   const [sessionId,setSessionId]=useState('');
   const [session,setSession]=useState<ChatSession>();
   const [titleDraft,setTitleDraft]=useState('');
@@ -25,7 +29,25 @@ export function ConversationSessionsPanel({
   const selection=useRef(onSelect);
   const titleDirty=useRef(false);
   const titleRevision=useRef(0);
+  const searchRevision=useRef(0);
   useEffect(()=>{selection.current=onSelect;},[onSelect]);
+
+  async function searchConversations(event:FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const query=searchText.trim();
+    const revision=++searchRevision.current;
+    setError('');setHasSearched(true);setSearchResults([]);
+    if(!query){setSearching(false);return;}
+    setSearching(true);
+    try {
+      const response=await client.searchChatSessions(query,20);
+      if(revision===searchRevision.current)setSearchResults(response.results);
+    } catch(failure) {
+      if(revision===searchRevision.current)setError(String(failure));
+    } finally {
+      if(revision===searchRevision.current)setSearching(false);
+    }
+  }
 
   useEffect(()=>{
     if(!loaded)return;
@@ -120,6 +142,21 @@ export function ConversationSessionsPanel({
     {!loaded&&<button type="button" disabled={busy} onClick={()=>setLoaded(true)}>Load shared conversations</button>}
     {loaded&&<>
     <label htmlFor="shared-chat-session">Saved terminal and desktop sessions</label>
+    <form onSubmit={event=>void searchConversations(event)}>
+      <label htmlFor="shared-chat-search">Search saved conversations</label>
+      <input id="shared-chat-search" value={searchText} maxLength={500} onChange={event=>{searchRevision.current+=1;setSearchText(event.target.value);setSearchResults([]);setHasSearched(false);}} placeholder="Search messages and titles" disabled={searching}/>
+      <button type="submit" disabled={searching||!searchText.trim()}>{searching?'Searching…':'Search conversations'}</button>
+    </form>
+    {searching&&<p role="status">Searching saved conversations…</p>}
+    {hasSearched&&!searching&&searchResults.length===0&&!error&&<p role="status">No matching saved conversations.</p>}
+    {searchResults.length>0&&<ul aria-label="Conversation search results">
+      {searchResults.map(result=><li key={result.session_id}>
+        <button type="button" disabled={busy} onClick={()=>void select(result.session_id)}>
+          <strong>{result.title}</strong> · {result.role??'message'} · {result.model}<br/>
+          <span>{result.snippet}</span>
+        </button>
+      </li>)}
+    </ul>}
     <select id="shared-chat-session" value={sessionId} disabled={busy} onChange={event=>void select(event.target.value)}>
       <option value="">No shared conversation</option>
       {items.map(item=><option key={item.session_id} value={item.session_id}>{item.title} · {item.session_id}</option>)}
