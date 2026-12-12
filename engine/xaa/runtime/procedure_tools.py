@@ -8,7 +8,7 @@ from collections.abc import Set as AbstractSet
 from pathlib import PurePosixPath, PureWindowsPath
 from typing import Any, cast
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from xaa.storage.procedure_search_roots import ProcedureSearchRootScan
 from xaa.storage.skills import (
@@ -45,7 +45,14 @@ class ProcedureCatalogArguments(BaseModel):
 class ProcedureCandidateViewArguments(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     candidate_id: str = Field(pattern=r"^[a-f0-9]{64}$")
-    file_path: str | None = Field(default=None, min_length=1, max_length=512)
+    file_path: str | None = Field(..., min_length=1, max_length=512)
+    file_sha256: str | None = Field(..., pattern=r"^[a-f0-9]{64}$")
+
+    @model_validator(mode="after")
+    def linked_file_digest_matches_request(self) -> ProcedureCandidateViewArguments:
+        if (self.file_path is None) != (self.file_sha256 is None):
+            raise ValueError("Linked file reads require both a listed path and its SHA-256.")
+        return self
 
     @field_validator("file_path")
     @classmethod
@@ -625,7 +632,7 @@ PROCEDURE_CATALOG_CONTRACT: dict[str, Any] = {
 
 PROCEDURE_CANDIDATE_VIEW_CONTRACT: dict[str, Any] = {
     "name": "procedure.candidate_view",
-    "version": "1",
+    "version": "2",
     "operation": "read_owner_scanned_external_skill_as_untrusted_reference",
     "permissions": ["procedure.catalog.read"],
     "effect": "read",

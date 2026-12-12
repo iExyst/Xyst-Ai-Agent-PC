@@ -274,7 +274,7 @@ SAFE_READ_TOOL_VERSIONS: dict[str, str] = {
     "procedure.read_resource": "2",
     "procedure.view": "4",
     "procedure.catalog": "5",
-    "procedure.candidate_view": "1",
+    "procedure.candidate_view": "2",
     "git.status": "2",
     "git.diff": "2",
     "git.staged_diff": "2",
@@ -283,6 +283,7 @@ SAFE_READ_TOOL_VERSIONS: dict[str, str] = {
     "mcp.call": "2",
 }
 LEGACY_SAFE_READ_TOOL_VERSIONS: dict[str, frozenset[str]] = {
+    "procedure.candidate_view": frozenset({"1"}),
     "procedure.catalog": frozenset({"1", "2", "3", "4"}),
     "procedure.read_resource": frozenset({"1"}),
     "procedure.view": frozenset({"1", "2", "3"}),

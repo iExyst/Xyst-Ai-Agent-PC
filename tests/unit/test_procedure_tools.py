@@ -62,7 +62,7 @@ def test_external_candidate_view_is_read_only_and_requires_exact_catalog_identit
     contract = PROCEDURE_CANDIDATE_VIEW_CONTRACT
     assert contract["permissions"] == ["procedure.catalog.read"]
     assert contract["effect"] == "read"
-    assert contract["version"] == "1"
+    assert contract["version"] == "2"
     assert contract["output_schema"]["oneOf"][0]["properties"]["availability"]["const"] == (
         "import_required_before_review"
     )
@@ -72,14 +72,35 @@ def test_external_candidate_view_is_read_only_and_requires_exact_catalog_identit
     assert contract["output_schema"]["oneOf"][0]["properties"]["authority"]["const"] == (
         "view_does_not_select_or_grant_permissions"
     )
+    assert {"file_path", "file_sha256"} <= set(contract["input_schema"]["required"])
     with pytest.raises(ValueError, match="normalized and package-relative"):
         ProcedureCandidateViewArguments.model_validate(
-            {"candidate_id": "a" * 64, "file_path": "../outside.txt"}
+            {"candidate_id": "a" * 64, "file_path": "../outside.txt", "file_sha256": "b" * 64}
         )
     with pytest.raises(ValueError, match="normalized and package-relative"):
         ProcedureCandidateViewArguments.model_validate(
-            {"candidate_id": "a" * 64, "file_path": "C:/outside.txt"}
+            {"candidate_id": "a" * 64, "file_path": "C:/outside.txt", "file_sha256": "b" * 64}
         )
+    with pytest.raises(ValueError, match="both a listed path and its SHA-256"):
+        ProcedureCandidateViewArguments.model_validate(
+            {"candidate_id": "a" * 64, "file_path": "references/guide.md", "file_sha256": None}
+        )
+    with pytest.raises(ValueError, match="both a listed path and its SHA-256"):
+        ProcedureCandidateViewArguments.model_validate(
+            {"candidate_id": "a" * 64, "file_path": None, "file_sha256": "b" * 64}
+        )
+    assert (
+        ProcedureCandidateViewArguments.model_validate(
+            {"candidate_id": "a" * 64, "file_path": None, "file_sha256": None}
+        ).file_path
+        is None
+    )
+    assert (
+        ProcedureCandidateViewArguments.model_validate(
+            {"candidate_id": "a" * 64, "file_path": "references/guide.md", "file_sha256": "b" * 64}
+        ).file_sha256
+        == "b" * 64
+    )
 
 
 def test_external_candidate_view_resolves_only_saved_catalog_identity():

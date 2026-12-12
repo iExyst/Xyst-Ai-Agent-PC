@@ -1,10 +1,25 @@
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
 from xaa.runtime.states import RunState
-from xaa.storage.runs import InvalidTransition, RunStore
+from xaa.storage.runs import InvalidTransition, RunStore, _is_safe_read_intent
+
+
+def test_candidate_view_schema_upgrade_keeps_prior_read_intents_recoverable() -> None:
+    old_arguments = json.dumps({"candidate_id": "a" * 64})
+    current_arguments = json.dumps(
+        {
+            "candidate_id": "a" * 64,
+            "file_path": "references/guide.md",
+            "file_sha256": "b" * 64,
+        }
+    )
+
+    assert _is_safe_read_intent("procedure.candidate_view", "1", old_arguments)
+    assert _is_safe_read_intent("procedure.candidate_view", "2", current_arguments)
 
 
 def test_run_start_time_uses_first_planning_event_not_queue_creation(workspace_tmp_path) -> None:
