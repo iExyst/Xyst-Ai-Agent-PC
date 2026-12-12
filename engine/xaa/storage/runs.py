@@ -24,7 +24,7 @@ from xaa.runtime.states import ALLOWED_TRANSITIONS, RunState
 from xaa.storage.artifact_names import safe_upload_filename
 from xaa.storage.conversation_index import install_cli_session_index, install_index
 
-DATABASE_SCHEMA_VERSION = 78
+DATABASE_SCHEMA_VERSION = 79
 
 _SKILL_SCOPE_MIGRATION_TABLES = (
     "skills",
@@ -1806,6 +1806,18 @@ class RunStore:
                         "name TEXT PRIMARY KEY COLLATE BINARY CHECK(length(name) BETWEEN 1 AND 80),"
                         "updated_at TEXT NOT NULL)"
                     )
+                if previous_schema_version < 79:
+                    scan_columns = {
+                        str(row["name"])
+                        for row in connection.execute(
+                            "PRAGMA table_info(procedure_search_root_scans)"
+                        )
+                    }
+                    if scan_columns and "source_fingerprints_json" not in scan_columns:
+                        connection.execute(
+                            "ALTER TABLE procedure_search_root_scans ADD COLUMN "
+                            "source_fingerprints_json TEXT NOT NULL DEFAULT '{}'"
+                        )
             connection.execute(f"PRAGMA user_version={DATABASE_SCHEMA_VERSION}")
 
     @contextmanager

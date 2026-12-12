@@ -1,8 +1,15 @@
 from __future__ import annotations
 
+import hashlib
 import json
 
 import pytest
+from xaa.api.app import _procedure_search_catalog_snapshot, _procedure_search_source_fingerprints
+from xaa.extensions.agent_plugins import (
+    PluginSkillSourceChanged,
+    discover_agent_plugins,
+    read_plugin_skill,
+)
 from xaa.providers.lm_studio import LMStudioProvider
 from xaa.runtime.coordinator import Coordinator
 from xaa.runtime.procedure_tools import (
@@ -24,7 +31,7 @@ from xaa.runtime.procedure_tools import (
     external_procedure_catalog_page,
     selected_procedure_write_schema,
 )
-from xaa.storage.procedure_search_roots import ProcedureSearchRootScan
+from xaa.storage.procedure_search_roots import ProcedureSearchRootScan, ProcedureSearchRootStore
 from xaa.storage.runs import RunStore
 from xaa.storage.skills import (
     MODEL_PROCEDURE_RESULT_BYTES,
@@ -98,6 +105,7 @@ def test_external_candidate_view_resolves_only_saved_catalog_identity():
             ]
         },
         catalog_sha256="0" * 64,
+        source_fingerprints={"team/package/SKILL.md": "a" * 64},
     )
     page = external_procedure_catalog_page(
         [scan],
@@ -117,7 +125,56 @@ def test_external_candidate_view_resolves_only_saved_catalog_identity():
     assert selected_scan.root_id == scan.root_id
     assert candidate["package_path"] == "team/package"
     assert candidate["skill_path"] == "SKILL.md"
+    assert candidate["source_sha256"] == "a" * 64
+    assert "a" * 64 not in json.dumps(page)
+    legacy_scan = scan.model_copy(update={"source_fingerprints": {}})
+    legacy_candidate = external_procedure_candidate_by_id([legacy_scan], candidate_id)
+    assert legacy_candidate is not None
+    assert legacy_candidate[1]["source_sha256"] == ""
     assert external_procedure_candidate_by_id([scan], "f" * 64) is None
+
+
+def test_owner_scan_fingerprint_rejects_changed_skill_before_view(workspace_tmp_path):
+    root = workspace_tmp_path / "skills"
+    package = root / "team" / "writing"
+    skill_dir = package / "summarize"
+    skill_dir.mkdir(parents=True)
+    skill_path = skill_dir / "SKILL.md"
+    original = "---\nname: summarize\ndescription: Summary.\n---\nOriginal.\n"
+    skill_path.write_text(original, encoding="utf-8")
+    store = ProcedureSearchRootStore(RunStore(workspace_tmp_path / "scans.sqlite3"))
+    saved = store.add(str(root))
+    discovery = discover_agent_plugins(str(root))
+    snapshot = _procedure_search_catalog_snapshot(str(root), discovery)
+    fingerprints = _procedure_search_source_fingerprints(str(root), discovery)
+    store.save_scan(saved.id, snapshot, source_fingerprints=fingerprints)
+    scan = store.list_scans()[0]
+    result = external_procedure_catalog_page(
+        [scan],
+        limit=10,
+        offset=0,
+        category=None,
+        available_tools=set(),
+        toolsets=set(),
+        current_platform="windows",
+    )
+    candidate_id = result["external_procedures"][0]["id"]
+    resolved = external_procedure_candidate_by_id([scan], candidate_id)
+    assert resolved is not None
+    _, candidate = resolved
+    assert candidate["source_sha256"] == hashlib.sha256(skill_path.read_bytes()).hexdigest()
+    assert candidate["source_sha256"] not in json.dumps(result)
+
+    skill_path.write_text(original.replace("Original", "Changed"), encoding="utf-8")
+    with pytest.raises(PluginSkillSourceChanged):
+        read_plugin_skill(
+            saved.root_path,
+            candidate["package_name"],
+            candidate["skill_name"],
+            expected_source_sha256=candidate["source_sha256"],
+            expected_source_path=candidate["skill_path"],
+            expected_package_path=candidate["package_path"],
+        )
 
 
 def test_procedure_view_contract_lists_selected_linked_files_without_content() -> None:

@@ -272,6 +272,7 @@ def external_procedure_candidate_by_id(
                     scan.root_id, package_path, package_name, skill_path, skill_name
                 )
                 if identity == candidate_id:
+                    source_path = PurePosixPath(package_path, skill_path).as_posix()
                     matches.append(
                         (
                             scan,
@@ -286,6 +287,7 @@ def external_procedure_candidate_by_id(
                                 "source_format": source_format,
                                 "description": description[:256],
                                 "category": category[:64],
+                                "source_sha256": scan.source_fingerprints.get(source_path, ""),
                             },
                         )
                     )

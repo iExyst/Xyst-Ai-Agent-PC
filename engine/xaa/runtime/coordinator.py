@@ -884,6 +884,14 @@ class Coordinator:
                     result = candidate_error(
                         "disabled", "This exact-name procedure is disabled in the current profile."
                     )
+                elif len(candidate.get("source_sha256", "")) != 64 or any(
+                    character not in "0123456789abcdef"
+                    for character in candidate.get("source_sha256", "")
+                ):
+                    result = candidate_error(
+                        "source_changed",
+                        "This saved candidate predates source verification. Rescan the configured root before viewing it.",
+                    )
                 else:
                     saved_root = root_store.get(scan.root_id)
                     try:
@@ -910,6 +918,7 @@ class Coordinator:
                                 saved_root.root_path,
                                 candidate["package_name"],
                                 candidate["skill_name"],
+                                expected_source_sha256=candidate["source_sha256"],
                                 expected_source_path=candidate["skill_path"],
                                 expected_package_path=candidate["package_path"],
                             )

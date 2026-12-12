@@ -7,7 +7,10 @@ import os
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
-from xaa.api.app import _procedure_search_catalog_snapshot, create_app
+from xaa.api.app import (
+    _procedure_search_catalog_snapshot,
+    create_app,
+)
 from xaa.extensions.agent_plugins import (
     PluginDiagnostic,
     PluginDiscovery,
@@ -186,7 +189,8 @@ def test_external_root_scan_snapshot_is_persistent_bounded_and_deleted_with_root
         "diagnostics": [],
     }
 
-    written = store.save_scan(saved.id, snapshot)
+    expected_fingerprints = {"nested/sample/SKILL.md": "a" * 64}
+    written = store.save_scan(saved.id, snapshot, source_fingerprints=expected_fingerprints)
     reopened = ProcedureSearchRootStore(RunStore(workspace_tmp_path / "root-scan.sqlite3"))
     scans = reopened.list_scans()
 
@@ -196,6 +200,14 @@ def test_external_root_scan_snapshot_is_persistent_bounded_and_deleted_with_root
     assert len(scans) == 1
     assert scans[0].catalog == snapshot
     assert scans[0].catalog_sha256 == written.catalog_sha256
+    assert scans[0].source_fingerprints == expected_fingerprints
+    with reopened.runs.connection() as connection:
+        row = connection.execute(
+            "SELECT catalog_json,source_fingerprints_json FROM procedure_search_root_scans WHERE root_id=?",
+            (saved.id,),
+        ).fetchone()
+    assert "a" * 64 not in row["catalog_json"]
+    assert "a" * 64 in row["source_fingerprints_json"]
     refreshed = {"packages": [], "diagnostics": []}
     second = reopened.save_scan(saved.id, refreshed)
     assert second.catalog == refreshed
@@ -211,6 +223,33 @@ def test_external_root_scan_snapshot_is_persistent_bounded_and_deleted_with_root
         reopened.save_scan(saved.id, {"large": "x" * (512 * 1024)})
     assert reopened.remove(saved.id)
     assert reopened.list_scans() == []
+
+
+def test_schema_seventy_eight_upgrade_adds_private_source_fingerprints(workspace_tmp_path):
+    database = workspace_tmp_path / "schema-78-fingerprints.sqlite3"
+    store = ProcedureSearchRootStore(RunStore(database))
+    root = workspace_tmp_path / "fingerprint-root"
+    root.mkdir()
+    saved = store.add(str(root))
+    store.save_scan(saved.id, {"packages": [], "diagnostics": []})
+    with store.runs.connection() as connection:
+        connection.execute(
+            "ALTER TABLE procedure_search_root_scans DROP COLUMN source_fingerprints_json"
+        )
+        connection.execute("PRAGMA user_version=78")
+
+    upgraded = RunStore(database)
+    with upgraded.connection() as connection:
+        columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(procedure_search_root_scans)")
+        }
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == DATABASE_SCHEMA_VERSION
+        assert "source_fingerprints_json" in columns
+        assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    migrated = ProcedureSearchRootStore(upgraded).list_scans()
+    assert len(migrated) == 1
+    assert migrated[0].source_fingerprints == {}
 
 
 def test_external_search_roots_require_existing_directories_and_are_bounded(workspace_tmp_path):

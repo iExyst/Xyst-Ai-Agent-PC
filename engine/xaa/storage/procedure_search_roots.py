@@ -6,16 +6,17 @@ import hashlib
 import json
 import os
 import sqlite3
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Literal, cast
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from xaa.storage.runs import RunStore, utc_now
 
 MAX_PROCEDURE_SEARCH_ROOTS = 16
 MAX_PROCEDURE_SEARCH_CATALOG_BYTES = 512 * 1024
+MAX_PROCEDURE_SOURCE_FINGERPRINTS = 64
 
 
 class ProcedureSearchRoot(BaseModel):
@@ -35,6 +36,7 @@ class ProcedureSearchRootScan(BaseModel):
     scanned_at: str
     catalog: dict[str, Any]
     catalog_sha256: str
+    source_fingerprints: dict[str, str] = Field(default_factory=dict)
     root_kind: Literal["external", "creation_directory"] = "external"
 
 
@@ -93,7 +95,8 @@ class ProcedureSearchRootStore:
         with self.runs.connection() as connection:
             rows = connection.execute(
                 "SELECT roots.id,roots.root_path,roots.created_at,roots.root_kind,scans.scanned_at,"
-                "scans.catalog_json,scans.catalog_sha256 FROM procedure_search_roots roots "
+                "scans.catalog_json,scans.catalog_sha256,scans.source_fingerprints_json "
+                "FROM procedure_search_roots roots "
                 "JOIN procedure_search_root_scans scans ON scans.root_id=roots.id "
                 "ORDER BY roots.root_path COLLATE NOCASE,roots.id"
             ).fetchall()
@@ -115,6 +118,23 @@ class ProcedureSearchRootStore:
             if not isinstance(catalog, dict):
                 continue
             catalog = cast(dict[str, Any], catalog)
+            try:
+                fingerprints: Any = json.loads(str(row["source_fingerprints_json"]))
+            except (TypeError, json.JSONDecodeError):
+                continue
+            if not isinstance(fingerprints, dict):
+                continue
+            fingerprints = cast(dict[str, Any], fingerprints)
+            if len(fingerprints) > MAX_PROCEDURE_SOURCE_FINGERPRINTS:
+                continue
+            if any(
+                not isinstance(path, str)
+                or not isinstance(digest, str)
+                or len(digest) != 64
+                or any(character not in "0123456789abcdef" for character in digest)
+                for path, digest in fingerprints.items()
+            ):
+                continue
             result.append(
                 ProcedureSearchRootScan(
                     root_id=str(row["id"]),
@@ -122,6 +142,7 @@ class ProcedureSearchRootStore:
                     scanned_at=str(row["scanned_at"]),
                     catalog=catalog,
                     catalog_sha256=str(row["catalog_sha256"]),
+                    source_fingerprints=cast(dict[str, str], fingerprints),
                     root_kind=cast(
                         Literal["external", "creation_directory"], str(row["root_kind"])
                     ),
@@ -135,6 +156,7 @@ class ProcedureSearchRootStore:
         catalog: dict[str, Any],
         *,
         expected_root_path: str | None = None,
+        source_fingerprints: dict[str, str] | None = None,
     ) -> ProcedureSearchRootScan:
         encoded = json.dumps(catalog, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
         raw = encoded.encode("ascii")
@@ -142,6 +164,24 @@ class ProcedureSearchRootStore:
             raise ValueError("External procedure scan metadata exceeds the 512 KiB limit.")
         scanned_at = utc_now()
         catalog_sha256 = hashlib.sha256(raw).hexdigest()
+        fingerprints = source_fingerprints or {}
+        if len(fingerprints) > MAX_PROCEDURE_SOURCE_FINGERPRINTS:
+            raise ValueError("External procedure source fingerprints exceed the 64 skill limit.")
+        if any(
+            not path
+            or len(path) > 1024
+            or PurePosixPath(path).is_absolute()
+            or "\\" in path
+            or PurePosixPath(path).as_posix() != path
+            or ".." in PurePosixPath(path).parts
+            or len(digest) != 64
+            or any(character not in "0123456789abcdef" for character in digest)
+            for path, digest in fingerprints.items()
+        ):
+            raise ValueError("External procedure source fingerprint is invalid.")
+        fingerprints_json = json.dumps(
+            fingerprints, sort_keys=True, ensure_ascii=True, separators=(",", ":")
+        )
         with self.runs.connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             root = connection.execute(
@@ -153,10 +193,12 @@ class ProcedureSearchRootStore:
             if expected_root_path is not None and str(root["root_path"]) != expected_root_path:
                 raise ValueError("Saved procedure root changed while its scan was running.")
             connection.execute(
-                "INSERT INTO procedure_search_root_scans(root_id,scanned_at,catalog_json,catalog_sha256) "
-                "VALUES(?,?,?,?) ON CONFLICT(root_id) DO UPDATE SET scanned_at=excluded.scanned_at,"
-                "catalog_json=excluded.catalog_json,catalog_sha256=excluded.catalog_sha256",
-                (identity, scanned_at, encoded, catalog_sha256),
+                "INSERT INTO procedure_search_root_scans(root_id,scanned_at,catalog_json,catalog_sha256,"
+                "source_fingerprints_json) VALUES(?,?,?,?,?) ON CONFLICT(root_id) DO UPDATE SET "
+                "scanned_at=excluded.scanned_at,catalog_json=excluded.catalog_json,"
+                "catalog_sha256=excluded.catalog_sha256,"
+                "source_fingerprints_json=excluded.source_fingerprints_json",
+                (identity, scanned_at, encoded, catalog_sha256, fingerprints_json),
             )
             root_path = str(root["root_path"])
         return ProcedureSearchRootScan(
@@ -165,6 +207,7 @@ class ProcedureSearchRootStore:
             scanned_at=scanned_at,
             catalog=catalog,
             catalog_sha256=catalog_sha256,
+            source_fingerprints=fingerprints,
             root_kind=cast(Literal["external", "creation_directory"], str(root["root_kind"])),
         )
 

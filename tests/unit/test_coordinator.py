@@ -6,7 +6,11 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
-from xaa.api.app import _procedure_search_catalog_snapshot, create_app
+from xaa.api.app import (
+    _procedure_search_catalog_snapshot,
+    _procedure_search_source_fingerprints,
+    create_app,
+)
 from xaa.extensions.agent_plugins import discover_agent_plugins
 from xaa.providers.lm_studio import LMStudioProvider
 from xaa.runtime.coordinator import Coordinator
@@ -1540,8 +1544,12 @@ async def test_model_views_owner_scanned_skill_as_untrusted_without_selecting_it
     root_record = ProcedureSearchRootStore(store).add(str(root))
     discovery = discover_agent_plugins(str(root))
     snapshot = _procedure_search_catalog_snapshot(str(root), discovery)
+    source_fingerprints = _procedure_search_source_fingerprints(str(root), discovery)
     ProcedureSearchRootStore(store).save_scan(
-        root_record.id, snapshot, expected_root_path=root_record.root_path
+        root_record.id,
+        snapshot,
+        expected_root_path=root_record.root_path,
+        source_fingerprints=source_fingerprints,
     )
     run_id = store.create_run(
         objective="Review the external skill candidate",

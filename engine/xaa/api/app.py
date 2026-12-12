@@ -1832,6 +1832,36 @@ def _procedure_search_catalog_snapshot(
     return {"packages": packages[:128], "diagnostics": diagnostics}
 
 
+def _procedure_search_source_fingerprints(
+    root_path: str, discovery: PluginDiscovery
+) -> dict[str, str]:
+    """Capture private file digests separately from model-visible catalog metadata."""
+    root = Path(root_path).resolve(strict=True)
+    fingerprints: dict[str, str] = {}
+    for package in discovery.packages[:128]:
+        package_path = Path(package.path).resolve(strict=True)
+        try:
+            relative_package = package_path.relative_to(root).as_posix()
+        except ValueError:
+            continue
+        if relative_package == ".":
+            relative_package = ""
+        for skill in package.skills:
+            if len(fingerprints) >= 64:
+                return fingerprints
+            relative_skill = PurePosixPath(skill.path).as_posix()
+            if (
+                PurePosixPath(relative_skill).is_absolute()
+                or "\\" in relative_skill
+                or any(part in {"", ".", ".."} for part in relative_skill.split("/"))
+                or not re.fullmatch(r"[a-f0-9]{64}", skill.source_sha256)
+            ):
+                continue
+            relative_path = PurePosixPath(relative_package, relative_skill).as_posix()
+            fingerprints[relative_path] = skill.source_sha256
+    return fingerprints
+
+
 class PluginMCPImportRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     root: str = Field(min_length=1, max_length=2048)
@@ -2914,8 +2944,14 @@ def create_app(
                 raise ValueError("saved external skill root changed identity")
             discovery = discover_agent_plugins(saved_root.root_path)
             snapshot = _procedure_search_catalog_snapshot(saved_root.root_path, discovery)
+            source_fingerprints = _procedure_search_source_fingerprints(
+                saved_root.root_path, discovery
+            )
             procedure_search_roots.save_scan(
-                root_id, snapshot, expected_root_path=saved_root.root_path
+                root_id,
+                snapshot,
+                expected_root_path=saved_root.root_path,
+                source_fingerprints=source_fingerprints,
             )
             return discovery
         except KeyError as exc:
