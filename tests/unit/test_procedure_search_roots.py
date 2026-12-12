@@ -110,9 +110,7 @@ def test_schema_seventy_four_upgrade_creates_external_search_root_registry(works
 
     upgraded = RunStore(database)
     with upgraded.connection() as connection:
-        assert (
-            connection.execute("PRAGMA user_version").fetchone()[0] == DATABASE_SCHEMA_VERSION == 77
-        )
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == DATABASE_SCHEMA_VERSION
         assert (
             connection.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name='procedure_search_roots'"
@@ -147,7 +145,7 @@ def test_schema_seventy_five_upgrade_adds_external_scan_cache_and_preserves_root
 
     after = RunStore(database)
     with after.connection() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 77
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == DATABASE_SCHEMA_VERSION
         assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     assert ProcedureSearchRootStore(after).get(saved_root.id) == saved_root
     assert ProcedureSearchRootStore(after).list_scans() == []
