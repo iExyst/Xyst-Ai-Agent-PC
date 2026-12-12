@@ -64,7 +64,7 @@ def test_interrupted_read_has_a_failed_result_without_reexecuting(
         token,
         call_id="read",
         tool=tool,
-        version="5" if tool == "procedure.catalog" else "1",
+        version=("5" if tool == "procedure.catalog" else "3" if tool == "procedure.view" else "1"),
         arguments={},
         idempotency_key="read",
     )

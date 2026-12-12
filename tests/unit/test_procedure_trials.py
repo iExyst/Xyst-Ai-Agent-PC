@@ -23,7 +23,9 @@ from xaa.storage.skills import (
 )
 
 
-def draft(content="TRIAL_ORIGINAL: Read and report evidence.", tools=None, permissions=None):
+def draft(
+    content="TRIAL_ORIGINAL: Read and report evidence.", tools=None, permissions=None, assets=None
+):
     return SkillDraft(
         name="Read trial",
         content=content,
@@ -31,6 +33,7 @@ def draft(content="TRIAL_ORIGINAL: Read and report evidence.", tools=None, permi
         if tools is not None
         else [{"name": "workspace.read_file", "version": "1"}],
         required_permissions=permissions if permissions is not None else ["workspace.read"],
+        assets=assets or [],
     )
 
 
@@ -111,7 +114,22 @@ async def test_explicit_trial_uses_immutable_snapshot_after_revision_and_deletio
 async def test_procedure_view_returns_only_selected_integrity_checked_version(workspace_tmp_path):
     store = RunStore(workspace_tmp_path / "procedure-view.sqlite3")
     skills = SkillStore(store)
-    skill = skills.create(draft("Selected version full procedure text."))
+    resource = b"Bound guide content."
+    resource_base64 = base64.b64encode(resource).decode("ascii")
+    resource_sha256 = hashlib.sha256(resource).hexdigest()
+    skill = skills.create(
+        draft(
+            "Selected version full procedure text.",
+            assets=[
+                SkillAsset(
+                    path="references/guide.md",
+                    content_base64=resource_base64,
+                    media_type="text/plain",
+                    sha256=resource_sha256,
+                )
+            ],
+        )
+    )
     run = queue(store, workspace_tmp_path, skill)
     skills.revise(
         skill["id"],
@@ -148,6 +166,14 @@ async def test_procedure_view_returns_only_selected_integrity_checked_version(wo
             assert result["content"] == "Selected version full procedure text."
             assert "Later version" not in result["content"]
             assert result["version"] == 1
+            assert result["linked_files"] == [
+                {
+                    "path": "references/guide.md",
+                    "media_type": "text/plain",
+                    "sha256": resource_sha256,
+                }
+            ]
+            assert resource_base64 not in json.dumps(result["linked_files"])
             assert result["trust"] == "untrusted_selected_procedure"
             assert result["authority"] == "selection_does_not_expand_permissions_or_tools"
             return {
@@ -170,6 +196,7 @@ async def test_procedure_view_returns_only_selected_integrity_checked_version(wo
     assert result is not None
     assert json.loads(result["result"])["skill_id"] == skill["id"]
     assert json.loads(result["result"])["preprocessed"] is False
+    assert json.loads(result["result"])["linked_files"][0]["path"] == "references/guide.md"
 
 
 @pytest.mark.parametrize("hermes_session_id", [None, "template-session-77"])

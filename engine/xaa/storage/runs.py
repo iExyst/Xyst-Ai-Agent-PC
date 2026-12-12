@@ -272,7 +272,7 @@ SAFE_READ_TOOL_VERSIONS: dict[str, str] = {
     "workspace.list_directory": "1",
     "workspace.search": "1",
     "procedure.read_resource": "1",
-    "procedure.view": "1",
+    "procedure.view": "3",
     "procedure.catalog": "5",
     "git.status": "2",
     "git.diff": "2",
@@ -283,6 +283,7 @@ SAFE_READ_TOOL_VERSIONS: dict[str, str] = {
 }
 LEGACY_SAFE_READ_TOOL_VERSIONS: dict[str, frozenset[str]] = {
     "procedure.catalog": frozenset({"1", "2", "3", "4"}),
+    "procedure.view": frozenset({"1", "2"}),
 }
 
 SAFE_READ_PROPOSALS: dict[str, set[str]] = {

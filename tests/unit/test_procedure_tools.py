@@ -48,6 +48,17 @@ def test_procedure_catalog_contract_declares_bounded_read() -> None:
     assert {"run_id", "call_id", "tool", "version"} <= set(contract["audit"])
 
 
+def test_procedure_view_contract_lists_selected_linked_files_without_content() -> None:
+    contract = PROCEDURE_VIEW_CONTRACT
+    assert contract["version"] == "3"
+    response = contract["output_schema"]["oneOf"][0]
+    assert "linked_files" in response["required"]
+    linked_files = response["properties"]["linked_files"]
+    assert linked_files["maxItems"] == 32
+    assert linked_files["items"]["required"] == ["path", "media_type", "sha256"]
+    assert "content_base64" not in linked_files["items"]["properties"]
+
+
 def test_procedure_catalog_keeps_external_pagination_independent_and_bounded() -> None:
     assert ProcedureCatalogArguments.model_validate({"offset": 99}).external_offset == 0
     assert ProcedureCatalogArguments.model_validate({"external_offset": 1023}).offset == 0

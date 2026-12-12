@@ -101,6 +101,7 @@ from xaa.storage.runs import IterationBudgetExceeded, LeaseLost, RunStore, Token
 from xaa.storage.skills import (
     MAX_PROCEDURE_SELECTION_CONTEXT_BYTES,
     MAX_PROCEDURE_TEXT_BYTES,
+    SkillAsset,
     SkillConflict,
     SkillContentRevision,
     SkillDraft,
@@ -735,6 +736,23 @@ class Coordinator:
                     content = content.replace(placeholder, value)
                 if len(content.encode("utf-8")) > MAX_PROCEDURE_TEXT_BYTES:
                     exceeds_rendered_limit = True
+            raw_assets_value: object = trial.get("assets", [])
+            if not isinstance(raw_assets_value, list):
+                raise ValueError("Selected procedure linked-file index is invalid.")
+            raw_assets = cast(list[Any], raw_assets_value)
+            if len(raw_assets) > 32:
+                raise ValueError("Selected procedure linked-file index is invalid.")
+            linked_files: list[dict[str, str]] = []
+            for raw_asset in raw_assets:
+                asset = SkillAsset.model_validate(raw_asset)
+                linked_files.append(
+                    {
+                        "path": asset.path,
+                        "media_type": asset.media_type,
+                        "sha256": asset.sha256,
+                    }
+                )
+            result: dict[str, Any]
             if exceeds_rendered_limit:
                 result = {
                     "status": "output_limit",
@@ -747,6 +765,7 @@ class Coordinator:
                     "version": trial["version"],
                     "name": trial["name"],
                     "content": content,
+                    "linked_files": linked_files,
                     "preprocessed": preprocess,
                     "trust": "untrusted_selected_procedure",
                     "authority": "selection_does_not_expand_permissions_or_tools",

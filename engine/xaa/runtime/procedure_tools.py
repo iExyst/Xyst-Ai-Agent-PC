@@ -496,8 +496,8 @@ PROCEDURE_CATALOG_CONTRACT: dict[str, Any] = {
 
 PROCEDURE_VIEW_CONTRACT: dict[str, Any] = {
     "name": "procedure.view",
-    "version": "2",
-    "operation": "read_selected_procedure_text",
+    "version": "3",
+    "operation": "read_selected_procedure_text_and_linked_file_index",
     "permissions": ["procedure.selected.read"],
     "effect": "read",
     "input_schema": {
@@ -514,6 +514,7 @@ PROCEDURE_VIEW_CONTRACT: dict[str, Any] = {
                     "version",
                     "name",
                     "content",
+                    "linked_files",
                     "preprocessed",
                     "trust",
                     "authority",
@@ -523,6 +524,20 @@ PROCEDURE_VIEW_CONTRACT: dict[str, Any] = {
                     "version": {"type": "integer", "minimum": 1, "maximum": 128},
                     "name": {"type": "string", "maxLength": 80},
                     "content": {"type": "string", "maxLength": 80 * 1024},
+                    "linked_files": {
+                        "type": "array",
+                        "maxItems": 32,
+                        "items": {
+                            "type": "object",
+                            "required": ["path", "media_type", "sha256"],
+                            "properties": {
+                                "path": {"type": "string", "minLength": 1, "maxLength": 512},
+                                "media_type": {"type": "string", "minLength": 1, "maxLength": 128},
+                                "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+                            },
+                            "additionalProperties": False,
+                        },
+                    },
                     "preprocessed": {"type": "boolean"},
                     "trust": {"const": "untrusted_selected_procedure"},
                     "authority": {"const": "selection_does_not_expand_permissions_or_tools"},
