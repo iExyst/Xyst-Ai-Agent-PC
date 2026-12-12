@@ -505,6 +505,45 @@ def test_batch_can_check_exported_artifact_media_type(
     assert result.passed is passed
 
 
+@pytest.mark.parametrize(
+    ("provenance", "expected", "passed"),
+    [
+        ("workspace.write_file", "workspace.write_file", True),
+        ("workspace.upload", "workspace.write_file", False),
+    ],
+)
+def test_batch_can_check_exported_artifact_provenance(
+    provenance: str, expected: str, passed: bool
+) -> None:
+    case = BatchCase(
+        id="checked",
+        objective="Produce a report",
+        acceptance_criteria=[],
+        checks=[BatchCheck(kind="artifact_provenance_exists", expected=expected)],
+    )
+    trajectory = {
+        "format": "xaa-trajectory",
+        "format_version": 1,
+        "run": {"id": "fixture-run", "objective": "Produce a report", "state": "completed"},
+        "events": [],
+        "artifacts": [
+            {
+                "id": "artifact-1",
+                "media_type": "text/plain",
+                "size_bytes": 7,
+                "sha256": "a" * 64,
+                "provenance": provenance,
+                "created_at": "2026-11-24T00:00:00Z",
+            }
+        ],
+    }
+
+    [result] = batch_module.score_trajectory(case, json_bytes(trajectory))
+
+    assert result.actual is passed
+    assert result.passed is passed
+
+
 def _training_fixture(batch_dir: Path) -> None:
     batch_dir.mkdir()
     (batch_dir / "trajectories").mkdir()
