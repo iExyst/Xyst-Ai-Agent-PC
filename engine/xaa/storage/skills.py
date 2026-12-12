@@ -2933,8 +2933,10 @@ class SkillStore:
             raise SkillConflict("Procedure version failed its snapshot digest check.")
         value["name"] = str(value.get("package_name") or snapshot["name"])
         provenance_created_at = value.pop("provenance_created_at", None)
-        source_json = value.pop("source_json", "{}")
-        actor_value = cast(Literal["local-user", "model", "legacy"], value.pop("actor", "legacy"))
+        source_json = value.pop("source_json", None) or "{}"
+        actor_value = cast(
+            Literal["local-user", "model", "legacy"], value.pop("actor", None) or "legacy"
+        )
         operation_value = cast(
             Literal[
                 "create",
@@ -2946,7 +2948,7 @@ class SkillStore:
                 "model_resource_removal",
                 "legacy",
             ],
-            value.pop("operation", "legacy"),
+            value.pop("operation", None) or "legacy",
         )
         value["provenance"] = SkillVersionProvenance(
             actor=actor_value,

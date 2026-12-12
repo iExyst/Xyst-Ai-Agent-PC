@@ -158,7 +158,7 @@ def test_schema_seventy_nine_upgrade_adds_project_skill_trust_without_losing_ext
     after = RunStore(database)
     upgraded_roots = ProcedureSearchRootStore(after)
     with after.connection() as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 80
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == DATABASE_SCHEMA_VERSION
         assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
         assert (
