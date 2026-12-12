@@ -17,7 +17,7 @@ import tempfile
 import zipfile
 from collections.abc import Iterable
 from itertools import islice
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Literal, cast
 from urllib.parse import unquote, urlsplit
 
@@ -1801,12 +1801,41 @@ def read_plugin_skill(
     skill_name: str,
     expected_source_sha256: str | None = None,
     expected_source_path: str | None = None,
+    expected_package_path: str | None = None,
 ) -> PluginSkillImport:
     """Read one bounded in-root skill selected from a fresh static discovery result."""
     discovery = discover_agent_plugins(directory)
-    package = next((item for item in discovery.packages if item.name == package_name), None)
+    packages = [item for item in discovery.packages if item.name == package_name]
+    if expected_package_path is not None:
+        relative_package = PurePosixPath(expected_package_path)
+        windows_package = PureWindowsPath(expected_package_path)
+        if (
+            not 1 <= len(expected_package_path) <= 512
+            or relative_package.is_absolute()
+            or windows_package.drive
+            or windows_package.root
+            or "\\" in expected_package_path
+            or relative_package.as_posix() != expected_package_path
+            or (
+                expected_package_path != "."
+                and any(part in {"", ".", ".."} for part in expected_package_path.split("/"))
+            )
+        ):
+            raise ValueError("selected package path must be normalized and root-relative")
+        root_path = Path(directory).expanduser().resolve(strict=True)
+        expected_package = (root_path / Path(*relative_package.parts)).resolve(strict=True)
+        if not _inside(expected_package, root_path) or not expected_package.is_dir():
+            raise ValueError("selected package is not a directory within the discovery root")
+        packages = [
+            item for item in packages if Path(item.path).resolve(strict=True) == expected_package
+        ]
+    package = packages[0] if len(packages) == 1 else None
     if package is None:
-        if expected_source_sha256 is not None or expected_source_path is not None:
+        if (
+            expected_source_sha256 is not None
+            or expected_source_path is not None
+            or expected_package_path is not None
+        ):
             raise PluginSkillSourceChanged(
                 "Selected skill changed. Rediscover it before importing."
             )
@@ -1814,8 +1843,11 @@ def read_plugin_skill(
     matches = [item for item in package.skills if item.name == skill_name]
     if expected_source_path is not None:
         relative = PurePosixPath(expected_source_path)
+        windows_relative = PureWindowsPath(expected_source_path)
         if (
             relative.is_absolute()
+            or windows_relative.drive
+            or windows_relative.root
             or "\\" in expected_source_path
             or any(part in {"", ".", ".."} for part in expected_source_path.split("/"))
         ):
@@ -1848,21 +1880,19 @@ def read_plugin_skill(
         closed_stat = os.fstat(source.fileno())
     if len(raw) > MAX_PROCEDURE_TEXT_BYTES:
         raise ValueError("skill file exceeds the 80 KiB procedure candidate limit")
-    if expected_source_sha256 is not None:
-        final_stat = skill_path.stat()
+    final_stat = skill_path.stat()
 
-        def file_identity(value: os.stat_result) -> tuple[int, int, int, int]:
-            return (value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns)
+    def file_identity(value: os.stat_result) -> tuple[int, int, int, int]:
+        return (value.st_dev, value.st_ino, value.st_size, value.st_mtime_ns)
 
-        actual_digest = hashlib.sha256(raw).hexdigest()
-        if (
-            actual_digest != expected_source_sha256
-            or file_identity(opened_stat) != file_identity(closed_stat)
-            or file_identity(closed_stat) != file_identity(final_stat)
-        ):
-            raise PluginSkillSourceChanged(
-                "Selected skill changed. Rediscover it before importing."
-            )
+    actual_digest = hashlib.sha256(raw).hexdigest()
+    if (
+        actual_digest != skill.source_sha256
+        or (expected_source_sha256 is not None and actual_digest != expected_source_sha256)
+        or file_identity(opened_stat) != file_identity(closed_stat)
+        or file_identity(closed_stat) != file_identity(final_stat)
+    ):
+        raise PluginSkillSourceChanged("Selected skill changed. Rediscover it before importing.")
     try:
         content = raw.decode("utf-8-sig")
     except UnicodeError as exc:

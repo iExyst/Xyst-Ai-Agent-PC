@@ -81,6 +81,14 @@ class ProcedureSearchRootStore:
             ).fetchone()
         return self._record(row) if row is not None else None
 
+    def has_scans(self) -> bool:
+        with self.runs.connection() as connection:
+            return bool(
+                connection.execute(
+                    "SELECT EXISTS(SELECT 1 FROM procedure_search_root_scans)"
+                ).fetchone()[0]
+            )
+
     def list_scans(self) -> list[ProcedureSearchRootScan]:
         with self.runs.connection() as connection:
             rows = connection.execute(

@@ -5,10 +5,10 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Set as AbstractSet
-from pathlib import PurePosixPath
+from pathlib import PurePosixPath, PureWindowsPath
 from typing import Any, cast
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from xaa.storage.procedure_search_roots import ProcedureSearchRootScan
 from xaa.storage.skills import (
@@ -40,6 +40,29 @@ class ProcedureCatalogArguments(BaseModel):
         max_length=64,
         pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$",
     )
+
+
+class ProcedureCandidateViewArguments(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    candidate_id: str = Field(pattern=r"^[a-f0-9]{64}$")
+    file_path: str | None = Field(default=None, min_length=1, max_length=512)
+
+    @field_validator("file_path")
+    @classmethod
+    def normalized_relative_resource_path(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        path = PurePosixPath(value)
+        if (
+            path.is_absolute()
+            or PureWindowsPath(value).drive
+            or PureWindowsPath(value).root
+            or "\\" in value
+            or path.as_posix() != value
+            or any(part in {"", ".", ".."} for part in value.split("/"))
+        ):
+            raise ValueError("Linked skill paths must be normalized and package-relative.")
+        return value
 
 
 _PROCEDURE_ITEM = {
@@ -174,6 +197,101 @@ def _external_procedure_aliases(
     return aliases
 
 
+def _external_procedure_id(
+    root_id: str, package_path: str, package_name: str, skill_path: str, skill_name: str
+) -> str:
+    stable_identity = f"{root_id}\0{package_path}\0{package_name}\0{skill_path}\0{skill_name}"
+    return hashlib.sha256(stable_identity.encode("utf-8")).hexdigest()
+
+
+def _normalized_catalog_path(value: str, *, allow_dot: bool = False) -> bool:
+    path = PurePosixPath(value)
+    windows = PureWindowsPath(value)
+    return (
+        bool(value)
+        and not path.is_absolute()
+        and not windows.drive
+        and not windows.root
+        and "\\" not in value
+        and path.as_posix() == value
+        and (
+            allow_dot
+            and value == "."
+            or all(part not in {"", ".", ".."} for part in value.split("/"))
+        )
+    )
+
+
+def external_procedure_candidate_by_id(
+    scans: list[ProcedureSearchRootScan], candidate_id: str
+) -> tuple[ProcedureSearchRootScan, dict[str, str]] | None:
+    """Resolve one stable catalog ID to its saved owner-scan metadata."""
+    matches: list[tuple[ProcedureSearchRootScan, dict[str, str]]] = []
+    for scan in scans[:MAX_EXTERNAL_CATALOG_ROOTS]:
+        raw_packages: Any = scan.catalog.get("packages", [])
+        if not isinstance(raw_packages, list):
+            continue
+        for raw_package in cast(list[Any], raw_packages)[:MAX_EXTERNAL_CATALOG_PACKAGES_PER_ROOT]:
+            if not isinstance(raw_package, dict):
+                continue
+            package = cast(dict[str, Any], raw_package)
+            package_name = package.get("name")
+            package_path = package.get("package_path")
+            source_format = package.get("source_format")
+            raw_skills = package.get("skills", [])
+            if (
+                not isinstance(package_name, str)
+                or not 1 <= len(package_name) <= 64
+                or not isinstance(package_path, str)
+                or len(package_path) > 512
+                or not _normalized_catalog_path(package_path, allow_dot=True)
+                or not isinstance(source_format, str)
+                or source_format not in {"agent_plugins_v1", "hermes_skill"}
+                or not isinstance(raw_skills, list)
+            ):
+                continue
+            for raw_skill in cast(list[Any], raw_skills)[:MAX_EXTERNAL_CATALOG_SKILLS_PER_PACKAGE]:
+                if not isinstance(raw_skill, dict):
+                    continue
+                skill = cast(dict[str, Any], raw_skill)
+                skill_name = skill.get("name")
+                skill_path = skill.get("path")
+                description = skill.get("description", "")
+                category = skill.get("category", "")
+                if (
+                    not isinstance(skill_name, str)
+                    or not 1 <= len(skill_name) <= 128
+                    or not isinstance(skill_path, str)
+                    or len(skill_path) > 512
+                    or not _normalized_catalog_path(skill_path)
+                    or not isinstance(description, str)
+                    or not isinstance(category, str)
+                ):
+                    continue
+                identity = _external_procedure_id(
+                    scan.root_id, package_path, package_name, skill_path, skill_name
+                )
+                if identity == candidate_id:
+                    matches.append(
+                        (
+                            scan,
+                            {
+                                "candidate_id": identity,
+                                "root_id": scan.root_id,
+                                "root_kind": scan.root_kind,
+                                "package_name": package_name,
+                                "package_path": package_path,
+                                "skill_name": skill_name,
+                                "skill_path": skill_path,
+                                "source_format": source_format,
+                                "description": description[:256],
+                                "category": category[:64],
+                            },
+                        )
+                    )
+    return matches[0] if len(matches) == 1 else None
+
+
 def external_procedure_catalog_page(
     scans: list[ProcedureSearchRootScan],
     *,
@@ -239,6 +357,11 @@ def external_procedure_catalog_page(
                 if (
                     not isinstance(skill_name, str)
                     or not isinstance(skill_path, str)
+                    or len(package_path) > 512
+                    or not 1 <= len(skill_name) <= 128
+                    or len(skill_path) > 512
+                    or not _normalized_catalog_path(package_path, allow_dot=True)
+                    or not _normalized_catalog_path(skill_path)
                     or not isinstance(description, str)
                     or not isinstance(skill_category, str)
                     or not isinstance(allowed_tools, list)
@@ -257,12 +380,11 @@ def external_procedure_catalog_page(
                     current_platform=current_platform,
                 ):
                     continue
-                stable_identity = (
-                    f"{scan.root_id}\0{package_path}\0{package_name}\0{skill_path}\0{skill_name}"
-                )
                 entries.append(
                     {
-                        "id": hashlib.sha256(stable_identity.encode("utf-8")).hexdigest(),
+                        "id": _external_procedure_id(
+                            scan.root_id, package_path, package_name, skill_path, skill_name
+                        ),
                         "root_id": scan.root_id,
                         "root_kind": scan.root_kind,
                         "scanned_at": scan.scanned_at,
@@ -496,6 +618,102 @@ PROCEDURE_CATALOG_CONTRACT: dict[str, Any] = {
         "result_bytes": PROCEDURE_CATALOG_RESULT_BYTES,
     },
     "audit": ["run_id", "call_id", "tool", "version", "arguments", "result_or_failure"],
+}
+
+
+PROCEDURE_CANDIDATE_VIEW_CONTRACT: dict[str, Any] = {
+    "name": "procedure.candidate_view",
+    "version": "1",
+    "operation": "read_owner_scanned_external_skill_as_untrusted_reference",
+    "permissions": ["procedure.catalog.read"],
+    "effect": "read",
+    "input_schema": ProcedureCandidateViewArguments.model_json_schema(),
+    "output_schema": {
+        "oneOf": [
+            {
+                "type": "object",
+                "required": [
+                    "status",
+                    "candidate_id",
+                    "name",
+                    "description",
+                    "category",
+                    "content",
+                    "file_path",
+                    "linked_files",
+                    "availability",
+                    "trust",
+                    "authority",
+                ],
+                "properties": {
+                    "status": {"const": "candidate_view"},
+                    "candidate_id": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+                    "name": {"type": "string", "maxLength": 128},
+                    "description": {"type": "string", "maxLength": 256},
+                    "category": {"type": "string", "maxLength": 64},
+                    "content": {"type": "string", "maxLength": 80 * 1024},
+                    "file_path": {"type": ["string", "null"], "maxLength": 512},
+                    "linked_files": {
+                        "type": "array",
+                        "maxItems": 32,
+                        "items": {
+                            "type": "object",
+                            "required": ["path", "media_type", "sha256"],
+                            "properties": {
+                                "path": {"type": "string", "minLength": 1, "maxLength": 512},
+                                "media_type": {"type": "string", "minLength": 1, "maxLength": 128},
+                                "sha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+                            },
+                            "additionalProperties": False,
+                        },
+                    },
+                    "availability": {"const": "import_required_before_review"},
+                    "trust": {"const": "untrusted_external_skill"},
+                    "authority": {"const": "view_does_not_select_or_grant_permissions"},
+                },
+                "additionalProperties": False,
+            },
+            {
+                "type": "object",
+                "required": ["status", "error", "trust"],
+                "properties": {
+                    "status": {
+                        "enum": [
+                            "disabled",
+                            "not_found",
+                            "source_changed",
+                            "resource_not_linked",
+                            "binary_resource",
+                            "unavailable",
+                            "output_limit",
+                        ]
+                    },
+                    "error": {"type": "string", "maxLength": 200},
+                    "trust": {"const": "untrusted_external_skill"},
+                },
+                "additionalProperties": False,
+            },
+        ]
+    },
+    "timeout_seconds": 30,
+    "cancellation": "Read-only bounded access to a saved owner-configured root; cancellation has no external effect.",
+    "retry": "No automatic retry; rediscover the owner-configured root if its candidate changed.",
+    "limits": {
+        "skill_bytes": 80 * 1024,
+        "linked_files": 32,
+        "linked_file_bytes": 64 * 1024,
+        "linked_total_bytes": 1024 * 1024,
+        "result_bytes": PROCEDURE_READ_RESULT_BYTES,
+    },
+    "audit": [
+        "run_id",
+        "call_id",
+        "tool",
+        "version",
+        "candidate_id",
+        "file_path",
+        "result_or_failure",
+    ],
 }
 
 
@@ -890,4 +1108,15 @@ def bounded_procedure_read_result(result: dict[str, Any], *, trust: str) -> dict
         "status": "output_limit",
         "error": "Selected procedure read exceeded the 512 KiB tool limit.",
         "trust": trust,
+    }
+
+
+def bounded_procedure_candidate_view_result(result: dict[str, Any]) -> dict[str, Any]:
+    encoded = json.dumps(result, ensure_ascii=True).encode("ascii")
+    if len(encoded) <= PROCEDURE_READ_RESULT_BYTES:
+        return result
+    return {
+        "status": "output_limit",
+        "error": "External candidate read exceeded the 512 KiB tool limit.",
+        "trust": "untrusted_external_skill",
     }

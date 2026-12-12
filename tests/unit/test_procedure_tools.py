@@ -6,6 +6,7 @@ import pytest
 from xaa.providers.lm_studio import LMStudioProvider
 from xaa.runtime.coordinator import Coordinator
 from xaa.runtime.procedure_tools import (
+    PROCEDURE_CANDIDATE_VIEW_CONTRACT,
     PROCEDURE_CATALOG_CONTRACT,
     PROCEDURE_CATALOG_RESULT_BYTES,
     PROCEDURE_CONTENT_REVISION_CONTRACT,
@@ -15,9 +16,11 @@ from xaa.runtime.procedure_tools import (
     PROCEDURE_RESOURCE_REMOVAL_CONTRACT,
     PROCEDURE_RESOURCE_REVISION_CONTRACT,
     PROCEDURE_VIEW_CONTRACT,
+    ProcedureCandidateViewArguments,
     ProcedureCatalogArguments,
     bounded_procedure_catalog,
     bounded_procedure_read_result,
+    external_procedure_candidate_by_id,
     external_procedure_catalog_page,
     selected_procedure_write_schema,
 )
@@ -46,6 +49,75 @@ def test_procedure_catalog_contract_declares_bounded_read() -> None:
     assert contract["timeout_seconds"] == 10
     assert "No automatic retry" in contract["retry"]
     assert {"run_id", "call_id", "tool", "version"} <= set(contract["audit"])
+
+
+def test_external_candidate_view_is_read_only_and_requires_exact_catalog_identity():
+    contract = PROCEDURE_CANDIDATE_VIEW_CONTRACT
+    assert contract["permissions"] == ["procedure.catalog.read"]
+    assert contract["effect"] == "read"
+    assert contract["version"] == "1"
+    assert contract["output_schema"]["oneOf"][0]["properties"]["availability"]["const"] == (
+        "import_required_before_review"
+    )
+    assert contract["output_schema"]["oneOf"][0]["properties"]["trust"]["const"] == (
+        "untrusted_external_skill"
+    )
+    assert contract["output_schema"]["oneOf"][0]["properties"]["authority"]["const"] == (
+        "view_does_not_select_or_grant_permissions"
+    )
+    with pytest.raises(ValueError, match="normalized and package-relative"):
+        ProcedureCandidateViewArguments.model_validate(
+            {"candidate_id": "a" * 64, "file_path": "../outside.txt"}
+        )
+    with pytest.raises(ValueError, match="normalized and package-relative"):
+        ProcedureCandidateViewArguments.model_validate(
+            {"candidate_id": "a" * 64, "file_path": "C:/outside.txt"}
+        )
+
+
+def test_external_candidate_view_resolves_only_saved_catalog_identity():
+    scan = ProcedureSearchRootScan(
+        root_id="root-id",
+        root_path="C:/private/root",
+        scanned_at="2026-12-12T00:00:00Z",
+        catalog={
+            "packages": [
+                {
+                    "name": "package",
+                    "package_path": "team/package",
+                    "source_format": "hermes_skill",
+                    "skills": [
+                        {
+                            "name": "summarize",
+                            "path": "SKILL.md",
+                            "description": "Untrusted summary.",
+                            "category": "writing",
+                        }
+                    ],
+                }
+            ]
+        },
+        catalog_sha256="0" * 64,
+    )
+    page = external_procedure_catalog_page(
+        [scan],
+        limit=20,
+        offset=0,
+        category=None,
+        available_tools=set(),
+        toolsets=set(),
+        current_platform="windows",
+    )
+    candidate_id = page["external_procedures"][0]["id"]
+
+    selected = external_procedure_candidate_by_id([scan], candidate_id)
+
+    assert selected is not None
+    selected_scan, candidate = selected
+    assert selected_scan.root_id == scan.root_id
+    assert candidate["package_path"] == "team/package"
+    assert candidate["skill_path"] == "SKILL.md"
+    assert external_procedure_candidate_by_id([scan], "f" * 64) is None
 
 
 def test_procedure_view_contract_lists_selected_linked_files_without_content() -> None:

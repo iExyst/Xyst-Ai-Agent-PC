@@ -115,7 +115,12 @@ def available_toolsets(tool_names: set[str]) -> set[str]:
         result.add("search")
     if any(name.startswith("mcp_") for name in tool_names):
         result.add("mcp")
-    if tool_names & {"procedure_view", "procedure_read_resource", "procedure_catalog"}:
+    if tool_names & {
+        "procedure_view",
+        "procedure_read_resource",
+        "procedure_catalog",
+        "procedure_candidate_view",
+    }:
         result.add("skills")
     return result
 
