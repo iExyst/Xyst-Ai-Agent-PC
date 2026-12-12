@@ -277,6 +277,7 @@ from xaa.storage.skills import (
     TRIAL_TOOLS,
     SkillAsset,
     SkillConflict,
+    SkillDisabledDecision,
     SkillDraft,
     SkillEvaluation,
     SkillLifecycleDecision,
@@ -4501,6 +4502,15 @@ def create_app(
         except KeyError:
             raise HTTPException(status_code=404, detail="Procedure not found.") from None
 
+    @app.put("/skills/{skill_id}/disabled", response_model=SkillSummary)
+    def set_skill_disabled(
+        skill_id: str, payload: SkillDisabledDecision, _: None = Depends(authenticate)
+    ) -> dict[str, Any]:
+        try:
+            return skill_store.set_disabled(skill_id, payload)
+        except KeyError:
+            raise HTTPException(status_code=404, detail="Procedure not found.") from None
+
     @app.delete("/skills/{skill_id}", status_code=204)
     def delete_skill(skill_id: str, _: None = Depends(authenticate)) -> Response:
         if credential_store is not None:
@@ -8559,6 +8569,7 @@ def create_app(
             for selected_name in selected_names:
                 matches = connection.execute(
                     "SELECT id,active_version FROM skills WHERE lifecycle_state='active' "
+                    "AND NOT EXISTS(SELECT 1 FROM disabled_procedure_names d WHERE d.name=skills.name) "
                     "AND (id=? OR name=? COLLATE NOCASE) ORDER BY id LIMIT 2",
                     (selected_name, selected_name),
                 ).fetchall()
@@ -9637,7 +9648,9 @@ def create_app(
             rows = connection.execute(
                 "SELECT s.id,s.name,s.scope_path,s.active_version,v.content,v.required_tools,v.required_permissions FROM skills s "
                 "JOIN skill_versions v ON v.skill_id=s.id AND v.version=s.active_version "
-                "WHERE s.lifecycle_state='active' ORDER BY s.name COLLATE NOCASE,s.id LIMIT 100"
+                "WHERE s.lifecycle_state='active' "
+                "AND NOT EXISTS(SELECT 1 FROM disabled_procedure_names d WHERE d.name=s.name) "
+                "ORDER BY s.name COLLATE NOCASE,s.id LIMIT 100"
             ).fetchall()
             choices: list[dict[str, Any]] = []
             for row in rows:

@@ -16,6 +16,7 @@ from xaa.runtime.procedure_tools import (
 from xaa.storage.runs import RunStore
 from xaa.storage.skills import (
     SkillAsset,
+    SkillDisabledDecision,
     SkillDraft,
     SkillRevision,
     SkillStore,
@@ -197,6 +198,88 @@ async def test_procedure_view_returns_only_selected_integrity_checked_version(wo
     assert json.loads(result["result"])["skill_id"] == skill["id"]
     assert json.loads(result["result"])["preprocessed"] is False
     assert json.loads(result["result"])["linked_files"][0]["path"] == "references/guide.md"
+
+
+@pytest.mark.parametrize(
+    ("tool_name", "arguments"),
+    [
+        ("procedure_view", {}),
+        ("procedure_read_resource", {"path": "references/guide.md"}),
+    ],
+)
+async def test_disabling_selected_name_blocks_procedure_reads_in_existing_runs(
+    workspace_tmp_path, tool_name, arguments
+):
+    store = RunStore(workspace_tmp_path / f"disabled-read-{tool_name}.sqlite3")
+    skills = SkillStore(store)
+    resource = b"This content must stay private after disable."
+    skill = skills.create(
+        draft(
+            "Disabled procedure body must not be served.",
+            assets=[
+                SkillAsset(
+                    path="references/guide.md",
+                    content_base64=base64.b64encode(resource).decode("ascii"),
+                    media_type="text/plain",
+                    sha256=hashlib.sha256(resource).hexdigest(),
+                )
+            ],
+        )
+    )
+    run = queue(store, workspace_tmp_path, skill)
+    skills.set_disabled(skill["id"], SkillDisabledDecision(disabled=True))
+
+    class Provider(LMStudioProvider):
+        async def diagnose_tools(self, model, *, request=None):
+            return True
+
+        async def chat(self, *, model, messages, tools=None):
+            if messages[-1]["role"] == "user":
+                assert any(t["function"]["name"] == tool_name for t in tools)
+                return {
+                    "choices": [
+                        {
+                            "message": {
+                                "role": "assistant",
+                                "tool_calls": [
+                                    {
+                                        "id": "disabled-read",
+                                        "type": "function",
+                                        "function": {
+                                            "name": tool_name,
+                                            "arguments": json.dumps(arguments),
+                                        },
+                                    }
+                                ],
+                            }
+                        }
+                    ]
+                }
+            result = json.loads(messages[-1]["content"])
+            assert result["status"] == "disabled"
+            assert "content" not in result
+            assert "This content must stay private" not in json.dumps(result)
+            return {
+                "choices": [
+                    {"message": {"role": "assistant", "content": "Procedure read declined."}}
+                ]
+            }
+
+    provider = Provider()
+    try:
+        await Coordinator(store, provider).execute(run["id"])
+    finally:
+        await provider.close()
+    assert store.get_run(run["id"])["state"] == "verifying"
+    with store.connection() as connection:
+        recorded = connection.execute(
+            "SELECT result FROM tool_calls WHERE run_id=? AND provider_call_id='disabled-read'",
+            (run["id"],),
+        ).fetchone()
+    assert recorded is not None
+    result = json.loads(recorded["result"])
+    assert result["status"] == "disabled"
+    assert "content" not in result
 
 
 @pytest.mark.parametrize("hermes_session_id", [None, "template-session-77"])

@@ -25,9 +25,68 @@ from xaa.runtime.task_graph import TaskDefinition
 from xaa.runtime.task_review import TaskReviewDecision, candidate_evidence, review_candidate
 from xaa.storage.memory import MemoryStore
 from xaa.storage.runs import RunStore
+from xaa.storage.skills import SkillDisabledDecision, SkillStore
 from xaa.storage.specialist_profiles import SpecialistProfileStore
 from xaa.storage.task_workspaces import TaskWorkspaces
 from xaa.storage.tasks import TaskStore
+
+
+async def test_disabled_procedure_snapshot_is_blocked_before_specialist_inference(
+    workspace_tmp_path,
+):
+    store = RunStore(workspace_tmp_path / "disabled-specialist-dispatch.sqlite3")
+    run_id = store.create_run(
+        objective="Do not dispatch a disabled saved procedure",
+        acceptance_criteria=[],
+        workspace=str(workspace_tmp_path),
+        mode="observe",
+        model="fixture",
+    )["id"]
+    parent = store.acquire_lease(run_id, "planner")
+    with store.connection() as connection:
+        now = "2026-01-01T00:00:00+00:00"
+        connection.execute(
+            "INSERT INTO skills(id,name,lifecycle_state,active_version,created_at,updated_at) "
+            "VALUES('dispatch-procedure','Dispatch procedure','active',1,?,?)",
+            (now, now),
+        )
+        connection.execute(
+            "INSERT INTO skill_versions(skill_id,version,content,required_tools,required_permissions,"
+            "evaluation_evidence,created_at) VALUES('dispatch-procedure',1,'Private procedure body.','[]','[]','{}',?)",
+            (now,),
+        )
+    SpecialistProfileStore(store).set_procedure("researcher", "dispatch-procedure")
+    tasks = TaskStore(store)
+    tasks.save_plan(
+        run_id,
+        parent,
+        [
+            TaskDefinition(
+                id="worker",
+                objective="Use the assigned procedure",
+                role="researcher",
+                permissions=["workspace.read"],
+            )
+        ],
+    )
+    assert tasks.records(run_id)[0]["procedure_snapshot"]["content"] == "Private procedure body."
+    SkillStore(store).set_disabled("dispatch-procedure", SkillDisabledDecision(disabled=True))
+    claim = tasks.claim_ready(run_id, parent)
+    assert claim is not None
+
+    class Provider:
+        def output_options(self, _maximum):
+            return {}
+
+        async def chat(self, **_kwargs):
+            pytest.fail("A disabled saved procedure must be blocked before model inference.")
+
+    await SpecialistRunner(store, Provider()).run_claim(
+        run_id, parent, claim, deadline=time.monotonic() + 30
+    )
+    record = tasks.records(run_id)[0]
+    assert record["status"] == "blocked"
+    assert json.loads(record["result"])["causes"] == ["SpecialistProcedureDisabled"]
 
 
 def make_blank_pdf() -> bytes:

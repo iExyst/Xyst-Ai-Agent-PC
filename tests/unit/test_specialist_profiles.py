@@ -15,7 +15,7 @@ from xaa.providers.lm_studio import LMStudioProvider, ModelInfo
 from xaa.runtime.task_graph import TaskDefinition
 from xaa.storage.memory import MemoryStore
 from xaa.storage.runs import RunStore
-from xaa.storage.skills import snapshot_digest
+from xaa.storage.skills import SkillDisabledDecision, SkillStore, snapshot_digest
 from xaa.storage.specialist_profiles import SpecialistProfileStore
 from xaa.storage.tasks import TaskStore, validate_specialist_procedure_snapshot
 
@@ -34,6 +34,17 @@ def _active_procedure(store: RunStore, *, identity: str = "procedure-a", version
             "INSERT INTO skill_versions(skill_id,version,content,required_tools,required_permissions,evaluation_evidence,created_at) VALUES(?,?,?,'[]','[]','{}',?)",
             (identity, version, f"Procedure body version {version}.", now),
         )
+
+
+def test_profile_disabled_procedure_cannot_be_assigned_to_specialist(workspace_tmp_path):
+    store = RunStore(workspace_tmp_path / "disabled-specialist-procedure.sqlite3")
+    _active_procedure(store, identity="disabled-specialist-procedure")
+    SkillStore(store).set_disabled(
+        "disabled-specialist-procedure", SkillDisabledDecision(disabled=True)
+    )
+
+    with pytest.raises(ValueError, match="currently active procedure"):
+        SpecialistProfileStore(store).set_procedure("researcher", "disabled-specialist-procedure")
 
 
 def _installed_python_environment(
@@ -714,6 +725,7 @@ def test_specialist_procedure_api_lists_only_active_bounded_text_choices(workspa
     _active_procedure(store, identity="large-procedure")
     _active_procedure(store, identity="expanded-procedure")
     _active_procedure(store, identity="binary-procedure")
+    SkillStore(store).set_disabled("expanded-procedure", SkillDisabledDecision(disabled=True))
     with store.connection() as connection:
         connection.execute(
             "UPDATE skill_versions SET content=? WHERE skill_id='large-procedure' AND version=1",
@@ -736,17 +748,6 @@ def test_specialist_procedure_api_lists_only_active_bounded_text_choices(workspa
         choices = client.get("/specialists/procedures", headers=HEADERS)
         assert choices.status_code == 200
         assert choices.json() == [
-            {
-                "id": "expanded-procedure",
-                "name": "expanded-procedure",
-                "scope_path": None,
-                "version": 1,
-                "linked_resource_count": 0,
-                "required_tools": [],
-                "required_permissions": [],
-                "python_environments": [],
-                "npm_environments": [],
-            },
             {
                 "id": "procedure-a",
                 "name": "procedure-a",
@@ -782,8 +783,13 @@ def test_specialist_procedure_api_lists_only_active_bounded_text_choices(workspa
             headers=HEADERS,
             json={"skill_id": "expanded-procedure"},
         )
-        assert expanded.status_code == 200
-        assert expanded.json()["procedure_skill_id"] == "expanded-procedure"
+        assert expanded.status_code == 422
+        tester = next(
+            item
+            for item in client.get("/specialists/profiles", headers=HEADERS).json()
+            if item["role"] == "tester"
+        )
+        assert tester["procedure_skill_id"] is None
         for unsupported in ("large-procedure", "binary-procedure"):
             rejected_resource = client.put(
                 "/specialists/profiles/tester/procedure",

@@ -4,6 +4,7 @@ export type ActiveProcedure={
   description:string;
   category:string;
   lifecycle_state:string;
+  disabled?:boolean;
   active_version:number|null;
   latest_version:number;
 };
@@ -16,7 +17,7 @@ export function suggestActiveProcedures<T extends ActiveProcedure>(items:T[],obj
   const terms=new Set((query.match(/[a-z0-9]{3,}/g)??[]).filter(term=>!STOP_WORDS.has(term)));
   if(!terms.size)return [];
   return items.flatMap(item=>{
-    if(item.lifecycle_state!=='active'||item.active_version===null)return [];
+    if(item.lifecycle_state!=='active'||item.active_version===null||item.disabled===true)return [];
     const metadata=new Set(`${item.name} ${item.description} ${item.category}`.toLocaleLowerCase().match(/[a-z0-9]{3,}/g)??[]);
     const matchedTerms=[...terms].filter(term=>metadata.has(term));
     const exactName=item.name.trim().length>=4&&query.includes(item.name.trim().toLocaleLowerCase());

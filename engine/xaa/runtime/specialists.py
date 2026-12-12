@@ -50,6 +50,7 @@ from xaa.runtime.workspace_search import SEARCH_TOOL
 from xaa.runtime.workspace_snapshot import checked_path
 from xaa.storage.memory import MemoryStore
 from xaa.storage.runs import LeaseLost, RunStore, TaskReadScope
+from xaa.storage.skills import SkillStore
 from xaa.storage.task_workspaces import TaskWorkspaces
 from xaa.storage.tasks import TaskStore, validate_specialist_procedure_snapshot
 
@@ -119,7 +120,12 @@ class SpecialistInferenceTimeout(TimeoutError):
 
     def __init__(self, stage: str) -> None:
         self.stage = stage
+
         super().__init__("Specialist model inference timed out before a completion was received.")
+
+
+class SpecialistProcedureDisabled(ValueError):
+    """A saved specialist procedure was disabled after the task was planned."""
 
 
 class VisionCapabilityRequired(ValueError):
@@ -388,6 +394,7 @@ class SpecialistRunner:
                     "TokenBudgetExceeded",
                     "ContextLimitError",
                     "ReviewerEvidenceMissing",
+                    "SpecialistProcedureDisabled",
                 }
                 & set(causes)
                 else "failed",
@@ -913,6 +920,13 @@ class SpecialistRunner:
         procedure_snapshot = cast(dict[str, Any] | None, procedure_value)
         if procedure_snapshot is not None:
             validate_specialist_procedure_snapshot(procedure_snapshot)
+            procedure_id_value = procedure_snapshot.get("skill_id")
+            if not isinstance(procedure_id_value, str):
+                raise ValueError("Saved specialist procedure snapshot has no valid identity.")
+            if SkillStore(self.store).is_disabled(procedure_id_value):
+                raise SpecialistProcedureDisabled(
+                    "The selected specialist procedure was disabled before dispatch."
+                )
         procedure_prompt = None
         if procedure_snapshot is not None:
             linked_resources = cast(

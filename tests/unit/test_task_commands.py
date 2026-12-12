@@ -19,7 +19,7 @@ from xaa.runtime.task_graph import TaskDefinition
 from xaa.runtime.tool_worker import FilesystemWorkerError, execute_filesystem
 from xaa.storage.commands import CommandJournal
 from xaa.storage.runs import RunStore, TaskReadScope
-from xaa.storage.skills import SkillAsset, SkillDraft, SkillStore
+from xaa.storage.skills import SkillAsset, SkillDisabledDecision, SkillDraft, SkillStore
 from xaa.storage.specialist_profiles import SpecialistProfileStore
 from xaa.storage.tasks import TaskStore
 
@@ -103,6 +103,30 @@ async def private_tasks(
                 task_token=scope.task_token,
             )
     return store, run_id, owner, project, scopes
+
+
+def test_disabled_procedure_is_not_snapshotted_for_specialist_tasks(workspace_tmp_path):
+    runs = RunStore(workspace_tmp_path / "disabled-task-procedure.sqlite3")
+    skills = SkillStore(runs)
+    skill = skills.create(
+        SkillDraft(
+            name="Disabled specialist procedure",
+            content="Do not include this in a new specialist task.",
+            required_tools=[],
+            required_permissions=[],
+        )
+    )
+    with runs.connection() as connection:
+        connection.execute(
+            "UPDATE skills SET lifecycle_state='active',active_version=1 WHERE id=?",
+            (skill["id"],),
+        )
+    skills.set_disabled(skill["id"], SkillDisabledDecision(disabled=True))
+    with (
+        runs.connection() as connection,
+        pytest.raises(ValueError, match="procedure is no longer active"),
+    ):
+        TaskStore._procedure_snapshot(connection, skill["id"], ["workspace.read"])
 
 
 async def test_selected_procedure_script_is_staged_for_granted_private_task(

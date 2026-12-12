@@ -646,6 +646,42 @@ class Coordinator:
         tools.append(RUN_READY_TOOL)
         return result
 
+    def _record_disabled_procedure_read(
+        self,
+        run_id: str,
+        token: str,
+        call: dict[str, Any],
+        *,
+        tool: str,
+        arguments: dict[str, Any],
+        trust: str,
+    ) -> dict[str, Any]:
+        contract = (
+            PROCEDURE_RESOURCE_READ_CONTRACT
+            if tool == "procedure.read_resource"
+            else PROCEDURE_VIEW_CONTRACT
+        )
+        result = bounded_procedure_read_result(
+            {
+                "status": "disabled",
+                "error": "This procedure name is disabled in the current profile.",
+                "trust": trust,
+            },
+            trust=trust,
+        )
+        if not self.store.record_tool_intent(
+            run_id,
+            token,
+            call_id=call["id"],
+            tool=tool,
+            version=contract["version"],
+            arguments=arguments,
+            idempotency_key=call["id"],
+        ):
+            raise ValueError("Disabled procedure read requires reconciliation.")
+        self.store.record_tool_result(run_id, token, call["id"], result)
+        return result
+
     async def _execute_tool(
         self,
         run_id: str,
@@ -667,12 +703,20 @@ class Coordinator:
             trial = self.store.procedure_trial(run_id)
             if trial is None:
                 raise PermissionError("No procedure resources are selected for this run.")
+            resource_path = arguments.get("path")
+            if not isinstance(resource_path, str) or not 1 <= len(resource_path) <= 512:
+                raise ValueError("Linked resource path is invalid.")
+            if SkillStore(self.store).is_disabled(str(trial["skill_id"])):
+                return self._record_disabled_procedure_read(
+                    run_id,
+                    token,
+                    call,
+                    tool="procedure.read_resource",
+                    arguments={"path": resource_path},
+                    trust="untrusted_skill_resource",
+                )
             selected = next(
-                (
-                    asset
-                    for asset in trial.get("assets", [])
-                    if asset.get("path") == arguments.get("path")
-                ),
+                (asset for asset in trial.get("assets", []) if asset.get("path") == resource_path),
                 None,
             )
             if selected is None:
@@ -712,6 +756,19 @@ class Coordinator:
             trial = self.store.procedure_trial(run_id)
             if trial is None:
                 raise PermissionError("No procedure version was explicitly selected for this run.")
+            if SkillStore(self.store).is_disabled(str(trial["skill_id"])):
+                return self._record_disabled_procedure_read(
+                    run_id,
+                    token,
+                    call,
+                    tool="procedure.view",
+                    arguments={
+                        "skill_id": trial["skill_id"],
+                        "version": trial["version"],
+                        "preprocess": preprocess,
+                    },
+                    trust="untrusted_selected_procedure",
+                )
             if snapshot_digest(trial) != trial["snapshot_sha256"]:
                 raise ValueError("Saved procedure snapshot failed its integrity check.")
             content = trial.get("content")

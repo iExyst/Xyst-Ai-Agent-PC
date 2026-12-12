@@ -10500,6 +10500,20 @@
         "title": "SkillDependencyStatus",
         "type": "object"
       },
+      "SkillDisabledDecision": {
+        "additionalProperties": false,
+        "properties": {
+          "disabled": {
+            "title": "Disabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "disabled"
+        ],
+        "title": "SkillDisabledDecision",
+        "type": "object"
+      },
       "SkillDraft": {
         "additionalProperties": false,
         "properties": {
@@ -11094,6 +11108,10 @@
             "title": "Description",
             "type": "string"
           },
+          "disabled": {
+            "title": "Disabled",
+            "type": "boolean"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -11145,6 +11163,7 @@
           "id",
           "name",
           "lifecycle_state",
+          "disabled",
           "pinned",
           "active_version",
           "lifecycle_revision",
@@ -24475,6 +24494,60 @@
           }
         ],
         "summary": "Get Skill"
+      }
+    },
+    "/skills/{skill_id}/disabled": {
+      "put": {
+        "operationId": "set_skill_disabled_skills__skill_id__disabled_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "skill_id",
+            "required": true,
+            "schema": {
+              "title": "Skill Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SkillDisabledDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Set Skill Disabled"
       }
     },
     "/skills/{skill_id}/lifecycle": {

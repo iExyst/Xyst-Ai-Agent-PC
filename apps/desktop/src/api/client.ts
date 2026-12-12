@@ -757,6 +757,7 @@ export class EngineClient {
   skillLifecycle(id:string): Promise<components['schemas']['SkillLifecycleEvent'][]> { return this.#request(`/skills/${encodeURIComponent(id)}/lifecycle`); }
   decideSkillLifecycle(id:string,decision:components['schemas']['SkillLifecycleDecision']): Promise<components['schemas']['SkillSummary']> { return this.#request(`/skills/${encodeURIComponent(id)}/lifecycle`,{method:'POST',body:JSON.stringify(decision)}); }
   setSkillPinned(id:string,pinned:boolean):Promise<components['schemas']['SkillSummary']>{return this.#request(`/skills/${encodeURIComponent(id)}/pin`,{method:'PUT',body:JSON.stringify({pinned})});}
+  setSkillDisabled(id:string,disabled:boolean):Promise<components['schemas']['SkillSummary']>{return this.#request(`/skills/${encodeURIComponent(id)}/disabled`,{method:'PUT',body:JSON.stringify({disabled})});}
   deleteSkill(id:string): Promise<void> { return this.#request(`/skills/${encodeURIComponent(id)}`,{method:'DELETE'}); }
 
   memories(query = ''): Promise<Memory[]> { return this.#request(`/memory?q=${encodeURIComponent(query)}`); }

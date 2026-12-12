@@ -285,7 +285,8 @@ class SpecialistProfileStore:
                 row = connection.execute(
                     "SELECT s.name,s.active_version,v.content FROM skills s "
                     "JOIN skill_versions v ON v.skill_id=s.id AND v.version=s.active_version "
-                    "WHERE s.id=? AND s.lifecycle_state='active'",
+                    "WHERE s.id=? AND s.lifecycle_state='active' "
+                    "AND NOT EXISTS(SELECT 1 FROM disabled_procedure_names d WHERE d.name=s.name)",
                     (skill_id,),
                 ).fetchone()
                 if row is None:

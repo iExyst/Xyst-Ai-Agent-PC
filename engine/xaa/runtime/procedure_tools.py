@@ -50,6 +50,7 @@ _PROCEDURE_ITEM = {
         "description",
         "category",
         "lifecycle_state",
+        "disabled",
         "active_version",
         "latest_version",
         "required_tools",
@@ -61,6 +62,7 @@ _PROCEDURE_ITEM = {
         "description": {"type": "string", "maxLength": 256},
         "category": {"type": "string", "maxLength": 64},
         "lifecycle_state": {"enum": ["candidate", "evaluated", "active", "deprecated"]},
+        "disabled": {"type": "boolean"},
         "active_version": {"type": ["integer", "null"], "minimum": 1, "maximum": 128},
         "latest_version": {"type": "integer", "minimum": 1, "maximum": 128},
         "required_tools": {
@@ -496,7 +498,7 @@ PROCEDURE_CATALOG_CONTRACT: dict[str, Any] = {
 
 PROCEDURE_VIEW_CONTRACT: dict[str, Any] = {
     "name": "procedure.view",
-    "version": "3",
+    "version": "4",
     "operation": "read_selected_procedure_text_and_linked_file_index",
     "permissions": ["procedure.selected.read"],
     "effect": "read",
@@ -554,6 +556,16 @@ PROCEDURE_VIEW_CONTRACT: dict[str, Any] = {
                 },
                 "additionalProperties": False,
             },
+            {
+                "type": "object",
+                "required": ["status", "error", "trust"],
+                "properties": {
+                    "status": {"const": "disabled"},
+                    "error": {"type": "string", "maxLength": 160},
+                    "trust": {"const": "untrusted_selected_procedure"},
+                },
+                "additionalProperties": False,
+            },
         ]
     },
     "timeout_seconds": 10,
@@ -574,7 +586,7 @@ PROCEDURE_VIEW_CONTRACT: dict[str, Any] = {
 
 PROCEDURE_RESOURCE_READ_CONTRACT: dict[str, Any] = {
     "name": "procedure.read_resource",
-    "version": "1",
+    "version": "2",
     "operation": "read_selected_linked_text_resource",
     "permissions": ["procedure.selected.read"],
     "effect": "read",
@@ -601,6 +613,16 @@ PROCEDURE_RESOURCE_READ_CONTRACT: dict[str, Any] = {
                 "required": ["status", "error", "trust"],
                 "properties": {
                     "status": {"const": "output_limit"},
+                    "error": {"type": "string", "maxLength": 160},
+                    "trust": {"const": "untrusted_skill_resource"},
+                },
+                "additionalProperties": False,
+            },
+            {
+                "type": "object",
+                "required": ["status", "error", "trust"],
+                "properties": {
+                    "status": {"const": "disabled"},
                     "error": {"type": "string", "maxLength": 160},
                     "trust": {"const": "untrusted_skill_resource"},
                 },

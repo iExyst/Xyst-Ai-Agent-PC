@@ -43,3 +43,44 @@ test('suggests an active procedure but waits for explicit selection',async({page
   await expect(selected.getByText('workspace.command',{exact:true})).toBeVisible();
   expect(runSubmissions).toBe(0);
 });
+
+test('profile disabled setting suppresses procedure suggestions and can be reversed',async({page})=>{
+  let disabled=false;
+  const active={id:'managed-procedure',name:'Managed Procedure',description:'A profile controlled procedure',category:'testing',lifecycle_state:'active',disabled:false,pinned:false,active_version:2,lifecycle_revision:1,latest_version:2,created_at:'2026-12-12T00:00:00Z',updated_at:'2026-12-12T00:00:00Z'};
+  const summary=()=>({...active,disabled});
+  const version={skill_id:active.id,version:2,content:'Read and report evidence.',description:active.description,category:active.category,required_tools:[],required_permissions:['workspace.read'],evaluation_evidence:{state:'evaluated',provenance:'user',evaluations:[]},created_at:active.created_at,assets:[]};
+  await page.route('http://127.0.0.1:8765/**',async route=>{
+    const request=route.request(),path=new URL(request.url()).pathname;
+    const headers={'access-control-allow-origin':'http://127.0.0.1:5173','access-control-allow-headers':'authorization,content-type,last-event-id','access-control-allow-methods':'GET,POST,PUT,DELETE,OPTIONS'};
+    if(request.method()==='OPTIONS')return route.fulfill({status:204,headers});
+    expect(request.headers()['authorization']).toBe('Bearer '+'x'.repeat(32));
+    if(path==='/runs/latest-unfinished')return route.fulfill({json:null,headers});
+    if(path==='/models')return route.fulfill({json:[{id:'fixture/model'}],headers});
+    if(path==='/providers')return route.fulfill({json:[],headers});
+    if(path==='/runs')return route.fulfill({json:{items:[],next_cursor:null},headers});
+    if(path==='/skills'&&request.method()==='GET')return route.fulfill({json:[summary()],headers});
+    if(path===`/skills/${active.id}/versions/2`)return route.fulfill({json:version,headers});
+    if(path===`/skills/${active.id}/lifecycle`)return route.fulfill({json:[],headers});
+    if(path===`/skills/${active.id}/versions/2/python-dependency-locks`)return route.fulfill({json:{locks:[]},headers});
+    if(path===`/skills/${active.id}/disabled`&&request.method()==='PUT'){disabled=request.postDataJSON().disabled;return route.fulfill({json:summary(),headers});}
+    if(path.startsWith('/memory'))return route.fulfill({json:[],headers});
+    return route.fulfill({json:{status:'ok'},headers});
+  });
+  await page.goto('/');
+  await page.getByLabel('Engine token').fill('x'.repeat(32));
+  await page.getByRole('button',{name:'Connect',exact:true}).click();
+  await page.getByLabel('Objective',{exact:true}).fill('Review the managed procedure');
+  await navigateMainSection(page,'Skills');
+  const panel=page.getByRole('region',{name:'Procedure candidates',exact:true});
+  const suggestions=page.getByRole('region',{name:'Active procedure suggestions',exact:true});
+  await panel.getByRole('button',{name:'Inspect Managed Procedure',exact:true}).click();
+  await panel.getByRole('button',{name:'Disable matching name for this profile',exact:true}).click();
+  await expect(panel).toContainText('This setting applies to every procedure with this exact name');
+  await expect(panel.getByRole('button',{name:'Select active procedure for next run',exact:true})).toBeDisabled();
+  await suggestions.getByRole('button',{name:'Find matching active procedures',exact:true}).click();
+  await expect(suggestions).toContainText('No clear active-procedure match');
+  await panel.getByRole('button',{name:'Enable matching name for this profile',exact:true}).click();
+  await suggestions.getByRole('button',{name:'Find matching active procedures',exact:true}).click();
+  await expect(suggestions).toContainText('Managed Procedure v2');
+  expect(disabled).toBe(false);
+});

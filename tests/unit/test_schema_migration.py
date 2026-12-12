@@ -2601,3 +2601,32 @@ def test_schema_seventy_three_migration_allows_project_profile_name_override(wor
             ),
             scope_path=str(project),
         )
+
+
+def test_schema_seventy_seven_adds_profile_disabled_procedure_names(workspace_tmp_path):
+    database = workspace_tmp_path / "schema-seventy-seven-disabled-procedures.sqlite3"
+    original = RunStore(database)
+    skills = SkillStore(original)
+    saved = skills.create(
+        SkillDraft(
+            name="Existing reusable procedure",
+            content="Preserve this procedure.",
+            required_tools=[],
+            required_permissions=[],
+        )
+    )
+    with original.connection() as connection:
+        connection.execute("DROP TABLE disabled_procedure_names")
+        connection.execute("PRAGMA user_version=77")
+
+    upgraded = RunStore(database)
+    with upgraded.connection() as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == DATABASE_SCHEMA_VERSION
+        assert (
+            connection.execute("SELECT COUNT(*) FROM disabled_procedure_names").fetchone()[0] == 0
+        )
+        assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+    restored = SkillStore(upgraded).get(saved["id"])
+    assert restored["name"] == "Existing reusable procedure"
+    assert restored["disabled"] is False

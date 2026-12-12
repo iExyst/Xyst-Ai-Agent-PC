@@ -24,7 +24,7 @@ from xaa.runtime.states import ALLOWED_TRANSITIONS, RunState
 from xaa.storage.artifact_names import safe_upload_filename
 from xaa.storage.conversation_index import install_cli_session_index, install_index
 
-DATABASE_SCHEMA_VERSION = 77
+DATABASE_SCHEMA_VERSION = 78
 
 _SKILL_SCOPE_MIGRATION_TABLES = (
     "skills",
@@ -271,8 +271,8 @@ SAFE_READ_TOOL_VERSIONS: dict[str, str] = {
     "workspace.read_file": "1",
     "workspace.list_directory": "1",
     "workspace.search": "1",
-    "procedure.read_resource": "1",
-    "procedure.view": "3",
+    "procedure.read_resource": "2",
+    "procedure.view": "4",
     "procedure.catalog": "5",
     "git.status": "2",
     "git.diff": "2",
@@ -283,7 +283,8 @@ SAFE_READ_TOOL_VERSIONS: dict[str, str] = {
 }
 LEGACY_SAFE_READ_TOOL_VERSIONS: dict[str, frozenset[str]] = {
     "procedure.catalog": frozenset({"1", "2", "3", "4"}),
-    "procedure.view": frozenset({"1", "2"}),
+    "procedure.read_resource": frozenset({"1"}),
+    "procedure.view": frozenset({"1", "2", "3"}),
 }
 
 SAFE_READ_PROPOSALS: dict[str, set[str]] = {
@@ -1797,6 +1798,12 @@ class RunStore:
                             "ALTER TABLE procedure_search_roots ADD COLUMN root_kind TEXT NOT NULL "
                             "DEFAULT 'external' CHECK(root_kind IN ('external','creation_directory'))"
                         )
+                if previous_schema_version < 78:
+                    connection.execute(
+                        "CREATE TABLE IF NOT EXISTS disabled_procedure_names ("
+                        "name TEXT PRIMARY KEY COLLATE BINARY CHECK(length(name) BETWEEN 1 AND 80),"
+                        "updated_at TEXT NOT NULL)"
+                    )
             connection.execute(f"PRAGMA user_version={DATABASE_SCHEMA_VERSION}")
 
     @contextmanager

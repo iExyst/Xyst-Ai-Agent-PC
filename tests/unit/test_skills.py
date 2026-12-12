@@ -17,6 +17,7 @@ from xaa.storage.skills import (
     MAX_PROCEDURE_TEXT_BYTES,
     SkillAsset,
     SkillConflict,
+    SkillDisabledDecision,
     SkillDraft,
     SkillRevision,
     SkillStore,
@@ -144,6 +145,57 @@ def test_catalog_is_paginated_metadata_only_and_never_selects_candidates(workspa
     assert [item["name"] for item in filtered["procedures"]] == ["Summarize"]
     with pytest.raises(ValueError):
         store.catalog(limit=0)
+
+
+def test_profile_disabled_name_is_persistent_global_and_blocks_catalog_and_selection(
+    workspace_tmp_path,
+):
+    project = workspace_tmp_path / "disabled-name-project"
+    project.mkdir()
+    runs = RunStore(workspace_tmp_path / "disabled-names.sqlite3")
+    store = SkillStore(runs)
+    profile_skill = store.create(
+        SkillDraft.model_validate({**draft().model_dump(), "name": "Read policy"})
+    )
+    project_skill = store.create(
+        SkillDraft.model_validate({**draft("Project copy").model_dump(), "name": "Read policy"}),
+        scope_path=str(project),
+    )
+    with runs.connection() as connection:
+        for entry in (profile_skill, project_skill):
+            connection.execute(
+                "UPDATE skills SET lifecycle_state='active',active_version=1 WHERE id=?",
+                (entry["id"],),
+            )
+
+    disabled = store.set_disabled(profile_skill["id"], SkillDisabledDecision(disabled=True))
+    assert disabled["disabled"] is True
+    assert store.is_disabled(project_skill["id"]) is True
+    assert store.catalog()["procedures"] == []
+    assert store.catalog(workspace=str(project))["procedures"] == []
+    assert store.catalog_precedence_names(
+        workspace=str(project),
+        available_tools={"procedure_catalog"},
+        toolsets={"skills"},
+        current_platform="windows",
+    ) == {"Read policy"}
+    with (
+        runs.connection() as connection,
+        pytest.raises(ValueError, match="disabled in the current profile"),
+    ):
+        resolve_trial(
+            connection,
+            SkillTrial(skill_id=project_skill["id"], version=1),
+            mode="observe",
+            workspace=str(project),
+        )
+
+    enabled = store.set_disabled(project_skill["id"], SkillDisabledDecision(disabled=False))
+    assert enabled["disabled"] is False
+    assert store.get(profile_skill["id"])["disabled"] is False
+    assert {entry["id"] for entry in store.catalog(workspace=str(project))["procedures"]} == {
+        project_skill["id"],
+    }
 
 
 def test_project_scoped_procedures_are_isolated_from_other_workspaces(workspace_tmp_path):
@@ -316,6 +368,32 @@ def test_candidate_api_is_authenticated_and_never_executes_text(workspace_tmp_pa
         assert created.json()["description"] == ""
         assert created.json()["category"] == ""
         identity = created.json()["id"]
+        assert (
+            client.put(f"/skills/{identity}/disabled", json={"disabled": True}).status_code == 401
+        )
+        disabled = client.put(
+            f"/skills/{identity}/disabled",
+            headers=headers,
+            json={"disabled": True},
+        )
+        assert disabled.status_code == 200
+        assert disabled.json()["disabled"] is True
+        assert client.get("/skills", headers=headers).json()[0]["disabled"] is True
+        assert (
+            client.put(
+                f"/skills/{identity}/disabled",
+                headers=headers,
+                json={"disabled": False, "unknown": True},
+            ).status_code
+            == 422
+        )
+        enabled = client.put(
+            f"/skills/{identity}/disabled",
+            headers=headers,
+            json={"disabled": False},
+        )
+        assert enabled.status_code == 200
+        assert enabled.json()["disabled"] is False
         assert client.post("/skills", headers=headers, json=draft().model_dump()).status_code == 409
         project = workspace_tmp_path / "api-project"
         project.mkdir()

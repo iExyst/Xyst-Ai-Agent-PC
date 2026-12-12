@@ -436,11 +436,16 @@ def resolve_trial(
     if mode not in {"observe", "workspace", "authorized_automation"}:
         raise ValueError("Invalid procedure trial operating mode.")
     row = connection.execute(
-        "SELECT skill_versions.*,skills.name,skills.scope_path,skills.lifecycle_state,skills.active_version FROM skill_versions JOIN skills ON skills.id=skill_versions.skill_id WHERE skill_id=? AND version=?",
+        "SELECT skill_versions.*,skills.name,skills.scope_path,skills.lifecycle_state,skills.active_version,"
+        "EXISTS(SELECT 1 FROM disabled_procedure_names d WHERE d.name=skills.name) AS disabled "
+        "FROM skill_versions JOIN skills ON skills.id=skill_versions.skill_id "
+        "WHERE skill_id=? AND version=?",
         (selection.skill_id, selection.version),
     ).fetchone()
     if row is None:
         raise ValueError("Selected procedure version no longer exists.")
+    if row["disabled"]:
+        raise ValueError("This procedure name is disabled in the current profile.")
     scoped_path = normalize_procedure_scope_path(row["scope_path"])
     if scoped_path is not None and scoped_path != normalize_procedure_scope_path(workspace):
         raise ValueError("Project-scoped procedures are available only in their exact workspace.")
@@ -509,6 +514,7 @@ class SkillSummary(BaseModel):
     description: str = Field(default="", max_length=1024)
     category: str = Field(default="", max_length=64)
     lifecycle_state: Literal["candidate", "evaluated", "active", "deprecated"]
+    disabled: bool
     pinned: bool
     active_version: int | None
     lifecycle_revision: int
@@ -614,6 +620,11 @@ class SkillLifecycleDecision(BaseModel):
 class SkillPinDecision(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     pinned: bool
+
+
+class SkillDisabledDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    disabled: bool
 
 
 class SkillLifecycleEvent(BaseModel):
@@ -2425,11 +2436,23 @@ class SkillStore:
             rows = [
                 dict(row)
                 for row in connection.execute(
-                    "SELECT skills.*,EXISTS(SELECT 1 FROM skill_pins p WHERE p.skill_id=skills.id) AS pinned,MAX(skill_versions.version) AS latest_version,(SELECT COALESCE(MAX(sequence),0) FROM skill_lifecycle_events WHERE skill_id=skills.id) AS lifecycle_revision,(SELECT COALESCE(json_extract(v.evaluation_evidence,'$.description'),'') FROM skill_versions v WHERE v.skill_id=skills.id AND v.version=COALESCE(skills.active_version,(SELECT MAX(active.version) FROM skill_versions active WHERE active.skill_id=skills.id))) AS description,(SELECT COALESCE(json_extract(v.evaluation_evidence,'$.category'),'') FROM skill_versions v WHERE v.skill_id=skills.id AND v.version=COALESCE(skills.active_version,(SELECT MAX(active.version) FROM skill_versions active WHERE active.skill_id=skills.id))) AS category FROM skills JOIN skill_versions ON skills.id=skill_versions.skill_id GROUP BY skills.id ORDER BY skills.updated_at DESC,skills.id LIMIT 100"
+                    "SELECT skills.*,EXISTS(SELECT 1 FROM skill_pins p WHERE p.skill_id=skills.id) AS pinned,"
+                    "EXISTS(SELECT 1 FROM disabled_procedure_names d WHERE d.name=skills.name) AS disabled,"
+                    "MAX(skill_versions.version) AS latest_version,"
+                    "(SELECT COALESCE(MAX(sequence),0) FROM skill_lifecycle_events WHERE skill_id=skills.id) AS lifecycle_revision,"
+                    "(SELECT COALESCE(json_extract(v.evaluation_evidence,'$.description'),'') FROM skill_versions v "
+                    "WHERE v.skill_id=skills.id AND v.version=COALESCE(skills.active_version,(SELECT MAX(active.version) "
+                    "FROM skill_versions active WHERE active.skill_id=skills.id))) AS description,"
+                    "(SELECT COALESCE(json_extract(v.evaluation_evidence,'$.category'),'') FROM skill_versions v "
+                    "WHERE v.skill_id=skills.id AND v.version=COALESCE(skills.active_version,(SELECT MAX(active.version) "
+                    "FROM skill_versions active WHERE active.skill_id=skills.id))) AS category "
+                    "FROM skills JOIN skill_versions ON skills.id=skill_versions.skill_id "
+                    "GROUP BY skills.id ORDER BY skills.updated_at DESC,skills.id LIMIT 100"
                 )
             ]
         for row in rows:
             row["pinned"] = bool(row["pinned"])
+            row["disabled"] = bool(row["disabled"])
         return rows
 
     def catalog(
@@ -2457,6 +2480,7 @@ class SkillStore:
                 "ON skills.id=skill_versions.skill_id AND skill_versions.version="
                 "COALESCE(skills.active_version,(SELECT MAX(v.version) FROM skill_versions v "
                 "WHERE v.skill_id=skills.id)) WHERE skills.lifecycle_state!='deprecated' "
+                "AND NOT EXISTS(SELECT 1 FROM disabled_procedure_names d WHERE d.name=skills.name) "
                 "ORDER BY skills.name COLLATE NOCASE,skills.id LIMIT 100"
             ).fetchall()
         procedures: list[dict[str, Any]] = []
@@ -2598,6 +2622,36 @@ class SkillStore:
             else:
                 connection.execute("DELETE FROM skill_pins WHERE skill_id=?", (identity,))
         return self.get(identity)
+
+    def set_disabled(self, identity: str, decision: SkillDisabledDecision) -> dict[str, Any]:
+        """Disable or enable every procedure with this exact declared name in this profile."""
+        with self.runs.connection() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            row = connection.execute("SELECT name FROM skills WHERE id=?", (identity,)).fetchone()
+            if row is None:
+                raise KeyError(identity)
+            if decision.disabled:
+                connection.execute(
+                    "INSERT INTO disabled_procedure_names(name,updated_at) VALUES(?,?) "
+                    "ON CONFLICT(name) DO UPDATE SET updated_at=excluded.updated_at",
+                    (row["name"], utc_now()),
+                )
+            else:
+                connection.execute(
+                    "DELETE FROM disabled_procedure_names WHERE name=?", (row["name"],)
+                )
+        return self.get(identity)
+
+    def is_disabled(self, identity: str) -> bool:
+        with self.runs.connection() as connection:
+            row = connection.execute(
+                "SELECT EXISTS(SELECT 1 FROM skills s JOIN disabled_procedure_names d "
+                "ON d.name=s.name WHERE s.id=?)",
+                (identity,),
+            ).fetchone()
+        if row is None:
+            raise KeyError(identity)
+        return bool(row[0])
 
     def version(self, identity: str, version: int) -> dict[str, Any]:
         if not 1 <= version <= 128:

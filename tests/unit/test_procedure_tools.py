@@ -50,13 +50,17 @@ def test_procedure_catalog_contract_declares_bounded_read() -> None:
 
 def test_procedure_view_contract_lists_selected_linked_files_without_content() -> None:
     contract = PROCEDURE_VIEW_CONTRACT
-    assert contract["version"] == "3"
+    assert contract["version"] == "4"
     response = contract["output_schema"]["oneOf"][0]
     assert "linked_files" in response["required"]
     linked_files = response["properties"]["linked_files"]
     assert linked_files["maxItems"] == 32
     assert linked_files["items"]["required"] == ["path", "media_type", "sha256"]
     assert "content_base64" not in linked_files["items"]["properties"]
+    assert any(
+        response["properties"].get("status", {}).get("const") == "disabled"
+        for response in contract["output_schema"]["oneOf"]
+    )
 
 
 def test_procedure_catalog_keeps_external_pagination_independent_and_bounded() -> None:
@@ -499,6 +503,11 @@ def test_selected_procedure_reads_enforce_final_serialized_output_limit() -> Non
     assert PROCEDURE_VIEW_CONTRACT["limits"]["result_bytes"] == PROCEDURE_READ_RESULT_BYTES
     assert PROCEDURE_RESOURCE_READ_CONTRACT["limits"]["result_bytes"] == (
         PROCEDURE_READ_RESULT_BYTES
+    )
+    assert PROCEDURE_RESOURCE_READ_CONTRACT["version"] == "2"
+    assert any(
+        response["properties"].get("status", {}).get("const") == "disabled"
+        for response in PROCEDURE_RESOURCE_READ_CONTRACT["output_schema"]["oneOf"]
     )
     oversized = {
         "content": "é" * PROCEDURE_READ_RESULT_BYTES,
