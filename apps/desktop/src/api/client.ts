@@ -64,6 +64,7 @@ export type PluginInstallResult = components['schemas']['PluginInstallResult'];
 export type PluginRemovalResult = components['schemas']['PluginRemovalResult'];
 export type PluginDataListing = components['schemas']['PluginDataListing'];
 export type ProcedureSearchRoot = components['schemas']['ProcedureSearchRoot'];
+export type TrustedProjectSkillRoot = components['schemas']['TrustedProjectSkillRoot'];
 export type PluginDataRemovalResult = components['schemas']['PluginDataRemovalResult'];
 export type SpecialistProfile = components['schemas']['SpecialistProfileResponse'];
 export type SpecialistProcedure = components['schemas']['SpecialistProcedureChoice'];
@@ -295,6 +296,10 @@ export class EngineClient {
   discoverAgentPlugins(root:string):Promise<PluginDiscovery>{return this.#request('/extensions/packages/discover',{method:'POST',body:JSON.stringify({root})});}
   listExternalSkillRoots():Promise<ProcedureSearchRoot[]>{return this.#request('/extensions/skill-roots');}
   addExternalSkillRoot(root_path:string):Promise<ProcedureSearchRoot>{return this.#request('/extensions/skill-roots',{method:'POST',body:JSON.stringify({root_path})});}
+  listTrustedProjectSkillRoots():Promise<TrustedProjectSkillRoot[]>{return this.#request('/extensions/trusted-project-skill-roots');}
+  trustProjectSkillRoot(workspace_root:string):Promise<TrustedProjectSkillRoot>{return this.#request('/extensions/trusted-project-skill-roots',{method:'POST',body:JSON.stringify({workspace_root})});}
+  removeTrustedProjectSkillRoot(root_id:string):Promise<void>{return this.#request(`/extensions/trusted-project-skill-roots/${encodeURIComponent(root_id)}`,{method:'DELETE'});}
+  scanTrustedProjectSkillRoot(root_id:string):Promise<PluginDiscovery>{return this.#request(`/extensions/trusted-project-skill-roots/${encodeURIComponent(root_id)}/scan`,{method:'POST'});}
   scanExternalSkillRoot(rootId:string):Promise<PluginDiscovery>{return this.#request(`/extensions/skill-roots/${encodeURIComponent(rootId)}/scan`,{method:'POST'});}
   removeExternalSkillRoot(rootId:string):Promise<void>{return this.#request(`/extensions/skill-roots/${encodeURIComponent(rootId)}`,{method:'DELETE'});}
   getSkillCreateDirectory():Promise<ProcedureSearchRoot|null>{return this.#request('/extensions/skill-create-directory');}

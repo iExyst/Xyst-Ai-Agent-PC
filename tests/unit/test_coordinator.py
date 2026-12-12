@@ -1652,7 +1652,7 @@ async def test_model_views_owner_scanned_skill_as_untrusted_without_selecting_it
             if result.get("status") == "candidate_view":
                 assert result["file_path"] == "references/guide.md"
                 assert result["content"] == "Updated linked reference text."
-                assert result["trust"] == "untrusted_external_skill"
+                assert result["trust"] == "untrusted_filesystem_skill"
                 disabled = SkillStore(store).create(
                     SkillDraft(
                         name="summarize",
@@ -1708,6 +1708,160 @@ async def test_model_views_owner_scanned_skill_as_untrusted_without_selecting_it
         "procedure.candidate_view",
         "procedure.candidate_view",
     ]
+
+
+async def test_trusted_project_skill_view_is_scoped_to_its_workspace(workspace_tmp_path):
+    store = RunStore(workspace_tmp_path / "trusted-project-candidate.sqlite3")
+    project = workspace_tmp_path / "trusted-project"
+    source_root = project / ".agents" / "skills"
+    skill_dir = source_root / "team" / "summarize"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text(
+        "---\nname: summarize\ndescription: Summarize project sources.\n---\n"
+        "UNTRUSTED project procedure instructions.\n",
+        encoding="utf-8",
+    )
+    roots = ProcedureSearchRootStore(store)
+    trusted = roots.trust_project_root(str(project))
+    discovered = roots.project_skill_sources(trusted.id)
+    assert discovered is not None
+    _, sources = discovered
+    assert len(sources) == 1
+    source_path = sources[0][1]
+    discovery = discover_agent_plugins(source_path)
+    roots.save_project_scan(
+        trusted.id,
+        trusted.workspace_root,
+        sources[0][0],
+        source_path,
+        _procedure_search_catalog_snapshot(source_path, discovery),
+        _procedure_search_source_fingerprints(source_path, discovery),
+    )
+    project_run = store.create_run(
+        objective="Review trusted project skill",
+        acceptance_criteria=[],
+        workspace=str(project),
+        mode="observe",
+        model="fixture",
+    )["id"]
+    other_workspace = workspace_tmp_path / "other-workspace"
+    other_workspace.mkdir()
+    other_run = store.create_run(
+        objective="Do not expose another project's skill",
+        acceptance_criteria=[],
+        workspace=str(other_workspace),
+        mode="observe",
+        model="fixture",
+    )["id"]
+
+    def tool_call(call_id, name, arguments):
+        return {
+            "choices": [
+                {
+                    "message": {
+                        "role": "assistant",
+                        "tool_calls": [
+                            {
+                                "id": call_id,
+                                "type": "function",
+                                "function": {"name": name, "arguments": json.dumps(arguments)},
+                            }
+                        ],
+                    }
+                }
+            ]
+        }
+
+    class Provider(LMStudioProvider):
+        def __init__(self, *, expect_project_skill: bool, expect_stale_source: bool = False):
+            super().__init__()
+            self.expect_project_skill = expect_project_skill
+            self.expect_stale_source = expect_stale_source
+            self.candidate_id: str | None = None
+
+        async def diagnose_tools(self, model, *, request=None):
+            return True
+
+        async def chat(self, *, model, messages, tools=None):
+            if messages[-1]["role"] == "user":
+                assert any(item["function"]["name"] == "procedure_catalog" for item in tools)
+                return tool_call("project-catalog", "procedure_catalog", {"limit": 10})
+            result = json.loads(messages[-1]["content"])
+            if "external_procedures" in result:
+                candidates = result["external_procedures"]
+                if not self.expect_project_skill:
+                    assert not candidates
+                    assert not any(
+                        root["root_kind"] == "trusted_project" for root in result["external_roots"]
+                    )
+                    return {
+                        "choices": [
+                            {"message": {"role": "assistant", "content": "No project skill."}}
+                        ]
+                    }
+                candidate = next(
+                    item for item in candidates if item["root_kind"] == "trusted_project"
+                )
+                assert candidate["resolution"] == "unique"
+                assert "workspace_root" not in json.dumps(result)
+                self.candidate_id = candidate["id"]
+                return tool_call(
+                    "project-view",
+                    "procedure_candidate_view",
+                    {"candidate_id": candidate["id"], "file_path": None, "file_sha256": None},
+                )
+            if self.expect_stale_source:
+                assert result["status"] == "source_changed"
+                assert "content" not in result
+                assert self.candidate_id is not None
+                return {
+                    "choices": [
+                        {
+                            "message": {
+                                "role": "assistant",
+                                "content": "Source changed; no content read.",
+                            }
+                        }
+                    ]
+                }
+            assert result["status"] == "candidate_view"
+            assert result["trust"] == "untrusted_filesystem_skill"
+            assert result["availability"] == "import_required_before_review"
+            assert result["authority"] == "view_does_not_select_or_grant_permissions"
+            assert "name: summarize" in result["content"]
+            assert "UNTRUSTED project procedure instructions" in result["content"]
+            assert self.candidate_id == result["candidate_id"]
+            assert str(project) not in json.dumps(result)
+            return {
+                "choices": [{"message": {"role": "assistant", "content": "Reviewed as untrusted."}}]
+            }
+
+    for run_id, expect_project_skill in ((project_run, True), (other_run, False)):
+        provider = Provider(expect_project_skill=expect_project_skill)
+        try:
+            await Coordinator(store, provider).execute(run_id)
+        finally:
+            await provider.close()
+        assert store.get_run(run_id)["state"] == RunState.VERIFYING.value
+
+    (skill_dir / "SKILL.md").write_text(
+        "---\nname: summarize\ndescription: Changed after scan.\n---\n"
+        "Updated untrusted project instructions.\n",
+        encoding="utf-8",
+    )
+    stale_run = store.create_run(
+        objective="Reject a project skill changed after owner scan",
+        acceptance_criteria=[],
+        workspace=str(project),
+        mode="observe",
+        model="fixture",
+    )["id"]
+    provider = Provider(expect_project_skill=True, expect_stale_source=True)
+    try:
+        await Coordinator(store, provider).execute(stale_run)
+    finally:
+        await provider.close()
+    assert store.get_run(stale_run)["state"] == RunState.VERIFYING.value
 
 
 async def test_recovery_blocks_unconfirmed_tool_request(workspace_tmp_path):

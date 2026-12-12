@@ -1780,6 +1780,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/extensions/trusted-project-skill-roots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Trusted Project Skill Roots */
+        get: operations["list_trusted_project_skill_roots_extensions_trusted_project_skill_roots_get"];
+        put?: never;
+        /** Trust Project Skill Root */
+        post: operations["trust_project_skill_root_extensions_trusted_project_skill_roots_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/extensions/trusted-project-skill-roots/{root_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove Trusted Project Skill Root */
+        delete: operations["remove_trusted_project_skill_root_extensions_trusted_project_skill_roots__root_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/extensions/trusted-project-skill-roots/{root_id}/scan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Scan Trusted Project Skill Root */
+        post: operations["scan_trusted_project_skill_root_extensions_trusted_project_skill_roots__root_id__scan_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -7020,9 +7072,11 @@ export interface components {
              * @default external
              * @enum {string}
              */
-            root_kind: "external" | "creation_directory";
+            root_kind: "external" | "creation_directory" | "trusted_project";
             /** Root Path */
             root_path: string;
+            /** Workspace Root */
+            workspace_root?: string | null;
         };
         /** ProcedureSearchRootRequest */
         ProcedureSearchRootRequest: {
@@ -8468,6 +8522,20 @@ export interface components {
             case_description: string;
             /** Run Id */
             run_id: string;
+        };
+        /** TrustedProjectSkillRoot */
+        TrustedProjectSkillRoot: {
+            /** Created At */
+            created_at: string;
+            /** Id */
+            id: string;
+            /** Workspace Root */
+            workspace_root: string;
+        };
+        /** TrustedProjectSkillRootRequest */
+        TrustedProjectSkillRootRequest: {
+            /** Workspace Root */
+            workspace_root: string;
         };
         /** UnloadRequest */
         UnloadRequest: {
@@ -12578,6 +12646,119 @@ export interface operations {
         };
     };
     scan_external_skill_root_extensions_skill_roots__root_id__scan_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                root_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PluginDiscovery"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_trusted_project_skill_roots_extensions_trusted_project_skill_roots_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrustedProjectSkillRoot"][];
+                };
+            };
+        };
+    };
+    trust_project_skill_root_extensions_trusted_project_skill_roots_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrustedProjectSkillRootRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrustedProjectSkillRoot"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_trusted_project_skill_root_extensions_trusted_project_skill_roots__root_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                root_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    scan_trusted_project_skill_root_extensions_trusted_project_skill_roots__root_id__scan_post: {
         parameters: {
             query?: never;
             header?: never;

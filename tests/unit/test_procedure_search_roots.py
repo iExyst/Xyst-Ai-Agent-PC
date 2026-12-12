@@ -24,10 +24,151 @@ from xaa.storage.procedure_search_roots import (
     ProcedureSearchRootConflict,
     ProcedureSearchRootScan,
     ProcedureSearchRootStore,
+    TrustedProjectSkillRoot,
 )
 from xaa.storage.runs import DATABASE_SCHEMA_VERSION, RunStore
 
 TOKEN = "a-test-token-that-is-long-enough-to-pass-validation"
+
+
+def test_trusted_project_candidates_outrank_profile_but_not_project_procedures():
+    catalog = {
+        "packages": [
+            {
+                "name": "package",
+                "package_path": ".",
+                "source_format": "hermes_skill",
+                "skills": [
+                    {
+                        "name": "shared",
+                        "path": "SKILL.md",
+                        "description": "Shared procedure",
+                        "category": "",
+                        "allowed_tools": [],
+                        "declared_requirements": {},
+                    }
+                ],
+            }
+        ],
+        "diagnostics": [],
+    }
+    scans = [
+        ProcedureSearchRootScan(
+            root_id="project-root",
+            root_path="C:/project/.agents/skills",
+            scanned_at="2026-12-12T00:00:00Z",
+            catalog=catalog,
+            catalog_sha256="a" * 64,
+            root_kind="trusted_project",
+            workspace_root="C:/project",
+        ),
+        ProcedureSearchRootScan(
+            root_id="external-root",
+            root_path="C:/profiles/procedures",
+            scanned_at="2026-12-12T00:00:00Z",
+            catalog=catalog,
+            catalog_sha256="b" * 64,
+        ),
+    ]
+
+    profile_shadow = external_procedure_catalog_page(
+        scans,
+        limit=10,
+        offset=0,
+        category=None,
+        available_tools=set(),
+        toolsets=set(),
+        current_platform="windows",
+        higher_precedence_names={"shared"},
+    )
+    assert {
+        item["root_kind"]: item["resolution"] for item in profile_shadow["external_procedures"]
+    } == {"trusted_project": "unique", "external": "shadowed"}
+
+    project_shadow = external_procedure_catalog_page(
+        scans,
+        limit=10,
+        offset=0,
+        category=None,
+        available_tools=set(),
+        toolsets=set(),
+        current_platform="windows",
+        higher_precedence_names={"shared"},
+        project_precedence_names={"shared"},
+    )
+    assert all(item["resolution"] == "shadowed" for item in project_shadow["external_procedures"])
+
+
+def test_trusted_project_skill_scan_is_workspace_bound_and_removed_with_trust(workspace_tmp_path):
+    project = workspace_tmp_path / "trusted-project"
+    skill_root = project / ".agents" / "skills"
+    skill_root.mkdir(parents=True)
+    store = RunStore(workspace_tmp_path / "trusted-project.sqlite3")
+    roots = ProcedureSearchRootStore(store)
+
+    trusted = roots.trust_project_root(str(project))
+    assert isinstance(trusted, TrustedProjectSkillRoot)
+    assert trusted.workspace_root == os.path.normcase(str(project.resolve()))
+    assert roots.project_skill_sources(trusted.id) == (
+        trusted,
+        [(".agents/skills", os.path.normcase(str(skill_root.resolve())))],
+    )
+
+    scan = roots.save_project_scan(
+        trusted.id,
+        trusted.workspace_root,
+        ".agents/skills",
+        str(skill_root),
+        {"packages": []},
+        {},
+    )
+    assert scan.root_kind == "trusted_project"
+    assert scan.workspace_root == trusted.workspace_root
+    assert roots.list_scans() == []
+    assert [item.root_id for item in roots.list_scans(workspace_root=trusted.workspace_root)] == [
+        scan.root_id
+    ]
+    assert roots.get(scan.root_id).root_kind == "trusted_project"
+    assert roots.list() == []
+    assert roots.remove(scan.root_id) is False
+
+    other_project = workspace_tmp_path / "other-project"
+    other_project.mkdir()
+    assert roots.list_scans(workspace_root=str(other_project)) == []
+    assert roots.remove_trusted_project_root(trusted.id) is True
+    assert roots.list_scans(workspace_root=trusted.workspace_root) == []
+    assert roots.get(scan.root_id) is None
+
+
+def test_schema_seventy_nine_upgrade_adds_project_skill_trust_without_losing_external_roots(
+    workspace_tmp_path,
+):
+    database = workspace_tmp_path / "schema-79-project-skills.sqlite3"
+    before = RunStore(database)
+    external = workspace_tmp_path / "existing-external"
+    external.mkdir()
+    roots = ProcedureSearchRootStore(before)
+    saved_root = roots.add(str(external))
+    roots.save_scan(saved_root.id, {"packages": [], "diagnostics": []})
+    with before.connection() as connection:
+        connection.execute("DROP TABLE trusted_project_skill_scan_roots")
+        connection.execute("DROP TABLE trusted_project_skill_roots")
+        connection.execute("PRAGMA user_version=79")
+
+    after = RunStore(database)
+    upgraded_roots = ProcedureSearchRootStore(after)
+    with after.connection() as connection:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 80
+        assert connection.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert (
+            connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='trusted_project_skill_roots'"
+            ).fetchone()
+            is not None
+        )
+    assert upgraded_roots.list() == [saved_root]
+    assert len(upgraded_roots.list_scans()) == 1
 
 
 class FakeProvider(LMStudioProvider):
@@ -446,3 +587,77 @@ def test_external_search_root_api_authenticates_persists_and_forgets_without_del
     assert missing.status_code == 404
     assert ProcedureSearchRootStore(RunStore(database)).list_scans() == []
     assert root.is_dir()
+
+
+def test_trusted_project_skill_root_api_scans_only_explicit_project_sources(workspace_tmp_path):
+    database = workspace_tmp_path / "trusted-project-api.sqlite3"
+    project = workspace_tmp_path / "trusted-project"
+    skill = project / ".agents" / "skills" / "summarize"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text(
+        "---\nname: summarize\ndescription: Summarize selected material.\n---\n\n"
+        "UNTRUSTED project instructions.\n",
+        encoding="utf-8",
+    )
+    headers = {"Authorization": f"Bearer {TOKEN}"}
+    app = create_app(FakeProvider(), SecretStr(TOKEN), store=RunStore(database))
+    with TestClient(app) as client:
+        assert client.get("/extensions/trusted-project-skill-roots").status_code == 401
+        assert (
+            client.post(
+                "/extensions/trusted-project-skill-roots",
+                json={"workspace_root": str(project)},
+            ).status_code
+            == 401
+        )
+        saved = client.post(
+            "/extensions/trusted-project-skill-roots",
+            headers=headers,
+            json={"workspace_root": str(project)},
+        )
+        assert saved.status_code == 201
+        project_root = saved.json()
+        assert project_root["workspace_root"] == os.path.normcase(str(project.resolve()))
+        listed = client.get("/extensions/trusted-project-skill-roots", headers=headers)
+        assert listed.json() == [project_root]
+
+        scan = client.post(
+            f"/extensions/trusted-project-skill-roots/{project_root['id']}/scan",
+            headers=headers,
+        )
+        assert scan.status_code == 200
+        assert scan.json()["packages"][0]["skills"][0]["name"] == "summarize"
+        assert "UNTRUSTED project instructions" not in json.dumps(scan.json())
+        assert client.get("/extensions/skill-roots", headers=headers).json() == []
+
+        roots = ProcedureSearchRootStore(RunStore(database))
+        assert roots.list_scans() == []
+        scoped = roots.list_scans(workspace_root=str(project))
+        assert len(scoped) == 1
+        assert scoped[0].root_kind == "trusted_project"
+        assert scoped[0].workspace_root == project_root["workspace_root"]
+        assert str(project) not in json.dumps(scoped[0].catalog)
+        assert (
+            client.post(
+                f"/extensions/skill-roots/{scoped[0].root_id}/scan", headers=headers
+            ).status_code
+            == 404
+        )
+        assert (
+            client.delete(
+                f"/extensions/skill-roots/{scoped[0].root_id}", headers=headers
+            ).status_code
+            == 404
+        )
+
+        assert (
+            client.delete(
+                f"/extensions/trusted-project-skill-roots/{project_root['id']}"
+            ).status_code
+            == 401
+        )
+        removed = client.delete(
+            f"/extensions/trusted-project-skill-roots/{project_root['id']}", headers=headers
+        )
+        assert removed.status_code == 204
+        assert roots.list_scans(workspace_root=str(project)) == []

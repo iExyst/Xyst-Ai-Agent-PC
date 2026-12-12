@@ -2561,12 +2561,15 @@ class SkillStore:
         available_tools: set[str],
         toolsets: set[str],
         current_platform: str | None,
+        project_only: bool = False,
     ) -> set[str]:
         """Names owned by visible active profile/project procedures above filesystem roots."""
         try:
             normalized_workspace = normalize_procedure_scope_path(workspace)
         except ValueError:
             normalized_workspace = None
+        if project_only and normalized_workspace is None:
+            return set()
         sql = (
             "SELECT skills.name,skill_versions.evaluation_evidence FROM skills "
             "JOIN skill_versions ON skills.id=skill_versions.skill_id "
@@ -2576,6 +2579,9 @@ class SkillStore:
         parameters: tuple[str, ...] = ()
         if normalized_workspace is None:
             sql += " AND skills.scope_path IS NULL"
+        elif project_only:
+            sql += " AND skills.scope_path=?"
+            parameters = (normalized_workspace,)
         else:
             sql += " AND (skills.scope_path IS NULL OR skills.scope_path=?)"
             parameters = (normalized_workspace,)

@@ -24,7 +24,7 @@ from xaa.runtime.states import ALLOWED_TRANSITIONS, RunState
 from xaa.storage.artifact_names import safe_upload_filename
 from xaa.storage.conversation_index import install_cli_session_index, install_index
 
-DATABASE_SCHEMA_VERSION = 79
+DATABASE_SCHEMA_VERSION = 80
 
 _SKILL_SCOPE_MIGRATION_TABLES = (
     "skills",
@@ -273,8 +273,8 @@ SAFE_READ_TOOL_VERSIONS: dict[str, str] = {
     "workspace.search": "1",
     "procedure.read_resource": "2",
     "procedure.view": "4",
-    "procedure.catalog": "5",
-    "procedure.candidate_view": "2",
+    "procedure.catalog": "6",
+    "procedure.candidate_view": "3",
     "git.status": "2",
     "git.diff": "2",
     "git.staged_diff": "2",
@@ -283,8 +283,8 @@ SAFE_READ_TOOL_VERSIONS: dict[str, str] = {
     "mcp.call": "2",
 }
 LEGACY_SAFE_READ_TOOL_VERSIONS: dict[str, frozenset[str]] = {
-    "procedure.candidate_view": frozenset({"1"}),
-    "procedure.catalog": frozenset({"1", "2", "3", "4"}),
+    "procedure.candidate_view": frozenset({"1", "2"}),
+    "procedure.catalog": frozenset({"1", "2", "3", "4", "5"}),
     "procedure.read_resource": frozenset({"1"}),
     "procedure.view": frozenset({"1", "2", "3"}),
 }
@@ -1819,6 +1819,18 @@ class RunStore:
                             "ALTER TABLE procedure_search_root_scans ADD COLUMN "
                             "source_fingerprints_json TEXT NOT NULL DEFAULT '{}'"
                         )
+                if previous_schema_version < 80:
+                    connection.execute(
+                        "CREATE TABLE IF NOT EXISTS trusted_project_skill_roots ("
+                        "id TEXT PRIMARY KEY,workspace_root TEXT NOT NULL UNIQUE,created_at TEXT NOT NULL)"
+                    )
+                    connection.execute(
+                        "CREATE TABLE IF NOT EXISTS trusted_project_skill_scan_roots ("
+                        "root_id TEXT PRIMARY KEY REFERENCES procedure_search_roots(id) ON DELETE CASCADE,"
+                        "project_id TEXT NOT NULL REFERENCES trusted_project_skill_roots(id) ON DELETE CASCADE,"
+                        "source_subpath TEXT NOT NULL CHECK(source_subpath IN "
+                        "('.hermes/skills','.agents/skills')),UNIQUE(project_id,source_subpath))"
+                    )
             connection.execute(f"PRAGMA user_version={DATABASE_SCHEMA_VERSION}")
 
     @contextmanager

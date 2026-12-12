@@ -8477,7 +8477,8 @@
             "default": "external",
             "enum": [
               "external",
-              "creation_directory"
+              "creation_directory",
+              "trusted_project"
             ],
             "title": "Root Kind",
             "type": "string"
@@ -8485,6 +8486,17 @@
           "root_path": {
             "title": "Root Path",
             "type": "string"
+          },
+          "workspace_root": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace Root"
           }
         },
         "required": [
@@ -13011,6 +13023,46 @@
           "case_description"
         ],
         "title": "TrialReview",
+        "type": "object"
+      },
+      "TrustedProjectSkillRoot": {
+        "additionalProperties": false,
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "workspace_root": {
+            "title": "Workspace Root",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "workspace_root",
+          "created_at"
+        ],
+        "title": "TrustedProjectSkillRoot",
+        "type": "object"
+      },
+      "TrustedProjectSkillRootRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "workspace_root": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Workspace Root",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspace_root"
+        ],
+        "title": "TrustedProjectSkillRootRequest",
         "type": "object"
       },
       "UnloadRequest": {
@@ -19507,6 +19559,155 @@
           }
         ],
         "summary": "Scan External Skill Root"
+      }
+    },
+    "/extensions/trusted-project-skill-roots": {
+      "get": {
+        "operationId": "list_trusted_project_skill_roots_extensions_trusted_project_skill_roots_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TrustedProjectSkillRoot"
+                  },
+                  "title": "Response List Trusted Project Skill Roots Extensions Trusted Project Skill Roots Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Trusted Project Skill Roots"
+      },
+      "post": {
+        "operationId": "trust_project_skill_root_extensions_trusted_project_skill_roots_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrustedProjectSkillRootRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrustedProjectSkillRoot"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Trust Project Skill Root"
+      }
+    },
+    "/extensions/trusted-project-skill-roots/{root_id}": {
+      "delete": {
+        "operationId": "remove_trusted_project_skill_root_extensions_trusted_project_skill_roots__root_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "root_id",
+            "required": true,
+            "schema": {
+              "title": "Root Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Remove Trusted Project Skill Root"
+      }
+    },
+    "/extensions/trusted-project-skill-roots/{root_id}/scan": {
+      "post": {
+        "operationId": "scan_trusted_project_skill_root_extensions_trusted_project_skill_roots__root_id__scan_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "root_id",
+            "required": true,
+            "schema": {
+              "title": "Root Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginDiscovery"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Scan Trusted Project Skill Root"
       }
     },
     "/health": {

@@ -46,7 +46,7 @@ from xaa.storage.skills import (
 def test_procedure_catalog_contract_declares_bounded_read() -> None:
     contract = PROCEDURE_CATALOG_CONTRACT
     assert contract["name"] == "procedure.catalog"
-    assert contract["version"] == "5"
+    assert contract["version"] == "6"
     assert contract["permissions"] == ["procedure.catalog.read"]
     assert contract["effect"] == "read"
     assert contract["input_schema"] == ProcedureCatalogArguments.model_json_schema()
@@ -62,12 +62,12 @@ def test_external_candidate_view_is_read_only_and_requires_exact_catalog_identit
     contract = PROCEDURE_CANDIDATE_VIEW_CONTRACT
     assert contract["permissions"] == ["procedure.catalog.read"]
     assert contract["effect"] == "read"
-    assert contract["version"] == "2"
+    assert contract["version"] == "3"
     assert contract["output_schema"]["oneOf"][0]["properties"]["availability"]["const"] == (
         "import_required_before_review"
     )
     assert contract["output_schema"]["oneOf"][0]["properties"]["trust"]["const"] == (
-        "untrusted_external_skill"
+        "untrusted_filesystem_skill"
     )
     assert contract["output_schema"]["oneOf"][0]["properties"]["authority"]["const"] == (
         "view_does_not_select_or_grant_permissions"
@@ -215,14 +215,14 @@ def test_procedure_view_contract_lists_selected_linked_files_without_content() -
 
 def test_procedure_catalog_keeps_external_pagination_independent_and_bounded() -> None:
     assert ProcedureCatalogArguments.model_validate({"offset": 99}).external_offset == 0
-    assert ProcedureCatalogArguments.model_validate({"external_offset": 1023}).offset == 0
+    assert ProcedureCatalogArguments.model_validate({"external_offset": 1215}).offset == 0
     with pytest.raises(ValueError):
         ProcedureCatalogArguments.model_validate({"offset": 100})
     assert (
-        ProcedureCatalogArguments.model_validate({"external_offset": 1087}).external_offset == 1087
+        ProcedureCatalogArguments.model_validate({"external_offset": 1215}).external_offset == 1215
     )
     with pytest.raises(ValueError):
-        ProcedureCatalogArguments.model_validate({"external_offset": 1088})
+        ProcedureCatalogArguments.model_validate({"external_offset": 1216})
 
     scan = ProcedureSearchRootScan(
         root_id="root-id",
@@ -449,7 +449,7 @@ def test_procedure_catalog_applies_source_precedence_and_reports_same_tier_colli
         PROCEDURE_CATALOG_CONTRACT["output_schema"]["oneOf"][0]["properties"]["external_roots"][
             "maxItems"
         ]
-        == 17
+        == 19
     )
 
 

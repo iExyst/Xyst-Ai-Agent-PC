@@ -157,10 +157,12 @@ from xaa.extensions.agent_plugins import (
     MAX_MANIFEST_BYTES,
     PluginDataListing,
     PluginDataRemovalResult,
+    PluginDiagnostic,
     PluginDiscovery,
     PluginInstallResult,
     PluginRemovalResult,
     PluginSkillSourceChanged,
+    PluginSummary,
     discover_agent_plugins,
     export_procedure_package,
     install_agent_plugin_archive,
@@ -263,6 +265,7 @@ from xaa.storage.procedure_search_roots import (
     ProcedureSearchRoot,
     ProcedureSearchRootConflict,
     ProcedureSearchRootStore,
+    TrustedProjectSkillRoot,
 )
 from xaa.storage.runs import InvalidTransition, LeaseLost, RunStore, utc_now
 from xaa.storage.schedules import (
@@ -1556,6 +1559,11 @@ class PluginDiscoveryRequest(BaseModel):
 class ProcedureSearchRootRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     root_path: str = Field(min_length=1, max_length=2048)
+
+
+class TrustedProjectSkillRootRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    workspace_root: str = Field(min_length=1, max_length=2048)
 
 
 class PluginInstallRequest(BaseModel):
@@ -2892,6 +2900,85 @@ def create_app(
     def list_external_skill_roots(_: None = Depends(authenticate)) -> list[ProcedureSearchRoot]:
         return procedure_search_roots.list()
 
+    @app.get(
+        "/extensions/trusted-project-skill-roots", response_model=list[TrustedProjectSkillRoot]
+    )
+    def list_trusted_project_skill_roots(
+        _: None = Depends(authenticate),
+    ) -> list[TrustedProjectSkillRoot]:
+        return procedure_search_roots.list_trusted_project_roots()
+
+    @app.post(
+        "/extensions/trusted-project-skill-roots",
+        status_code=201,
+        response_model=TrustedProjectSkillRoot,
+    )
+    def trust_project_skill_root(
+        payload: TrustedProjectSkillRootRequest, _: None = Depends(authenticate)
+    ) -> TrustedProjectSkillRoot:
+        try:
+            return procedure_search_roots.trust_project_root(payload.workspace_root)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.delete("/extensions/trusted-project-skill-roots/{root_id}", status_code=204)
+    def remove_trusted_project_skill_root(
+        root_id: str, _: None = Depends(authenticate)
+    ) -> Response:
+        if not procedure_search_roots.remove_trusted_project_root(root_id):
+            raise HTTPException(status_code=404, detail="Trusted project root not found.")
+        return Response(status_code=204)
+
+    @app.post(
+        "/extensions/trusted-project-skill-roots/{root_id}/scan",
+        response_model=PluginDiscovery,
+    )
+    def scan_trusted_project_skill_root(
+        root_id: str, _: None = Depends(authenticate)
+    ) -> PluginDiscovery:
+        try:
+            discovered = procedure_search_roots.project_skill_sources(root_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        if discovered is None:
+            raise HTTPException(status_code=404, detail="Trusted project root not found.")
+        project, sources = discovered
+        try:
+            procedure_search_roots.prune_missing_project_skill_sources(
+                project.id, {relative for relative, _ in sources}
+            )
+            discoveries: list[PluginDiscovery] = []
+            for relative, source_root in sources:
+                discovery = discover_agent_plugins(source_root)
+                snapshot = _procedure_search_catalog_snapshot(source_root, discovery)
+                fingerprints = _procedure_search_source_fingerprints(source_root, discovery)
+                procedure_search_roots.save_project_scan(
+                    project.id,
+                    project.workspace_root,
+                    relative,
+                    source_root,
+                    snapshot,
+                    fingerprints,
+                )
+                discoveries.append(discovery)
+        except KeyError as exc:
+            raise HTTPException(
+                status_code=404, detail="Trusted project root was removed."
+            ) from exc
+        except ProcedureSearchRootConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        packages: list[PluginSummary] = [
+            package for discovery in discoveries for package in discovery.packages
+        ]
+        diagnostics: list[PluginDiagnostic] = [
+            item for discovery in discoveries for item in discovery.diagnostics
+        ]
+        return PluginDiscovery(
+            root=project.workspace_root, packages=packages, diagnostics=diagnostics
+        )
+
     @app.get("/extensions/skill-create-directory", response_model=ProcedureSearchRoot | None)
     def get_skill_create_directory(_: None = Depends(authenticate)) -> ProcedureSearchRoot | None:
         return procedure_search_roots.get_creation_directory()
@@ -2936,7 +3023,7 @@ def create_app(
     @app.post("/extensions/skill-roots/{root_id}/scan", response_model=PluginDiscovery)
     def scan_external_skill_root(root_id: str, _: None = Depends(authenticate)) -> PluginDiscovery:
         saved_root = procedure_search_roots.get(root_id)
-        if saved_root is None:
+        if saved_root is None or saved_root.root_kind == "trusted_project":
             raise HTTPException(status_code=404, detail="External skill root not found.")
         try:
             canonical_root = ProcedureSearchRootStore.canonical_root(saved_root.root_path)

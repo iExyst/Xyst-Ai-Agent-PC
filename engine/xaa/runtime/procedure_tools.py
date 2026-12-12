@@ -23,7 +23,7 @@ from xaa.storage.skills import (
 PROCEDURE_CATALOG_RESULT_BYTES = 512 * 1024
 PROCEDURE_READ_RESULT_BYTES = 512 * 1024
 PROCEDURE_WRITE_RESULT_BYTES = MODEL_PROCEDURE_RESULT_BYTES
-MAX_EXTERNAL_CATALOG_ROOTS = 17  # 16 owner roots plus the configured creation directory.
+MAX_EXTERNAL_CATALOG_ROOTS = 19  # 16 owner, 2 trusted-project, and 1 creation directory.
 MAX_EXTERNAL_CATALOG_PACKAGES_PER_ROOT = 128
 MAX_EXTERNAL_CATALOG_SKILLS_PER_PACKAGE = 64
 MAX_EXTERNAL_CATALOG_SKILLS_PER_ROOT = 64
@@ -140,7 +140,7 @@ _EXTERNAL_PROCEDURE_ITEM = {
     "properties": {
         "id": {"type": "string", "maxLength": 64},
         "root_id": {"type": "string", "maxLength": 64},
-        "root_kind": {"enum": ["external", "creation_directory"]},
+        "root_kind": {"enum": ["external", "creation_directory", "trusted_project"]},
         "scanned_at": {"type": "string", "maxLength": 40},
         "package_name": {"type": "string", "maxLength": 64},
         "package_path": {"type": "string", "maxLength": 512},
@@ -311,6 +311,7 @@ def external_procedure_catalog_page(
     toolsets: set[str],
     current_platform: str | None,
     higher_precedence_names: AbstractSet[str] = frozenset(),
+    project_precedence_names: AbstractSet[str] = frozenset(),
     disabled_names: AbstractSet[str] = frozenset(),
 ) -> dict[str, Any]:
     """Expose last owner-scanned external procedure metadata without file paths."""
@@ -437,18 +438,35 @@ def external_procedure_catalog_page(
                             {"root_id": scan.root_id, "path": path[:512], "message": message[:240]}
                         )
     higher_names = {name.casefold() for name in higher_precedence_names}
+    project_names = {name.casefold() for name in project_precedence_names}
+    profile_names = higher_names - project_names
     alias_owners: dict[str, list[tuple[int, int]]] = {}
     for index, entry in enumerate(entries):
         for alias_index, alias in enumerate(entry["aliases"]):
             alias_owners.setdefault(alias["name"].casefold(), []).append((index, alias_index))
     ambiguous_diagnostics: set[tuple[str, str]] = set()
     for alias, owners in alias_owners.items():
-        if alias in higher_names:
+        if alias in project_names:
             for entry_index, alias_index in owners:
                 entries[entry_index]["aliases"][alias_index]["resolution"] = "shadowed"
             continue
-        candidates = [entries[index] for index, _ in owners]
-        tiers = [2 if item["root_kind"] == "creation_directory" else 3 for item in candidates]
+        eligible: list[tuple[int, int]] = []
+        for entry_index, alias_index in owners:
+            if alias in profile_names and entries[entry_index]["root_kind"] != "trusted_project":
+                entries[entry_index]["aliases"][alias_index]["resolution"] = "shadowed"
+            else:
+                eligible.append((entry_index, alias_index))
+        if not eligible:
+            continue
+        candidates = [entries[index] for index, _ in eligible]
+        tiers = [
+            1
+            if item["root_kind"] == "trusted_project"
+            else 2
+            if item["root_kind"] == "creation_directory"
+            else 3
+            for item in candidates
+        ]
         winning_tier = min(tiers)
         winning_positions = [i for i, tier in enumerate(tiers) if tier == winning_tier]
         identical_winner: int | None = None
@@ -476,7 +494,7 @@ def external_procedure_catalog_page(
         alias_resolution = (
             "unique" if len(winning_positions) == 1 or identical_winner is not None else "ambiguous"
         )
-        for position, (entry_index, alias_index) in enumerate(owners):
+        for position, (entry_index, alias_index) in enumerate(eligible):
             if tiers[position] > winning_tier:
                 resolution = "shadowed"
             elif identical_winner is not None:
@@ -530,7 +548,7 @@ def external_procedure_catalog_page(
 
 PROCEDURE_CATALOG_CONTRACT: dict[str, Any] = {
     "name": "procedure.catalog",
-    "version": "5",
+    "version": "6",
     "operation": "list_saved_and_owner_scanned_procedure_metadata",
     "permissions": ["procedure.catalog.read"],
     "effect": "read",
@@ -590,7 +608,9 @@ PROCEDURE_CATALOG_CONTRACT: dict[str, Any] = {
                             "required": ["root_id", "root_kind", "scanned_at", "catalog_sha256"],
                             "properties": {
                                 "root_id": {"type": "string", "maxLength": 64},
-                                "root_kind": {"enum": ["external", "creation_directory"]},
+                                "root_kind": {
+                                    "enum": ["external", "creation_directory", "trusted_project"]
+                                },
                                 "scanned_at": {"type": "string", "maxLength": 40},
                                 "catalog_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
                             },
@@ -632,8 +652,8 @@ PROCEDURE_CATALOG_CONTRACT: dict[str, Any] = {
 
 PROCEDURE_CANDIDATE_VIEW_CONTRACT: dict[str, Any] = {
     "name": "procedure.candidate_view",
-    "version": "2",
-    "operation": "read_owner_scanned_external_skill_as_untrusted_reference",
+    "version": "3",
+    "operation": "read_owner_scanned_filesystem_skill_as_untrusted_reference",
     "permissions": ["procedure.catalog.read"],
     "effect": "read",
     "input_schema": ProcedureCandidateViewArguments.model_json_schema(),
@@ -677,7 +697,7 @@ PROCEDURE_CANDIDATE_VIEW_CONTRACT: dict[str, Any] = {
                         },
                     },
                     "availability": {"const": "import_required_before_review"},
-                    "trust": {"const": "untrusted_external_skill"},
+                    "trust": {"const": "untrusted_filesystem_skill"},
                     "authority": {"const": "view_does_not_select_or_grant_permissions"},
                 },
                 "additionalProperties": False,
@@ -698,7 +718,7 @@ PROCEDURE_CANDIDATE_VIEW_CONTRACT: dict[str, Any] = {
                         ]
                     },
                     "error": {"type": "string", "maxLength": 200},
-                    "trust": {"const": "untrusted_external_skill"},
+                    "trust": {"const": "untrusted_filesystem_skill"},
                 },
                 "additionalProperties": False,
             },
@@ -706,7 +726,7 @@ PROCEDURE_CANDIDATE_VIEW_CONTRACT: dict[str, Any] = {
     },
     "timeout_seconds": 30,
     "cancellation": "Read-only bounded access to a saved owner-configured root; cancellation has no external effect.",
-    "retry": "No automatic retry; rediscover the owner-configured root if its candidate changed.",
+    "retry": "No automatic retry; rediscover the trusted project or owner-configured root if its candidate changed.",
     "limits": {
         "skill_bytes": 80 * 1024,
         "linked_files": 32,
@@ -1126,6 +1146,6 @@ def bounded_procedure_candidate_view_result(result: dict[str, Any]) -> dict[str,
         return result
     return {
         "status": "output_limit",
-        "error": "External candidate read exceeded the 512 KiB tool limit.",
-        "trust": "untrusted_external_skill",
+        "error": "Filesystem candidate read exceeded the 512 KiB tool limit.",
+        "trust": "untrusted_filesystem_skill",
     }

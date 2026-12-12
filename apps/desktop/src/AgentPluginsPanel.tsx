@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
 import { EngineRequestError } from './api/client.ts';
-import type { EngineClient, PluginDiscovery, ProcedureSearchRoot } from './api/client.ts';
+import type { EngineClient, PluginDiscovery, ProcedureSearchRoot, TrustedProjectSkillRoot } from './api/client.ts';
 
 function declaredRequirementsSummary(value: Record<string, unknown> | undefined): string {
   if (!value) return 'No supported dependency metadata found.';
@@ -114,12 +114,13 @@ export function AgentPluginsPanel({client,onImported}:{client:EngineClient;onImp
   const [dataRoot,setDataRoot]=useState('');
   const [dataPackages,setDataPackages]=useState<string[]>([]);
   const [externalRoots,setExternalRoots]=useState<ProcedureSearchRoot[]>([]);
+  const [trustedProjectRoots,setTrustedProjectRoots]=useState<TrustedProjectSkillRoot[]>([]);
   const [createDirectory,setCreateDirectory]=useState<ProcedureSearchRoot|null>(null);
   const [result,setResult]=useState<PluginDiscovery>();
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
   const [notice,setNotice]=useState('');
-  useEffect(()=>{void Promise.all([client.listExternalSkillRoots(),client.getSkillCreateDirectory()]).then(([roots,directory])=>{setExternalRoots(roots);setCreateDirectory(directory);}).catch(failure=>setError(failure instanceof Error?failure.message:String(failure)));},[client]);
+  useEffect(()=>{void Promise.all([client.listExternalSkillRoots(),client.getSkillCreateDirectory(),client.listTrustedProjectSkillRoots()]).then(([roots,directory,projects])=>{setExternalRoots(roots);setCreateDirectory(directory);setTrustedProjectRoots(projects);}).catch(failure=>setError(failure instanceof Error?failure.message:String(failure)));},[client]);
   async function discover() {
     setBusy(true);setError('');
     try {setResult(await client.discoverAgentPlugins(root.trim()));}
@@ -146,6 +147,35 @@ export function AgentPluginsPanel({client,onImported}:{client:EngineClient;onImp
         setExternalRoots(current=>Array.from(new Map([...current,item].map(saved=>[saved.id,saved])).values()));
       }
       setNotice(`${added.length} external root${added.length===1?' was':'s were'} saved. Roots are scanned only when you choose Discover; imported procedures remain inactive until reviewed and activated.`);
+    } catch (failure) {setError(failure instanceof Error?failure.message:String(failure));}
+    finally {setBusy(false);}
+  }
+  async function trustProjectRoot() {
+    setBusy(true);setError('');setNotice('');
+    try {
+      const selected=await open({directory:true,multiple:false,title:'Trust project skill roots'});
+      if(typeof selected!=='string')return;
+      const saved=await client.trustProjectSkillRoot(selected);
+      setTrustedProjectRoots(current=>Array.from(new Map([...current,saved].map(item=>[item.id,item])).values()));
+      setRoot(saved.workspace_root);
+      setManagedRoot('');
+      setResult(await client.scanTrustedProjectSkillRoot(saved.id));
+      setNotice('Trusted project skill directories were scanned as untrusted, import-only candidates. They were not activated or executed.');
+    } catch (failure) {setError(failure instanceof Error?failure.message:String(failure));}
+    finally {setBusy(false);}
+  }
+  async function discoverTrustedProjectRoot(project:TrustedProjectSkillRoot) {
+    setBusy(true);setError('');setNotice('');
+    try {setRoot(project.workspace_root);setManagedRoot('');setResult(await client.scanTrustedProjectSkillRoot(project.id));}
+    catch (failure) {setError(failure instanceof Error?failure.message:String(failure));}
+    finally {setBusy(false);}
+  }
+  async function forgetTrustedProjectRoot(project:TrustedProjectSkillRoot) {
+    setBusy(true);setError('');setNotice('');
+    try {
+      await client.removeTrustedProjectSkillRoot(project.id);
+      setTrustedProjectRoots(current=>current.filter(item=>item.id!==project.id));
+      setNotice(`Removed trusted skill discovery for ${project.workspace_root}. Imported procedure versions were kept.`);
     } catch (failure) {setError(failure instanceof Error?failure.message:String(failure));}
     finally {setBusy(false);}
   }
@@ -248,6 +278,7 @@ export function AgentPluginsPanel({client,onImported}:{client:EngineClient;onImp
     <h2>Agent plugin packages</h2>
     <p>Discovery does not run commands, connect servers, or register tools. Importing a skill reads its bounded text into an inactive candidate for review.</p>
     <section aria-label="Procedure creation directory"><h3>Procedure creation directory</h3><p>Hermes-compatible directory used as a procedure discovery source. X.A.A. stores authored procedure candidates in its library and does not write files here automatically.</p>{createDirectory?<p>Configured: <code>{createDirectory.root_path}</code> <button disabled={busy} onClick={()=>void discoverRoot(createDirectory.root_path,createDirectory.id)}>Discover this directory</button> <button disabled={busy} onClick={()=>void chooseCreateDirectory()}>Change directory</button> <button disabled={busy} onClick={()=>void clearCreateDirectory()}>Clear directory</button></p>:<button disabled={busy} onClick={()=>void chooseCreateDirectory()}>Choose creation directory</button>}</section>
+    <section aria-label="Trusted project skill roots"><h3>Trusted project skill roots</h3><p>Trust a project root to discover only its <code>.hermes/skills</code> and <code>.agents/skills</code> directories. Their contents stay untrusted and import-only; trust does not activate or execute a skill.</p><button disabled={busy} onClick={()=>void trustProjectRoot()}>Trust a project root</button>{trustedProjectRoots.length===0?<p>No project skill roots trusted.</p>:<ul>{trustedProjectRoots.map(item=><li key={item.id}><code>{item.workspace_root}</code> <button disabled={busy} onClick={()=>void discoverTrustedProjectRoot(item)}>Discover project skills</button> <button disabled={busy} onClick={()=>void forgetTrustedProjectRoot(item)}>Remove trust</button></li>)}</ul>}</section>
     <section aria-label="Saved external procedure roots"><h3>External procedure roots</h3><p>Saved roots are scanned only when selected. Discovery does not execute files; imported procedures remain candidates until reviewed and activated.</p><button disabled={busy} onClick={()=>void addExternalRoots()}>Add external roots</button>{externalRoots.length===0?<p>No external roots saved.</p>:<ul>{externalRoots.map(item=><li key={item.id}><code>{item.root_path}</code> <button disabled={busy} onClick={()=>void discoverRoot(item.root_path,item.id)}>Discover this root</button> <button disabled={busy} onClick={()=>void forgetExternalRoot(item)}>Forget root</button></li>)}</ul>}</section>
     <button disabled={busy} onClick={()=>void installArchive()}>{busy?'Installing…':'Install plugin ZIP'}</button>
     <button disabled={busy} onClick={()=>void discoverInstalled()}>Show installed packages</button>

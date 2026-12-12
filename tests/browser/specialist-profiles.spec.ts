@@ -25,6 +25,8 @@ test('configure persistent specialist model routes from discovered local models'
   const integrationModuleRequests: string[] = [];
   const externalRootPath = 'C:\\external-skills';
   let externalRoots = [{id:'external-root-1',root_path:externalRootPath,created_at:'2026-11-05T00:00:00Z',root_kind:'external'}];
+  const trustedProjectPath = 'C:\\trusted-project';
+  let trustedProjectRoots: {id:string;workspace_root:string;created_at:string}[] = [];
   const createDirectoryPath = 'C:\\procedure-create-dir';
   let creationDirectory: {id:string;root_path:string;created_at:string;root_kind:'creation_directory'} | null = null;
   const discoveredRoots: string[] = [];
@@ -51,6 +53,10 @@ test('configure persistent specialist model routes from discovered local models'
     if (path === '/providers/lm-studio/credential' || path === '/providers/brave-search/credential') return route.fulfill({json:{configured:false},headers});
     if (path === '/specialists/profiles' && request.method() === 'GET') return route.fulfill({json:profiles,headers});
     if (path === '/extensions/skill-roots' && request.method() === 'GET') return route.fulfill({json:externalRoots,headers});
+    if (path === '/extensions/trusted-project-skill-roots' && request.method() === 'GET') return route.fulfill({json:trustedProjectRoots,headers});
+    if (path === '/extensions/trusted-project-skill-roots' && request.method() === 'POST') {const saved={id:'trusted-project-1',workspace_root:(request.postDataJSON() as {workspace_root:string}).workspace_root,created_at:'2026-11-05T00:00:00Z'};trustedProjectRoots=[saved];return route.fulfill({status:201,json:saved,headers});}
+    if (path === '/extensions/trusted-project-skill-roots/trusted-project-1/scan' && request.method() === 'POST') return route.fulfill({json:{root:trustedProjectPath,packages:[{name:'project-package',version:null,description:'',path:`${trustedProjectPath}\\.agents\\skills\\project-package`,skills:[{name:'summarize',path:'SKILL.md',description:'Project procedure',category:null,allowed_tools:[],declared_requirements:{},requirement_readiness:{}}],servers:[]}],diagnostics:[]},headers});
+    if (path === '/extensions/trusted-project-skill-roots/trusted-project-1' && request.method() === 'DELETE') {trustedProjectRoots=[];return route.fulfill({status:204,headers});}
     if (path === '/extensions/skill-create-directory' && request.method() === 'GET') return route.fulfill({json:creationDirectory,headers});
     if (path === '/extensions/skill-create-directory' && request.method() === 'PUT') {creationDirectory={id:'creation-directory',root_path:(request.postDataJSON() as {root_path:string}).root_path,created_at:'2026-11-05T00:00:00Z',root_kind:'creation_directory'};return route.fulfill({json:creationDirectory,headers});}
     if (path === '/extensions/skill-create-directory' && request.method() === 'DELETE') {creationDirectory=null;return route.fulfill({status:204,headers});}
@@ -172,6 +178,19 @@ test('configure persistent specialist model routes from discovered local models'
   expect(discoveredRoots).toEqual([createDirectoryPath]);
   await plugins.getByRole('button',{name:'Clear directory'}).click();
   await expect(plugins.getByRole('button',{name:'Choose creation directory'})).toBeVisible();
+  await page.evaluate((path)=>{
+    (window as any).__TAURI_INTERNALS__={invoke:async(command:string)=>{
+      if(command==='plugin:dialog|open')return path;
+      throw new Error(`Unexpected native command: ${command}`);
+    }};
+  },trustedProjectPath);
+  await plugins.getByRole('button',{name:'Trust a project root'}).click();
+  await expect(plugins.getByText(`Scanned ${trustedProjectPath}. 1 package(s) found.`)).toBeVisible();
+  await expect(plugins.getByText('Project procedure')).toBeVisible();
+  expect(trustedProjectRoots).toHaveLength(1);
+  await plugins.getByRole('button',{name:'Remove trust'}).click();
+  await expect(plugins.getByText(trustedProjectPath,{exact:true})).toHaveCount(0);
+  expect(trustedProjectRoots).toHaveLength(0);
   await expect(plugins.getByText(externalRootPath)).toBeVisible();
   await plugins.getByRole('button',{name:'Discover this root'}).click();
   await expect(plugins.getByText(`Scanned ${externalRootPath}. 1 package(s) found.`)).toBeVisible();
@@ -179,7 +198,7 @@ test('configure persistent specialist model routes from discovered local models'
   expect(discoveredRoots).toEqual([createDirectoryPath,externalRootPath]);
   await plugins.getByRole('button',{name:'Import as candidate'}).click();
   await expect(plugins.getByRole('status')).toContainText('inactive candidate');
-  expect(nestedSkillImports).toEqual([{root:externalRootPath,package_name:'nested-package',skill_name:'summarize'}]);
+  expect(nestedSkillImports).toEqual([{root:externalRootPath,package_name:'nested-package',skill_name:'summarize',expected_source_path:'SKILL.md'}]);
   await plugins.getByRole('button',{name:'Forget root'}).click();
   await expect(plugins.getByText(externalRootPath,{exact:true})).toHaveCount(0);
   await expect(plugins.getByText(`Forgot ${externalRootPath}. Imported procedure versions were kept.`)).toBeVisible();
