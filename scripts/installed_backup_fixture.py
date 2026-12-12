@@ -213,7 +213,18 @@ def seed_schema_1(directory: Path, report_path: Path) -> None:
             "VALUES ('legacy-preference', 'preference', 'local-user', 'Keep answers concise', 'user', 1.0, ?, ?, 1)",
             (now, now),
         )
+        # The RunStore connection enforces foreign keys, and SQLite ignores a
+        # foreign_keys PRAGMA while a transaction is active. Commit the seeded
+        # preference before the schema downgrade so its explicit FK-off window
+        # takes effect; re-enable enforcement before adding the legacy rows.
+        connection.commit()
         downgrade_to_schema_1(connection)
+        connection.commit()
+        connection.execute("PRAGMA foreign_keys=ON")
+        if connection.execute("PRAGMA foreign_keys").fetchone()[0] != 1:
+            raise RuntimeError(
+                "Could not restore foreign-key enforcement for the schema-1 fixture."
+            )
         connection.execute(
             "INSERT INTO tool_calls VALUES (?,NULL,?,?,?,?,?,'completed',?,NULL,?,?)",
             (
