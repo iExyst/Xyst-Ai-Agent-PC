@@ -1611,6 +1611,25 @@ async def test_model_views_owner_scanned_skill_as_untrusted_without_selecting_it
                 assert result["file_path"] == "references/guide.md"
                 assert result["content"] == "Linked reference text."
                 assert result["trust"] == "untrusted_external_skill"
+                disabled = SkillStore(store).create(
+                    SkillDraft(
+                        name="summarize",
+                        content="Owner-disabled procedure fixture.",
+                        category="writing",
+                        required_tools=[],
+                        required_permissions=[],
+                    )
+                )
+                SkillStore(store).set_disabled(disabled["id"], SkillDisabledDecision(disabled=True))
+                return tool_call(
+                    "candidate-view-disabled",
+                    "procedure_candidate_view",
+                    {"candidate_id": result["candidate_id"]},
+                )
+            if result.get("status") == "disabled":
+                assert "content" not in result
+                assert "candidate" not in result["error"]
+                assert str(root) not in json.dumps(result)
                 return {
                     "choices": [
                         {
@@ -1637,6 +1656,7 @@ async def test_model_views_owner_scanned_skill_as_untrusted_without_selecting_it
         ).fetchall()
     assert [row["tool_name"] for row in calls] == [
         "procedure.catalog",
+        "procedure.candidate_view",
         "procedure.candidate_view",
         "procedure.candidate_view",
     ]
