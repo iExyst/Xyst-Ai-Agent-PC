@@ -749,20 +749,27 @@ def _stored_package_snapshot(
 
 def _infer_skill_version_origin(
     provenance: str, version: int
-) -> tuple[Literal["local-user", "model"], Literal[
-    "create",
-    "import",
-    "revise",
-    "model_draft",
-    "model_revision",
-    "model_resource_revision",
-    "model_resource_removal",
-]]:
+) -> tuple[
+    Literal["local-user", "model"],
+    Literal[
+        "create",
+        "import",
+        "revise",
+        "model_draft",
+        "model_revision",
+        "model_resource_revision",
+        "model_resource_removal",
+    ],
+]:
     if provenance == "model_draft":
         return "model", "model_draft"
     if provenance == "model_resource_removal":
         return "model", "model_resource_removal"
-    if provenance in {"model_resource_revision", "model_resource_batch_edit", "model_mixed_revision"}:
+    if provenance in {
+        "model_resource_revision",
+        "model_resource_batch_edit",
+        "model_mixed_revision",
+    }:
         return "model", "model_resource_revision"
     if provenance == "model_revision":
         return "model", "model_revision"
@@ -860,7 +867,9 @@ class SkillStore:
                 (identity, prior_version),
             ).fetchone()
             if saved_parent is not None and str(saved_parent["snapshot_sha256"]) != parent_sha256:
-                raise SkillConflict("The preceding procedure version failed its snapshot digest check.")
+                raise SkillConflict(
+                    "The preceding procedure version failed its snapshot digest check."
+                )
 
         source_value = version_evidence.get("source")
         source: dict[str, str] = {}
@@ -2635,8 +2644,13 @@ class SkillStore:
             if "source" in prior_evidence:
                 evidence["source"] = prior_evidence["source"]
             self._insert_version(
-                connection, identity, latest + 1, draft, evidence,
-                actor="local-user", operation="revise",
+                connection,
+                identity,
+                latest + 1,
+                draft,
+                evidence,
+                actor="local-user",
+                operation="revise",
             )
         return self.get(identity)
 
@@ -2885,7 +2899,8 @@ class SkillStore:
                 "p.parent_sha256,p.source_json,p.created_at AS provenance_created_at "
                 "FROM skill_versions v LEFT JOIN skill_version_provenance p "
                 "ON p.skill_id=v.skill_id AND p.version=v.version "
-                "WHERE v.skill_id=? AND v.version=?", (identity, version)
+                "WHERE v.skill_id=? AND v.version=?",
+                (identity, version),
             ).fetchone()
         if row is None:
             raise KeyError(identity)
@@ -2922,8 +2937,14 @@ class SkillStore:
         actor_value = cast(Literal["local-user", "model", "legacy"], value.pop("actor", "legacy"))
         operation_value = cast(
             Literal[
-                "create", "import", "revise", "model_draft", "model_revision",
-                "model_resource_revision", "model_resource_removal", "legacy",
+                "create",
+                "import",
+                "revise",
+                "model_draft",
+                "model_revision",
+                "model_resource_revision",
+                "model_resource_removal",
+                "legacy",
             ],
             value.pop("operation", "legacy"),
         )

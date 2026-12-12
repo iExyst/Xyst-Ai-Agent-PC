@@ -138,19 +138,31 @@ _SKILL_SCOPE_MIGRATION_DDL = {
         ),
     ),
     "skill_version_provenance": (
-        ("skill_id", "version", "package_name", "snapshot_sha256", "actor", "operation",
-         "parent_version", "parent_sha256", "source_json", "created_at"),
-        ("CREATE TABLE skill_version_provenance (skill_id TEXT NOT NULL,version INTEGER NOT NULL,"
-         "package_name TEXT NOT NULL,snapshot_sha256 TEXT NOT NULL CHECK(length(snapshot_sha256)=64),"
-         "actor TEXT NOT NULL CHECK(actor IN ('local-user','model','legacy')),"
-         "operation TEXT NOT NULL CHECK(operation IN ('create','import','revise','model_draft',"
-         "'model_revision','model_resource_revision','model_resource_removal','legacy')),"
-         "parent_version INTEGER,parent_sha256 TEXT,source_json TEXT NOT NULL,created_at TEXT NOT NULL,"
-         "PRIMARY KEY(skill_id,version),FOREIGN KEY(skill_id,version) "
-         "REFERENCES skill_versions(skill_id,version) ON DELETE CASCADE,"
-         "CHECK((parent_version IS NULL AND parent_sha256 IS NULL) OR "
-         "(parent_version IS NOT NULL AND parent_sha256 IS NOT NULL AND length(parent_sha256)=64)),"
-         "CHECK(length(source_json)<=32768))"),
+        (
+            "skill_id",
+            "version",
+            "package_name",
+            "snapshot_sha256",
+            "actor",
+            "operation",
+            "parent_version",
+            "parent_sha256",
+            "source_json",
+            "created_at",
+        ),
+        (
+            "CREATE TABLE skill_version_provenance (skill_id TEXT NOT NULL,version INTEGER NOT NULL,"
+            "package_name TEXT NOT NULL,snapshot_sha256 TEXT NOT NULL CHECK(length(snapshot_sha256)=64),"
+            "actor TEXT NOT NULL CHECK(actor IN ('local-user','model','legacy')),"
+            "operation TEXT NOT NULL CHECK(operation IN ('create','import','revise','model_draft',"
+            "'model_revision','model_resource_revision','model_resource_removal','legacy')),"
+            "parent_version INTEGER,parent_sha256 TEXT,source_json TEXT NOT NULL,created_at TEXT NOT NULL,"
+            "PRIMARY KEY(skill_id,version),FOREIGN KEY(skill_id,version) "
+            "REFERENCES skill_versions(skill_id,version) ON DELETE CASCADE,"
+            "CHECK((parent_version IS NULL AND parent_sha256 IS NULL) OR "
+            "(parent_version IS NOT NULL AND parent_sha256 IS NOT NULL AND length(parent_sha256)=64)),"
+            "CHECK(length(source_json)<=32768))"
+        ),
     ),
     "skill_python_dependency_environments": (
         (
@@ -1915,22 +1927,28 @@ class RunStore:
                                     "AND relative_path=?",
                                     (digest, skill_id, version, str(asset["relative_path"])),
                                 )
-                            asset_manifest.append({
-                                "path": str(asset["relative_path"]),
-                                "media_type": str(asset["media_type"]),
-                                "sha256": digest,
-                            })
+                            asset_manifest.append(
+                                {
+                                    "path": str(asset["relative_path"]),
+                                    "media_type": str(asset["media_type"]),
+                                    "sha256": digest,
+                                }
+                            )
                         manifest = package_snapshot_manifest(
                             name=str(version_row["name"]),
                             content=str(version_row["content"]),
                             required_tools=json.loads(str(version_row["required_tools"])),
-                            required_permissions=json.loads(str(version_row["required_permissions"])),
+                            required_permissions=json.loads(
+                                str(version_row["required_permissions"])
+                            ),
                             description=str(evidence.get("description") or ""),
                             category=str(evidence.get("category") or ""),
                             assets=asset_manifest,
                         )
                         digest = package_snapshot_digest(manifest)
-                        parent_version = version - 1 if (skill_id, version - 1) in prior_digests else None
+                        parent_version = (
+                            version - 1 if (skill_id, version - 1) in prior_digests else None
+                        )
                         parent_digest = prior_digests.get((skill_id, version - 1))
                         source_value = evidence.get("source")
                         source: dict[str, str] = {}
@@ -1938,15 +1956,27 @@ class RunStore:
                             for key, value in cast(dict[Any, Any], source_value).items():
                                 if isinstance(value, str):
                                     source[str(key)] = value
-                        source_json = json.dumps(source, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
+                        source_json = json.dumps(
+                            source, sort_keys=True, ensure_ascii=True, separators=(",", ":")
+                        )
                         if len(source_json.encode("ascii")) > 16 * 1024:
                             source_json = "{}"
                         connection.execute(
                             "INSERT OR IGNORE INTO skill_version_provenance "
                             "(skill_id,version,package_name,snapshot_sha256,actor,operation,parent_version,"
                             "parent_sha256,source_json,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                            (skill_id, version, str(version_row["name"]), digest, "legacy", "legacy",
-                             parent_version, parent_digest, source_json, str(version_row["created_at"])),
+                            (
+                                skill_id,
+                                version,
+                                str(version_row["name"]),
+                                digest,
+                                "legacy",
+                                "legacy",
+                                parent_version,
+                                parent_digest,
+                                source_json,
+                                str(version_row["created_at"]),
+                            ),
                         )
                         prior_digests[(skill_id, version)] = digest
                     connection.execute(

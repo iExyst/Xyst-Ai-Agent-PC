@@ -49,12 +49,17 @@ def test_skill_versions_have_verified_content_digests_and_immutable_lineage(work
     assert original["provenance"]["operation"] == "create"
     assert len(original["provenance"]["snapshot_sha256"]) == 64
 
-    store.revise(identity, SkillRevision(**draft("Revised procedure.").model_dump(), expected_version=1))
+    store.revise(
+        identity, SkillRevision(**draft("Revised procedure.").model_dump(), expected_version=1)
+    )
     revised = store.version(identity, 2)
     assert revised["provenance"]["operation"] == "revise"
     assert revised["provenance"]["parent_version"] == 1
     assert revised["provenance"]["parent_sha256"] == original["provenance"]["snapshot_sha256"]
-    with pytest.raises(sqlite3.IntegrityError, match="provenance is immutable"), runs.connection() as connection:
+    with (
+        pytest.raises(sqlite3.IntegrityError, match="provenance is immutable"),
+        runs.connection() as connection,
+    ):
         connection.execute(
             "UPDATE skill_version_provenance SET operation='create' WHERE skill_id=? AND version=2",
             (identity,),
