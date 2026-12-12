@@ -52,7 +52,14 @@ def test_hermes_scan_caches_private_copy_group_for_identical_copy_resolution(
             version=None,
             description=None,
             path=str(package),
-            skills=[PluginSkill(name="shared", path="SKILL.md", description="A shared skill.")],
+            skills=[
+                PluginSkill(
+                    name="shared",
+                    path="SKILL.md",
+                    description="A shared skill.",
+                    source_sha256=hashlib.sha256(content).hexdigest(),
+                )
+            ],
             servers=[],
         )
         for package in (first_package, second_package)
