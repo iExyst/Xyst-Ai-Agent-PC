@@ -184,6 +184,7 @@ def external_procedure_catalog_page(
     toolsets: set[str],
     current_platform: str | None,
     higher_precedence_names: AbstractSet[str] = frozenset(),
+    disabled_names: AbstractSet[str] = frozenset(),
 ) -> dict[str, Any]:
     """Expose last owner-scanned external procedure metadata without file paths."""
     entries: list[dict[str, Any]] = []
@@ -245,6 +246,8 @@ def external_procedure_catalog_page(
                 ):
                     continue
                 requirements = cast(dict[str, Any], requirements)
+                if skill_name in disabled_names:
+                    continue
                 if category is not None and skill_category != category:
                     continue
                 if not procedure_matches_tool_conditions(

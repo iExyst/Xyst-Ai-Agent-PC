@@ -894,6 +894,7 @@ class Coordinator:
                     toolsets=available_toolsets(available_tools),
                     current_platform=execution_platform,
                     higher_precedence_names=higher_precedence_names,
+                    disabled_names=SkillStore(self.store).disabled_names(),
                 )
             )
             result = bounded_procedure_catalog(result)

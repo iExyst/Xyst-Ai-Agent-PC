@@ -184,6 +184,55 @@ def test_creation_directory_source_is_distinguished_in_catalog():
     assert "resolution" in schema["external_procedures"]["items"]["properties"]
 
 
+def test_external_catalog_omits_exact_disabled_declared_names():
+    scan = ProcedureSearchRootScan(
+        root_id="disabled-filter-root",
+        root_path="C:/private/disabled-root",
+        scanned_at="2026-12-11T00:00:00Z",
+        catalog={
+            "packages": [
+                {
+                    "name": "package",
+                    "package_path": ".",
+                    "source_format": "hermes_skill",
+                    "skills": [
+                        {
+                            "name": "Blocked Procedure",
+                            "path": "blocked/SKILL.md",
+                            "description": "hidden by the saved profile setting",
+                            "category": "",
+                            "allowed_tools": [],
+                            "declared_requirements": {},
+                        },
+                        {
+                            "name": "blocked procedure",
+                            "path": "lowercase/SKILL.md",
+                            "description": "different exact name",
+                            "category": "",
+                            "allowed_tools": [],
+                            "declared_requirements": {},
+                        },
+                    ],
+                }
+            ]
+        },
+        catalog_sha256="0" * 64,
+    )
+
+    result = external_procedure_catalog_page(
+        [scan],
+        limit=20,
+        offset=0,
+        category=None,
+        available_tools=set(),
+        toolsets=set(),
+        current_platform="windows",
+        disabled_names={"Blocked Procedure"},
+    )
+
+    assert [item["skill_name"] for item in result["external_procedures"]] == ["blocked procedure"]
+
+
 def test_procedure_catalog_applies_source_precedence_and_reports_same_tier_collisions():
     def scan(root_id: str, root_kind: str, *names: str) -> ProcedureSearchRootScan:
         return ProcedureSearchRootScan(

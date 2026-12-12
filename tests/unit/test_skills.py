@@ -198,6 +198,36 @@ def test_profile_disabled_name_is_persistent_global_and_blocks_catalog_and_selec
     }
 
 
+def test_deleting_disabled_name_preserves_setting_until_last_procedure_is_removed(
+    workspace_tmp_path,
+):
+    runs = RunStore(workspace_tmp_path / "disabled-name-delete.sqlite3")
+    store = SkillStore(runs)
+    other_project = workspace_tmp_path / "other-project"
+    other_project.mkdir()
+    first = store.create(
+        SkillDraft.model_validate({**draft().model_dump(), "name": "Retained disabled name"})
+    )
+    second = store.create(
+        SkillDraft.model_validate({**draft().model_dump(), "name": "Retained disabled name"}),
+        scope_path=str(other_project),
+    )
+    store.set_disabled(first["id"], SkillDisabledDecision(disabled=True))
+
+    store.delete(first["id"])
+    assert store.is_disabled(second["id"]) is True
+
+    store.delete(second["id"])
+    with runs.connection() as connection:
+        assert (
+            connection.execute(
+                "SELECT COUNT(*) FROM disabled_procedure_names WHERE name=?",
+                ("Retained disabled name",),
+            ).fetchone()[0]
+            == 0
+        )
+
+
 def test_project_scoped_procedures_are_isolated_from_other_workspaces(workspace_tmp_path):
     project_a = workspace_tmp_path / "project-a"
     project_b = workspace_tmp_path / "project-b"

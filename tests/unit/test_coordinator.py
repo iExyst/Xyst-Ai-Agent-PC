@@ -13,7 +13,7 @@ from xaa.runtime.states import RunState
 from xaa.storage.cli_chat import ChatSessionActiveError, CLIChatStore
 from xaa.storage.procedure_search_roots import ProcedureSearchRootStore
 from xaa.storage.runs import RunStore
-from xaa.storage.skills import SkillDraft, SkillStore
+from xaa.storage.skills import SkillDisabledDecision, SkillDraft, SkillStore
 
 
 class FixtureValidationTransport:
@@ -1324,6 +1324,16 @@ async def test_model_catalog_lists_untrusted_metadata_without_selecting_procedur
         ),
         scope_path=str(other_workspace),
     )
+    disabled_external = SkillStore(store).create(
+        SkillDraft(
+            name="disabled-external",
+            content="Disabled by the local profile setting.",
+            category="engineering",
+            required_tools=[],
+            required_permissions=[],
+        )
+    )
+    SkillStore(store).set_disabled(disabled_external["id"], SkillDisabledDecision(disabled=True))
 
     def add_imported(name, declared):
         return SkillStore(store).import_agent_plugin(
@@ -1402,6 +1412,14 @@ async def test_model_catalog_lists_untrusted_metadata_without_selecting_procedur
                             "path": "skills/external-other/SKILL.md",
                             "description": "Wrong category.",
                             "category": "writing",
+                            "allowed_tools": [],
+                            "declared_requirements": {},
+                        },
+                        {
+                            "name": "disabled-external",
+                            "path": "skills/disabled-external/SKILL.md",
+                            "description": "Disabled external metadata.",
+                            "category": "engineering",
                             "allowed_tools": [],
                             "declared_requirements": {},
                         },

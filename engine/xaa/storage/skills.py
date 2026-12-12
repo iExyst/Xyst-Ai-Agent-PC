@@ -2642,6 +2642,14 @@ class SkillStore:
                 )
         return self.get(identity)
 
+    def disabled_names(self) -> set[str]:
+        """Return exact declared names disabled for this local profile."""
+        with self.runs.connection() as connection:
+            rows = connection.execute(
+                "SELECT name FROM disabled_procedure_names ORDER BY name"
+            ).fetchall()
+        return {str(row["name"]) for row in rows}
+
     def is_disabled(self, identity: str) -> bool:
         with self.runs.connection() as connection:
             row = connection.execute(
@@ -2945,8 +2953,10 @@ class SkillStore:
         with self.runs.connection() as connection:
             connection.execute("BEGIN IMMEDIATE")
             active = connection.execute(
-                "SELECT active_version FROM skills WHERE id=?", (identity,)
+                "SELECT active_version,name FROM skills WHERE id=?", (identity,)
             ).fetchone()
+            if active is None:
+                raise KeyError(identity)
             if (
                 connection.execute(
                     "SELECT 1 FROM skill_pins WHERE skill_id=?", (identity,)
@@ -2954,7 +2964,7 @@ class SkillStore:
                 is not None
             ):
                 raise SkillConflict("Unpin the procedure before deleting it.")
-            if active is not None and active[0] is not None:
+            if active[0] is not None:
                 raise SkillConflict("Deprecate the procedure before deleting its active version.")
             if (
                 connection.execute(
@@ -2964,3 +2974,8 @@ class SkillStore:
                 != 1
             ):
                 raise KeyError(identity)
+            connection.execute(
+                "DELETE FROM disabled_procedure_names WHERE name=? "
+                "AND NOT EXISTS(SELECT 1 FROM skills WHERE name=?)",
+                (active["name"], active["name"]),
+            )
