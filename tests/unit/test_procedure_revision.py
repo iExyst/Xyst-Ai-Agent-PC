@@ -318,7 +318,7 @@ def test_model_resource_revision_writes_multiple_files_in_one_candidate_version(
     assert version_two["evaluation_evidence"]["evaluations"] == []
     assert skills.get(entry["id"])["latest_version"] == 2
     assert skills.version(entry["id"], 1)["assets"] == []
-    with pytest.raises(ValidationError, match="only once"):
+    with pytest.raises(ValidationError, match="write/removal path"):
         SkillResourceRevision(
             skill_id=entry["id"],
             expected_version=1,
@@ -326,13 +326,21 @@ def test_model_resource_revision_writes_multiple_files_in_one_candidate_version(
             content="First.",
             additional_resources=[{"path": "same.txt", "content": "Duplicate."}],
         )
-    with pytest.raises(ValidationError, match="only once"):
+    with pytest.raises(ValidationError, match="write/removal path"):
         SkillResourceRevision(
             skill_id=entry["id"],
             expected_version=1,
             path="same.txt",
             content="Replace this.",
             remove_paths=["same.txt"],
+        )
+    with pytest.raises(ValidationError, match="cannot be patched and written"):
+        SkillResourceRevision(
+            skill_id=entry["id"],
+            expected_version=1,
+            path="same.txt",
+            content="Replace this.",
+            additional_patches=[{"path": "same.txt", "old_string": "old", "new_string": "new"}],
         )
     with pytest.raises(ValidationError, match="at most eight"):
         SkillResourceRevision(
@@ -393,6 +401,13 @@ def test_model_resource_revision_applies_exact_patch_and_preserves_parent_versio
             path="references/guide.md",
             old_string="Step two.",
             new_string="Step two, then verify.",
+            additional_patches=[
+                {
+                    "path": "references/guide.md",
+                    "old_string": "then verify.",
+                    "new_string": "then verify completion.",
+                }
+            ],
         ),
     )
 
@@ -401,14 +416,17 @@ def test_model_resource_revision_applies_exact_patch_and_preserves_parent_versio
     assert result["resources"] == [
         {
             "path": "references/guide.md",
-            "sha256": hashlib.sha256(b"Step one. Step two, then verify.").hexdigest(),
+            "sha256": hashlib.sha256(b"Step one. Step two, then verify completion.").hexdigest(),
             "edit": "replaced",
         }
     ]
     assert (
         base64.b64decode(after["assets"][0]["content_base64"])
-        == b"Step one. Step two, then verify."
+        == b"Step one. Step two, then verify completion."
     )
+    assert json.loads(after["evaluation_evidence"]["source"]["resource_patch_counts"]) == {
+        "references/guide.md": 2
+    }
     assert after["provenance"]["operation"] == "model_resource_revision"
     assert after["evaluation_evidence"]["state"] == "candidate"
     assert skills.version(entry["id"], 1) == before
@@ -470,6 +488,27 @@ def test_model_resource_patch_rejects_ambiguous_missing_and_binary_targets(
                 path="assets/example.pdf",
                 old_string="example",
                 new_string="changed",
+            ),
+        )
+    with pytest.raises(SkillConflict, match="Exact old_string text was not found"):
+        skills.create_model_resource_revision_from_run(
+            run_id,
+            owner,
+            "broken-chain",
+            SkillResourceRevision(
+                skill_id=entry["id"],
+                expected_version=1,
+                path="references/repeated.md",
+                old_string="Repeat.",
+                new_string="Changed.",
+                replace_all=True,
+                additional_patches=[
+                    {
+                        "path": "references/repeated.md",
+                        "old_string": "Still Repeat.",
+                        "new_string": "Final.",
+                    }
+                ],
             ),
         )
     assert skills.get(entry["id"])["latest_version"] == 1
@@ -1548,6 +1587,22 @@ async def test_coordinator_commits_parallel_resource_calls_as_one_candidate(
             },
         },
         {
+            "id": "resource-batch-patch-again",
+            "type": "function",
+            "function": {
+                "name": "procedure_resource_revise",
+                "arguments": json.dumps(
+                    SkillResourceRevision(
+                        skill_id=entry["id"],
+                        expected_version=1,
+                        path="references/replace.md",
+                        old_string="updated",
+                        new_string="updated-again",
+                    ).model_dump(mode="json")
+                ),
+            },
+        },
+        {
             "id": "resource-batch-add-second",
             "type": "function",
             "function": {
@@ -1599,7 +1654,7 @@ async def test_coordinator_commits_parallel_resource_calls_as_one_candidate(
         "references/second.txt",
     ]
     assert base64.b64decode(latest["assets"][0]["content_base64"]) == b"new"
-    assert base64.b64decode(latest["assets"][1]["content_base64"]) == b"updated"
+    assert base64.b64decode(latest["assets"][1]["content_base64"]) == b"updated-again"
     assert base64.b64decode(latest["assets"][2]["content_base64"]) == b"second"
     assert latest["evaluation_evidence"]["provenance"] == "model_resource_batch_edit"
     with store.connection() as connection:
@@ -1610,6 +1665,7 @@ async def test_coordinator_commits_parallel_resource_calls_as_one_candidate(
     assert [(row["provider_call_id"], row["state"]) for row in records] == [
         ("resource-batch-add", "completed"),
         ("resource-batch-add-second", "completed"),
+        ("resource-batch-patch-again", "completed"),
         ("resource-batch-replace", "completed"),
     ]
     assert all(

@@ -406,12 +406,21 @@ class SkillResourceRevision(BaseModel):
                 media_type="text/plain",
                 sha256=hashlib.sha256(b"").hexdigest(),
             )
-        paths = [self.path, *(resource.path for resource in resources)]
-        paths.extend(patch.path for patch in patches)
-        paths.extend(self.remove_paths)
-        if len(set(paths)) != len(paths):
-            raise ValueError("Each linked resource path may appear only once in an edit.")
-        if len(paths) > 8:
+        resource_paths = [resource.path for resource in resources]
+        patch_paths = [patch.path for patch in patches]
+        if has_patch:
+            patch_paths.insert(0, self.path)
+        else:
+            resource_paths.insert(0, self.path)
+        fixed_paths = [*resource_paths, *self.remove_paths]
+        if len(set(fixed_paths)) != len(fixed_paths):
+            raise ValueError("Each linked resource write/removal path may appear only once.")
+        if set(fixed_paths).intersection(patch_paths):
+            raise ValueError(
+                "A linked resource path cannot be patched and written or removed together."
+            )
+        operation_count = len(resource_paths) + len(patch_paths) + len(self.remove_paths)
+        if operation_count > 8:
             raise ValueError("A linked resource edit can contain at most eight operations.")
         return self
 
@@ -1542,18 +1551,22 @@ class SkillStore:
                     ),
                 )
             patch_counts: dict[str, int] = {}
+            patched_texts: dict[str, str] = {}
             for patch in resource_patches:
                 asset = asset_map.get(patch.path)
                 if asset is None:
                     raise SkillConflict(f"The procedure has no linked resource at {patch.path!r}.")
                 if not is_text_asset_media_type(asset.media_type):
                     raise SkillConflict("Only linked UTF-8 text resources can be patched.")
-                try:
-                    prior_text = base64.b64decode(asset.content_base64, validate=True).decode(
-                        "utf-8"
-                    )
-                except (ValueError, UnicodeDecodeError) as exc:
-                    raise SkillConflict("The linked resource is not valid UTF-8 text.") from exc
+                if patch.path in patched_texts:
+                    prior_text = patched_texts[patch.path]
+                else:
+                    try:
+                        prior_text = base64.b64decode(asset.content_base64, validate=True).decode(
+                            "utf-8"
+                        )
+                    except (ValueError, UnicodeDecodeError) as exc:
+                        raise SkillConflict("The linked resource is not valid UTF-8 text.") from exc
                 replacement_count = prior_text.count(patch.old_string)
                 if replacement_count == 0:
                     raise SkillConflict(
@@ -1567,8 +1580,12 @@ class SkillStore:
                 revised_text = prior_text.replace(
                     patch.old_string, patch.new_string, -1 if patch.replace_all else 1
                 )
-                changed_resources.append(SkillResourceText(path=patch.path, content=revised_text))
-                patch_counts[patch.path] = replacement_count
+                patched_texts[patch.path] = revised_text
+                patch_counts[patch.path] = patch_counts.get(patch.path, 0) + replacement_count
+            changed_resources.extend(
+                SkillResourceText(path=path, content=content)
+                for path, content in patched_texts.items()
+            )
             edit_records: list[dict[str, str]] = []
             removed_records: list[dict[str, str]] = []
             for path in revision.remove_paths:
