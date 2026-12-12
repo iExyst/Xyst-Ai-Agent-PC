@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import io
+import sqlite3
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
@@ -36,6 +37,57 @@ def draft(content="Read the relevant files; check evidence before reporting."):
         required_tools=[{"name": "workspace.read_file", "version": "1"}],
         required_permissions=["workspace.read"],
     )
+
+
+def test_skill_versions_have_verified_content_digests_and_immutable_lineage(workspace_tmp_path):
+    runs = RunStore(workspace_tmp_path / "skill-snapshots.sqlite3")
+    store = SkillStore(runs)
+    created = store.create(draft())
+    identity = created["id"]
+    original = store.version(identity, 1)
+    assert original["provenance"]["actor"] == "local-user"
+    assert original["provenance"]["operation"] == "create"
+    assert len(original["provenance"]["snapshot_sha256"]) == 64
+
+    store.revise(identity, SkillRevision(**draft("Revised procedure.").model_dump(), expected_version=1))
+    revised = store.version(identity, 2)
+    assert revised["provenance"]["operation"] == "revise"
+    assert revised["provenance"]["parent_version"] == 1
+    assert revised["provenance"]["parent_sha256"] == original["provenance"]["snapshot_sha256"]
+    with pytest.raises(sqlite3.IntegrityError, match="provenance is immutable"), runs.connection() as connection:
+        connection.execute(
+            "UPDATE skill_version_provenance SET operation='create' WHERE skill_id=? AND version=2",
+            (identity,),
+        )
+
+    with runs.connection() as connection:
+        connection.execute(
+            "UPDATE skill_versions SET content='silently changed' WHERE skill_id=? AND version=1",
+            (identity,),
+        )
+    with pytest.raises(SkillConflict, match="snapshot digest"):
+        store.version(identity, 1)
+
+
+def test_schema_eighty_backfills_legacy_skill_version_lineage(workspace_tmp_path):
+    path = workspace_tmp_path / "skill-snapshot-migration.sqlite3"
+    runs = RunStore(path)
+    store = SkillStore(runs)
+    created = store.create(draft())
+    store.revise(
+        created["id"],
+        SkillRevision(**draft("Second immutable version.").model_dump(), expected_version=1),
+    )
+    with runs.connection() as connection:
+        connection.execute("DROP TABLE skill_version_provenance")
+        connection.execute("PRAGMA user_version=80")
+
+    migrated = SkillStore(RunStore(path))
+    first = migrated.version(created["id"], 1)["provenance"]
+    second = migrated.version(created["id"], 2)["provenance"]
+    assert first["actor"] == second["actor"] == "legacy"
+    assert second["parent_version"] == 1
+    assert second["parent_sha256"] == first["snapshot_sha256"]
 
 
 @pytest.mark.parametrize(

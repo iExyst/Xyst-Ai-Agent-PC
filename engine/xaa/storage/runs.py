@@ -23,8 +23,9 @@ from xaa.runtime.file_handles import opened_file_path
 from xaa.runtime.states import ALLOWED_TRANSITIONS, RunState
 from xaa.storage.artifact_names import safe_upload_filename
 from xaa.storage.conversation_index import install_cli_session_index, install_index
+from xaa.storage.skill_snapshots import package_snapshot_digest, package_snapshot_manifest
 
-DATABASE_SCHEMA_VERSION = 80
+DATABASE_SCHEMA_VERSION = 81
 
 _SKILL_SCOPE_MIGRATION_TABLES = (
     "skills",
@@ -34,6 +35,7 @@ _SKILL_SCOPE_MIGRATION_TABLES = (
     "skill_lifecycle_events",
     "skill_pins",
     "skill_version_assets",
+    "skill_version_provenance",
     "skill_python_dependency_environments",
     "skill_npm_dependency_environments",
 )
@@ -135,6 +137,21 @@ _SKILL_SCOPE_MIGRATION_DDL = {
             "FOREIGN KEY(skill_id,version) REFERENCES skill_versions(skill_id,version) ON DELETE CASCADE)"
         ),
     ),
+    "skill_version_provenance": (
+        ("skill_id", "version", "package_name", "snapshot_sha256", "actor", "operation",
+         "parent_version", "parent_sha256", "source_json", "created_at"),
+        ("CREATE TABLE skill_version_provenance (skill_id TEXT NOT NULL,version INTEGER NOT NULL,"
+         "package_name TEXT NOT NULL,snapshot_sha256 TEXT NOT NULL CHECK(length(snapshot_sha256)=64),"
+         "actor TEXT NOT NULL CHECK(actor IN ('local-user','model','legacy')),"
+         "operation TEXT NOT NULL CHECK(operation IN ('create','import','revise','model_draft',"
+         "'model_revision','model_resource_revision','model_resource_removal','legacy')),"
+         "parent_version INTEGER,parent_sha256 TEXT,source_json TEXT NOT NULL,created_at TEXT NOT NULL,"
+         "PRIMARY KEY(skill_id,version),FOREIGN KEY(skill_id,version) "
+         "REFERENCES skill_versions(skill_id,version) ON DELETE CASCADE,"
+         "CHECK((parent_version IS NULL AND parent_sha256 IS NULL) OR "
+         "(parent_version IS NOT NULL AND parent_sha256 IS NOT NULL AND length(parent_sha256)=64)),"
+         "CHECK(length(source_json)<=32768))"),
+    ),
     "skill_python_dependency_environments": (
         (
             "skill_id",
@@ -199,8 +216,14 @@ def _migrate_skill_scope_names(connection: sqlite3.Connection) -> None:
         _SKILL_SCOPE_MIGRATION_TABLES,
     ).fetchall()
     if any(
-        row["name"] not in {"skills_scope_name_insert", "skills_scope_name_update"}
-        or row["tbl_name"] != "skills"
+        not (
+            row["name"] in {"skills_scope_name_insert", "skills_scope_name_update"}
+            and row["tbl_name"] == "skills"
+        )
+        and not (
+            row["name"] == "skill_version_provenance_immutable_update"
+            and row["tbl_name"] == "skill_version_provenance"
+        )
         for row in triggers
     ):
         raise RuntimeError("Procedure scope migration requires an explicit trigger migration.")
@@ -927,6 +950,24 @@ class RunStore:
                     content BLOB NOT NULL,
                     PRIMARY KEY(skill_id,version,relative_path),
                     FOREIGN KEY(skill_id,version) REFERENCES skill_versions(skill_id,version) ON DELETE CASCADE
+                );
+                CREATE TABLE IF NOT EXISTS skill_version_provenance (
+                    skill_id TEXT NOT NULL,
+                    version INTEGER NOT NULL,
+                    package_name TEXT NOT NULL,
+                    snapshot_sha256 TEXT NOT NULL CHECK(length(snapshot_sha256)=64),
+                    actor TEXT NOT NULL CHECK(actor IN ('local-user','model','legacy')),
+                    operation TEXT NOT NULL CHECK(operation IN ('create','import','revise','model_draft',
+                        'model_revision','model_resource_revision','model_resource_removal','legacy')),
+                    parent_version INTEGER,
+                    parent_sha256 TEXT,
+                    source_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY(skill_id,version),
+                    FOREIGN KEY(skill_id,version) REFERENCES skill_versions(skill_id,version) ON DELETE CASCADE,
+                    CHECK((parent_version IS NULL AND parent_sha256 IS NULL) OR
+                        (parent_version IS NOT NULL AND parent_sha256 IS NOT NULL AND length(parent_sha256)=64)),
+                    CHECK(length(source_json)<=32768)
                 );
                 CREATE TABLE IF NOT EXISTS skill_lifecycle_events (
                     skill_id TEXT NOT NULL REFERENCES skills(id) ON DELETE CASCADE,
@@ -1830,6 +1871,88 @@ class RunStore:
                         "project_id TEXT NOT NULL REFERENCES trusted_project_skill_roots(id) ON DELETE CASCADE,"
                         "source_subpath TEXT NOT NULL CHECK(source_subpath IN "
                         "('.hermes/skills','.agents/skills')),UNIQUE(project_id,source_subpath))"
+                    )
+                if previous_schema_version < 81:
+                    connection.execute(
+                        "CREATE TABLE IF NOT EXISTS skill_version_provenance ("
+                        "skill_id TEXT NOT NULL,version INTEGER NOT NULL,package_name TEXT NOT NULL,"
+                        "snapshot_sha256 TEXT NOT NULL CHECK(length(snapshot_sha256)=64),"
+                        "actor TEXT NOT NULL CHECK(actor IN ('local-user','model','legacy')),"
+                        "operation TEXT NOT NULL CHECK(operation IN ('create','import','revise','model_draft',"
+                        "'model_revision','model_resource_revision','model_resource_removal','legacy')),"
+                        "parent_version INTEGER,parent_sha256 TEXT,source_json TEXT NOT NULL,created_at TEXT NOT NULL,"
+                        "PRIMARY KEY(skill_id,version),"
+                        "FOREIGN KEY(skill_id,version) REFERENCES skill_versions(skill_id,version) ON DELETE CASCADE,"
+                        "CHECK((parent_version IS NULL AND parent_sha256 IS NULL) OR "
+                        "(parent_version IS NOT NULL AND parent_sha256 IS NOT NULL AND length(parent_sha256)=64)),"
+                        "CHECK(length(source_json)<=32768))"
+                    )
+                    prior_digests: dict[tuple[str, int], str] = {}
+                    version_rows = connection.execute(
+                        "SELECT v.skill_id,v.version,v.content,v.required_tools,v.required_permissions,"
+                        "v.evaluation_evidence,v.created_at,s.name FROM skill_versions v "
+                        "JOIN skills s ON s.id=v.skill_id ORDER BY v.skill_id,v.version"
+                    ).fetchall()
+                    for version_row in version_rows:
+                        skill_id = str(version_row["skill_id"])
+                        version = int(version_row["version"])
+                        evidence: Any = json.loads(str(version_row["evaluation_evidence"]))
+                        if not isinstance(evidence, dict):
+                            raise TypeError("Cannot migrate invalid procedure version metadata.")
+                        evidence = cast(dict[str, Any], evidence)
+                        assets = connection.execute(
+                            "SELECT relative_path,media_type,sha256,content FROM skill_version_assets "
+                            "WHERE skill_id=? AND version=? ORDER BY relative_path",
+                            (skill_id, version),
+                        ).fetchall()
+                        asset_manifest: list[dict[str, str]] = []
+                        for asset in assets:
+                            raw = bytes(asset["content"])
+                            digest = hashlib.sha256(raw).hexdigest()
+                            if digest != str(asset["sha256"]):
+                                connection.execute(
+                                    "UPDATE skill_version_assets SET sha256=? WHERE skill_id=? AND version=? "
+                                    "AND relative_path=?",
+                                    (digest, skill_id, version, str(asset["relative_path"])),
+                                )
+                            asset_manifest.append({
+                                "path": str(asset["relative_path"]),
+                                "media_type": str(asset["media_type"]),
+                                "sha256": digest,
+                            })
+                        manifest = package_snapshot_manifest(
+                            name=str(version_row["name"]),
+                            content=str(version_row["content"]),
+                            required_tools=json.loads(str(version_row["required_tools"])),
+                            required_permissions=json.loads(str(version_row["required_permissions"])),
+                            description=str(evidence.get("description") or ""),
+                            category=str(evidence.get("category") or ""),
+                            assets=asset_manifest,
+                        )
+                        digest = package_snapshot_digest(manifest)
+                        parent_version = version - 1 if (skill_id, version - 1) in prior_digests else None
+                        parent_digest = prior_digests.get((skill_id, version - 1))
+                        source_value = evidence.get("source")
+                        source: dict[str, str] = {}
+                        if isinstance(source_value, dict):
+                            for key, value in cast(dict[Any, Any], source_value).items():
+                                if isinstance(value, str):
+                                    source[str(key)] = value
+                        source_json = json.dumps(source, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
+                        if len(source_json.encode("ascii")) > 16 * 1024:
+                            source_json = "{}"
+                        connection.execute(
+                            "INSERT OR IGNORE INTO skill_version_provenance "
+                            "(skill_id,version,package_name,snapshot_sha256,actor,operation,parent_version,"
+                            "parent_sha256,source_json,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                            (skill_id, version, str(version_row["name"]), digest, "legacy", "legacy",
+                             parent_version, parent_digest, source_json, str(version_row["created_at"])),
+                        )
+                        prior_digests[(skill_id, version)] = digest
+                    connection.execute(
+                        "CREATE TRIGGER IF NOT EXISTS skill_version_provenance_immutable_update "
+                        "BEFORE UPDATE ON skill_version_provenance BEGIN "
+                        "SELECT RAISE(ABORT,'procedure version provenance is immutable'); END"
                     )
             connection.execute(f"PRAGMA user_version={DATABASE_SCHEMA_VERSION}")
 

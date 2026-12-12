@@ -8043,6 +8043,9 @@ export interface components {
              */
             description: string;
             evaluation_evidence: components["schemas"]["SkillEvidence"];
+            /** Name */
+            name: string;
+            provenance: components["schemas"]["SkillVersionProvenance"];
             /** Required Permissions */
             required_permissions: string[];
             /** Required Tools */
@@ -8051,6 +8054,34 @@ export interface components {
             skill_id: string;
             /** Version */
             version: number;
+        };
+        /** SkillVersionProvenance */
+        SkillVersionProvenance: {
+            /**
+             * Actor
+             * @enum {string}
+             */
+            actor: "local-user" | "model" | "legacy";
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Operation
+             * @enum {string}
+             */
+            operation: "create" | "import" | "revise" | "model_draft" | "model_revision" | "model_resource_revision" | "model_resource_removal" | "legacy";
+            /** Parent Sha256 */
+            parent_sha256?: string | null;
+            /** Parent Version */
+            parent_version?: number | null;
+            /** Snapshot Sha256 */
+            snapshot_sha256: string;
+            /** Source */
+            source?: {
+                [key: string]: string;
+            };
         };
         /** SourcedKnowledgeRequest */
         SourcedKnowledgeRequest: {

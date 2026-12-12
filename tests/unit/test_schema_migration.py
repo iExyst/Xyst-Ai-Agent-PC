@@ -2438,10 +2438,10 @@ def test_schema_seventy_two_scopes_procedure_name_uniqueness_and_preserves_versi
         )
         assert tuple(
             connection.execute(
-                "SELECT relative_path,content FROM skill_version_assets "
+                "SELECT relative_path,content,sha256 FROM skill_version_assets "
                 "WHERE skill_id='legacy-skill' AND version=1"
             ).fetchone()
-        ) == ("notes/readme.md", b"preserve")
+        ) == ("notes/readme.md", b"preserve", hashlib.sha256(b"preserve").hexdigest())
         assert (
             connection.execute(
                 "SELECT payload FROM skill_lifecycle_events WHERE skill_id='legacy-skill'"

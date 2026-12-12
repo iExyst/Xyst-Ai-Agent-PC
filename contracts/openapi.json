@@ -11380,6 +11380,15 @@
           "evaluation_evidence": {
             "$ref": "#/components/schemas/SkillEvidence"
           },
+          "name": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "provenance": {
+            "$ref": "#/components/schemas/SkillVersionProvenance"
+          },
           "required_permissions": {
             "items": {
               "type": "string"
@@ -11406,6 +11415,8 @@
         "required": [
           "skill_id",
           "version",
+          "name",
+          "provenance",
           "content",
           "required_tools",
           "required_permissions",
@@ -11413,6 +11424,84 @@
           "created_at"
         ],
         "title": "SkillVersion",
+        "type": "object"
+      },
+      "SkillVersionProvenance": {
+        "additionalProperties": false,
+        "properties": {
+          "actor": {
+            "enum": [
+              "local-user",
+              "model",
+              "legacy"
+            ],
+            "title": "Actor",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "operation": {
+            "enum": [
+              "create",
+              "import",
+              "revise",
+              "model_draft",
+              "model_revision",
+              "model_resource_revision",
+              "model_resource_removal",
+              "legacy"
+            ],
+            "title": "Operation",
+            "type": "string"
+          },
+          "parent_sha256": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Sha256"
+          },
+          "parent_version": {
+            "anyOf": [
+              {
+                "maximum": 128.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Version"
+          },
+          "snapshot_sha256": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Snapshot Sha256",
+            "type": "string"
+          },
+          "source": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Source",
+            "type": "object"
+          }
+        },
+        "required": [
+          "actor",
+          "operation",
+          "snapshot_sha256",
+          "created_at"
+        ],
+        "title": "SkillVersionProvenance",
         "type": "object"
       },
       "SourcedKnowledgeRequest": {

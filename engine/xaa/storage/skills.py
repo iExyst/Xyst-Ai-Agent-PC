@@ -29,6 +29,7 @@ from xaa.extensions.npm_tarball_storage import (
 from xaa.extensions.procedure_dependencies import ProcedurePythonDependencyLock
 from xaa.extensions.wheelhouse_storage import ProcedureWheelhouseStore, WheelhouseStorageError
 from xaa.storage.runs import RunStore, utc_now
+from xaa.storage.skill_snapshots import package_snapshot_digest, package_snapshot_manifest
 
 MAX_PROCEDURE_TEXT_BYTES = 80 * 1024
 MAX_PROCEDURE_SELECTION_CONTEXT_BYTES = 256 * 1024
@@ -435,6 +436,28 @@ def snapshot_digest(snapshot: dict[str, Any]) -> str:
     ).hexdigest()
 
 
+def skill_package_digest(
+    *,
+    name: str,
+    content: str,
+    required_tools: list[dict[str, Any]],
+    required_permissions: list[str],
+    description: str,
+    category: str,
+    assets: list[dict[str, str]],
+) -> str:
+    manifest = package_snapshot_manifest(
+        name=name,
+        content=content,
+        required_tools=required_tools,
+        required_permissions=required_permissions,
+        description=description,
+        category=category,
+        assets=assets,
+    )
+    return package_snapshot_digest(manifest)
+
+
 def resolve_trial(
     connection: sqlite3.Connection, selection: SkillTrial, *, mode: str, workspace: str | None
 ) -> dict[str, Any]:
@@ -585,9 +608,32 @@ class SkillEvidence(BaseModel):
     evaluations: list[EvaluationRecord]
 
 
+class SkillVersionProvenance(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    actor: Literal["local-user", "model", "legacy"]
+    operation: Literal[
+        "create",
+        "import",
+        "revise",
+        "model_draft",
+        "model_revision",
+        "model_resource_revision",
+        "model_resource_removal",
+        "legacy",
+    ]
+    parent_version: int | None = Field(default=None, ge=1, le=128)
+    parent_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    snapshot_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    source: dict[str, str] = Field(default_factory=dict)
+    created_at: datetime
+
+
 class SkillVersion(BaseModel):
     skill_id: str
     version: int
+    name: str = Field(min_length=1, max_length=80)
+    provenance: SkillVersionProvenance
     content: str
     description: str = ""
     category: str = ""
@@ -647,6 +693,84 @@ class SkillConflict(ValueError):
     """A concurrent edit or duplicate name must be resolved explicitly."""
 
 
+MAX_SKILL_VERSION_SOURCE_BYTES = 16 * 1024
+
+
+def _stored_package_snapshot(
+    connection: sqlite3.Connection, identity: str, version: int
+) -> tuple[dict[str, Any], str] | None:
+    row = connection.execute(
+        "SELECT COALESCE(p.package_name,skills.name) AS package_name,skill_versions.content,skill_versions.required_tools,"
+        "skill_versions.required_permissions,skill_versions.evaluation_evidence "
+        "FROM skill_versions JOIN skills ON skills.id=skill_versions.skill_id "
+        "LEFT JOIN skill_version_provenance p ON p.skill_id=skill_versions.skill_id "
+        "AND p.version=skill_versions.version "
+        "WHERE skill_versions.skill_id=? AND skill_versions.version=?",
+        (identity, version),
+    ).fetchone()
+    if row is None:
+        return None
+    evidence: Any = json.loads(str(row["evaluation_evidence"]))
+    if not isinstance(evidence, dict):
+        raise SkillConflict("Stored procedure package metadata is invalid.")
+    evidence = cast(dict[str, Any], evidence)
+    assets = connection.execute(
+        "SELECT relative_path,media_type,sha256,content FROM skill_version_assets "
+        "WHERE skill_id=? AND version=? ORDER BY relative_path",
+        (identity, version),
+    ).fetchall()
+    asset_manifest: list[dict[str, str]] = []
+    for asset in assets:
+        raw = bytes(asset["content"])
+        actual_digest = hashlib.sha256(raw).hexdigest()
+        if actual_digest != str(asset["sha256"]):
+            raise SkillConflict("Stored procedure package resource failed its digest check.")
+        asset_manifest.append(
+            {
+                "path": str(asset["relative_path"]),
+                "media_type": str(asset["media_type"]),
+                "sha256": actual_digest,
+            }
+        )
+    required_tools = cast(list[dict[str, Any]], json.loads(str(row["required_tools"])))
+    required_permissions = cast(list[str], json.loads(str(row["required_permissions"])))
+    snapshot: dict[str, Any] = {
+        "name": str(row["package_name"]),
+        "content": str(row["content"]),
+        "required_tools": required_tools,
+        "required_permissions": required_permissions,
+        "description": str(evidence.get("description", "")),
+        "category": str(evidence.get("category", "")),
+        "assets": asset_manifest,
+    }
+    digest = skill_package_digest(**snapshot)
+    return snapshot, digest
+
+
+def _infer_skill_version_origin(
+    provenance: str, version: int
+) -> tuple[Literal["local-user", "model"], Literal[
+    "create",
+    "import",
+    "revise",
+    "model_draft",
+    "model_revision",
+    "model_resource_revision",
+    "model_resource_removal",
+]]:
+    if provenance == "model_draft":
+        return "model", "model_draft"
+    if provenance == "model_resource_removal":
+        return "model", "model_resource_removal"
+    if provenance in {"model_resource_revision", "model_resource_batch_edit", "model_mixed_revision"}:
+        return "model", "model_resource_revision"
+    if provenance == "model_revision":
+        return "model", "model_revision"
+    if provenance in {"agent_plugin", "agent_plugins_v1", "hermes_skill"}:
+        return "local-user", "import"
+    return "local-user", "create" if version == 1 else "revise"
+
+
 MODEL_PROCEDURE_RESULT_BYTES = 32 * 1024
 
 
@@ -670,12 +794,26 @@ class SkillStore:
         version: int,
         draft: SkillDraft,
         evidence: dict[str, Any] | None = None,
+        *,
+        actor: Literal["local-user", "model"] | None = None,
+        operation: Literal[
+            "create",
+            "import",
+            "revise",
+            "model_draft",
+            "model_revision",
+            "model_resource_revision",
+            "model_resource_removal",
+        ]
+        | None = None,
     ) -> None:
         version_evidence = dict(
             evidence or {"state": "candidate", "provenance": "user", "evaluations": []}
         )
+        version_evidence = cast(dict[str, Any], version_evidence)
         version_evidence["description"] = draft.description
         version_evidence["category"] = draft.category
+        created_at = utc_now()
         connection.execute(
             "INSERT INTO skill_versions VALUES (?,?,?,?,?,?,?)",
             (
@@ -685,15 +823,78 @@ class SkillStore:
                 json.dumps([tool.model_dump() for tool in draft.required_tools]),
                 json.dumps(draft.required_permissions),
                 json.dumps(version_evidence),
-                utc_now(),
+                created_at,
             ),
         )
+        asset_manifest: list[dict[str, str]] = []
         for asset in draft.assets:
             raw = base64.b64decode(asset.content_base64, validate=True)
+            if hashlib.sha256(raw).hexdigest() != asset.sha256:
+                raise SkillConflict("Procedure package resource failed its digest check.")
             connection.execute(
                 "INSERT INTO skill_version_assets VALUES (?,?,?,?,?,?,?)",
                 (identity, version, asset.path, asset.media_type, len(raw), asset.sha256, raw),
             )
+            asset_manifest.append(
+                {"path": asset.path, "media_type": asset.media_type, "sha256": asset.sha256}
+            )
+        package_sha256 = skill_package_digest(
+            name=draft.name.strip(),
+            content=draft.content,
+            required_tools=[tool.model_dump() for tool in draft.required_tools],
+            required_permissions=list(draft.required_permissions),
+            description=draft.description,
+            category=draft.category,
+            assets=asset_manifest,
+        )
+        prior_version = version - 1 if version > 1 else None
+        parent_sha256: str | None = None
+        if prior_version is not None:
+            prior_snapshot = _stored_package_snapshot(connection, identity, prior_version)
+            if prior_snapshot is None:
+                raise SkillConflict("The preceding procedure version is missing.")
+            parent_sha256 = prior_snapshot[1]
+            saved_parent = connection.execute(
+                "SELECT snapshot_sha256 FROM skill_version_provenance "
+                "WHERE skill_id=? AND version=?",
+                (identity, prior_version),
+            ).fetchone()
+            if saved_parent is not None and str(saved_parent["snapshot_sha256"]) != parent_sha256:
+                raise SkillConflict("The preceding procedure version failed its snapshot digest check.")
+
+        source_value = version_evidence.get("source")
+        source: dict[str, str] = {}
+        if isinstance(source_value, dict):
+            for key, value in cast(dict[Any, Any], source_value).items():
+                if isinstance(value, str):
+                    source[str(key)] = value
+        source_json = json.dumps(source, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
+        if len(source_json.encode("ascii")) > MAX_SKILL_VERSION_SOURCE_BYTES:
+            raise SkillConflict("Procedure version provenance exceeds its 16 KiB limit.")
+        provenance_kind = str(version_evidence.get("provenance", "user"))
+        if actor is None or operation is None:
+            inferred_actor, inferred_operation = _infer_skill_version_origin(
+                provenance_kind, version
+            )
+            actor = actor or inferred_actor
+            operation = operation or inferred_operation
+        connection.execute(
+            "INSERT INTO skill_version_provenance "
+            "(skill_id,version,package_name,snapshot_sha256,actor,operation,parent_version,parent_sha256,source_json,created_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?)",
+            (
+                identity,
+                version,
+                draft.name.strip(),
+                package_sha256,
+                actor,
+                operation,
+                prior_version,
+                parent_sha256,
+                source_json,
+                created_at,
+            ),
+        )
 
     def create(self, draft: SkillDraft, *, scope_path: str | None = None) -> dict[str, Any]:
         identity, now = str(uuid4()), utc_now()
@@ -2433,7 +2634,10 @@ class SkillStore:
             }
             if "source" in prior_evidence:
                 evidence["source"] = prior_evidence["source"]
-            self._insert_version(connection, identity, latest + 1, draft, evidence)
+            self._insert_version(
+                connection, identity, latest + 1, draft, evidence,
+                actor="local-user", operation="revise",
+            )
         return self.get(identity)
 
     def list(self) -> list[dict[str, Any]]:
@@ -2677,7 +2881,11 @@ class SkillStore:
             raise ValueError("Invalid procedure version.")
         with self.runs.connection() as connection:
             row = connection.execute(
-                "SELECT * FROM skill_versions WHERE skill_id=? AND version=?", (identity, version)
+                "SELECT v.*,p.package_name,p.snapshot_sha256,p.actor,p.operation,p.parent_version,"
+                "p.parent_sha256,p.source_json,p.created_at AS provenance_created_at "
+                "FROM skill_versions v LEFT JOIN skill_version_provenance p "
+                "ON p.skill_id=v.skill_id AND p.version=v.version "
+                "WHERE v.skill_id=? AND v.version=?", (identity, version)
             ).fetchone()
         if row is None:
             raise KeyError(identity)
@@ -2701,6 +2909,33 @@ class SkillStore:
             }
             for item in assets
         ]
+        with self.runs.connection() as connection:
+            stored_snapshot = _stored_package_snapshot(connection, identity, version)
+        if stored_snapshot is None:
+            raise KeyError(identity)
+        snapshot, digest = stored_snapshot
+        if value.get("snapshot_sha256") and str(value["snapshot_sha256"]) != digest:
+            raise SkillConflict("Procedure version failed its snapshot digest check.")
+        value["name"] = str(value.get("package_name") or snapshot["name"])
+        provenance_created_at = value.pop("provenance_created_at", None)
+        source_json = value.pop("source_json", "{}")
+        actor_value = cast(Literal["local-user", "model", "legacy"], value.pop("actor", "legacy"))
+        operation_value = cast(
+            Literal[
+                "create", "import", "revise", "model_draft", "model_revision",
+                "model_resource_revision", "model_resource_removal", "legacy",
+            ],
+            value.pop("operation", "legacy"),
+        )
+        value["provenance"] = SkillVersionProvenance(
+            actor=actor_value,
+            operation=operation_value,
+            parent_version=value.pop("parent_version", None),
+            parent_sha256=value.pop("parent_sha256", None),
+            snapshot_sha256=str(value.pop("snapshot_sha256", digest) or digest),
+            source=json.loads(str(source_json)),
+            created_at=datetime.fromisoformat(str(provenance_created_at or value["created_at"])),
+        ).model_dump(mode="json")
         return value
 
     def eligible_trials(self, identity: str, version: int) -> builtins.list[dict[str, Any]]:
