@@ -331,6 +331,32 @@ class SkillResourceText(BaseModel):
         return self
 
 
+class SkillResourcePatch(BaseModel):
+    """One exact text replacement in an existing linked text resource."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    path: str = Field(min_length=1, max_length=512)
+    old_string: str = Field(min_length=1, max_length=64 * 1024)
+    new_string: str = Field(max_length=64 * 1024)
+    replace_all: bool = False
+
+    @model_validator(mode="after")
+    def bounded_patch(self) -> "SkillResourcePatch":
+        SkillAsset(
+            path=self.path,
+            content_base64="",
+            media_type="text/plain",
+            sha256=hashlib.sha256(b"").hexdigest(),
+        )
+        if not self.old_string.strip():
+            raise ValueError("A linked-resource patch needs visible old_string text.")
+        if any(
+            len(value.encode("utf-8")) > 64 * 1024 for value in (self.old_string, self.new_string)
+        ):
+            raise ValueError("Linked-resource patch strings exceed 64 KiB.")
+        return self
+
+
 class SkillResourceRevision(BaseModel):
     """Edit up to eight linked resources in one candidate version."""
 
@@ -338,18 +364,41 @@ class SkillResourceRevision(BaseModel):
     skill_id: str = Field(min_length=1, max_length=128)
     expected_version: int = Field(ge=1, le=127)
     path: str = Field(min_length=1, max_length=512)
-    content: str = Field(max_length=64 * 1024)
+    content: str | None = Field(default=None, max_length=64 * 1024)
+    old_string: str | None = Field(default=None, max_length=64 * 1024)
+    new_string: str | None = Field(default=None, max_length=64 * 1024)
+    replace_all: bool = False
     additional_resources: list[SkillResourceText] = Field(
         default_factory=list[SkillResourceText], max_length=7
+    )
+    additional_patches: list[SkillResourcePatch] = Field(
+        default_factory=list[SkillResourcePatch], max_length=7
     )
     remove_paths: list[str] = Field(default_factory=list[str], max_length=1)
 
     @model_validator(mode="after")
     def bounded_resource(self) -> "SkillResourceRevision":
-        resources = [
-            SkillResourceText(path=self.path, content=self.content),
-            *self.additional_resources,
-        ]
+        has_patch = self.old_string is not None or self.new_string is not None
+        if (self.content is not None) == has_patch:
+            raise ValueError(
+                "Provide either resource content or an exact old_string/new_string patch."
+            )
+        if has_patch:
+            if self.old_string is None or self.new_string is None:
+                raise ValueError("A linked-resource patch needs both old_string and new_string.")
+            SkillResourcePatch(
+                path=self.path,
+                old_string=self.old_string,
+                new_string=self.new_string,
+                replace_all=self.replace_all,
+            )
+        else:
+            if self.replace_all:
+                raise ValueError("replace_all applies only to a targeted resource patch.")
+            assert self.content is not None
+            SkillResourceText(path=self.path, content=self.content)
+        resources = list(self.additional_resources)
+        patches = list(self.additional_patches)
         for path in self.remove_paths:
             SkillAsset(
                 path=path,
@@ -357,7 +406,9 @@ class SkillResourceRevision(BaseModel):
                 media_type="text/plain",
                 sha256=hashlib.sha256(b"").hexdigest(),
             )
-        paths = [resource.path for resource in resources] + self.remove_paths
+        paths = [self.path, *(resource.path for resource in resources)]
+        paths.extend(patch.path for patch in patches)
+        paths.extend(self.remove_paths)
         if len(set(paths)) != len(paths):
             raise ValueError("Each linked resource path may appear only once in an edit.")
         if len(paths) > 8:
@@ -1337,10 +1388,11 @@ class SkillStore:
             raise PermissionError("Specialists cannot revise user-library procedure resources.")
         if not call_id or len(call_id) > 128:
             raise ValueError("Procedure resource revision call identity is invalid.")
-        changed_resources = [
-            SkillResourceText(path=revision.path, content=revision.content),
-            *revision.additional_resources,
-        ]
+        changed_resources = list(revision.additional_resources)
+        if revision.content is not None:
+            changed_resources.insert(
+                0, SkillResourceText(path=revision.path, content=revision.content)
+            )
         calls = batch_calls or [
             (call_id, "procedure_resource_revise", revision.model_dump(mode="json"))
         ]
@@ -1478,6 +1530,45 @@ class SkillStore:
                 )
                 for item in prior_assets
             }
+            resource_patches = list(revision.additional_patches)
+            if revision.old_string is not None and revision.new_string is not None:
+                resource_patches.insert(
+                    0,
+                    SkillResourcePatch(
+                        path=revision.path,
+                        old_string=revision.old_string,
+                        new_string=revision.new_string,
+                        replace_all=revision.replace_all,
+                    ),
+                )
+            patch_counts: dict[str, int] = {}
+            for patch in resource_patches:
+                asset = asset_map.get(patch.path)
+                if asset is None:
+                    raise SkillConflict(f"The procedure has no linked resource at {patch.path!r}.")
+                if not is_text_asset_media_type(asset.media_type):
+                    raise SkillConflict("Only linked UTF-8 text resources can be patched.")
+                try:
+                    prior_text = base64.b64decode(asset.content_base64, validate=True).decode(
+                        "utf-8"
+                    )
+                except (ValueError, UnicodeDecodeError) as exc:
+                    raise SkillConflict("The linked resource is not valid UTF-8 text.") from exc
+                replacement_count = prior_text.count(patch.old_string)
+                if replacement_count == 0:
+                    raise SkillConflict(
+                        f"Exact old_string text was not found in linked resource {patch.path!r}."
+                    )
+                if replacement_count != 1 and not patch.replace_all:
+                    raise SkillConflict(
+                        f"Exact old_string occurs more than once in linked resource {patch.path!r}; "
+                        "confirm replace_all to change every occurrence."
+                    )
+                revised_text = prior_text.replace(
+                    patch.old_string, patch.new_string, -1 if patch.replace_all else 1
+                )
+                changed_resources.append(SkillResourceText(path=patch.path, content=revised_text))
+                patch_counts[patch.path] = replacement_count
             edit_records: list[dict[str, str]] = []
             removed_records: list[dict[str, str]] = []
             for path in revision.remove_paths:
@@ -1546,6 +1637,10 @@ class SkillStore:
                     "resource_revision_call_ids": json.dumps(resource_call_ids),
                     "content_revision_call_ids": json.dumps(content_call_ids),
                     "resource_removal_paths": json.dumps(revision.remove_paths),
+                    "resource_patch_paths": json.dumps(
+                        [patch.path for patch in resource_patches], separators=(",", ":")
+                    ),
+                    "resource_patch_counts": json.dumps(patch_counts, sort_keys=True),
                     "parent_version": str(current_version),
                     "parent_provenance": str(prior_evidence.get("provenance", "user")),
                 },

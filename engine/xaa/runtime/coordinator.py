@@ -110,6 +110,7 @@ from xaa.storage.skills import (
     SkillConflict,
     SkillContentRevision,
     SkillDraft,
+    SkillResourcePatch,
     SkillResourceRemoval,
     SkillResourceRevision,
     SkillResourceText,
@@ -1982,6 +1983,7 @@ class Coordinator:
             revision_calls: list[tuple[str, dict[str, Any]]] = []
             edit_calls: list[tuple[str, str, dict[str, Any]]] = []
             resources: list[SkillResourceText] = []
+            resource_patches: list[SkillResourcePatch] = []
             removals: list[str] = []
             resource_removal_operation: SkillResourceRemoval | None = None
             selected_id: str | None = None
@@ -2003,14 +2005,25 @@ class Coordinator:
                         expected_version = content_edit.expected_version
                     elif name == "procedure_resource_revise":
                         resource_edit = SkillResourceRevision.model_validate(arguments)
-                        resources.extend(
-                            [
+                        if resource_edit.content is not None:
+                            resources.append(
                                 SkillResourceText(
                                     path=resource_edit.path, content=resource_edit.content
-                                ),
-                                *resource_edit.additional_resources,
-                            ]
-                        )
+                                )
+                            )
+                        else:
+                            assert resource_edit.old_string is not None
+                            assert resource_edit.new_string is not None
+                            resource_patches.append(
+                                SkillResourcePatch(
+                                    path=resource_edit.path,
+                                    old_string=resource_edit.old_string,
+                                    new_string=resource_edit.new_string,
+                                    replace_all=resource_edit.replace_all,
+                                )
+                            )
+                        resources.extend(resource_edit.additional_resources)
+                        resource_patches.extend(resource_edit.additional_patches)
                         removals.extend(resource_edit.remove_paths)
                         skill_id = resource_edit.skill_id
                         expected_version = resource_edit.expected_version
@@ -2065,19 +2078,31 @@ class Coordinator:
                     raise PermissionError("This run has no grant to draft procedures.")
                 if revision_calls and not run.get("allow_procedure_revision"):
                     raise PermissionError("This run has no grant to revise procedure text.")
-                if resources and not run.get("allow_procedure_resource_revision"):
+                if (resources or resource_patches) and not run.get(
+                    "allow_procedure_resource_revision"
+                ):
                     raise PermissionError("This run has no grant to revise procedure resources.")
                 if removals and not run.get("allow_procedure_resource_removal"):
                     raise PermissionError("This run has no grant to remove procedure resources.")
-                if len(removals) > 1 or len(resources) + len(removals) > 8:
+                if len(removals) > 1 or len(resources) + len(resource_patches) + len(removals) > 8:
                     raise ValueError(
                         "Resource edits permit at most eight operations and one removal."
                     )
-                if not resources and not revision_calls and resource_removal_operation is None:
+                if (
+                    not resources
+                    and not resource_patches
+                    and not revision_calls
+                    and resource_removal_operation is None
+                ):
                     raise ValueError(
                         "A mixed draft batch must include a content or resource write."
                     )
-                if removals and not resources and resource_removal_operation is None:
+                if (
+                    removals
+                    and not resources
+                    and not resource_patches
+                    and resource_removal_operation is None
+                ):
                     raise ValueError("A removal batch must include a resource write operation.")
                 if selected_id is None or selected_version is None:
                     raise ValueError("Mixed procedure batch is missing its selected revision.")
@@ -2090,18 +2115,29 @@ class Coordinator:
                     if current_content is not None
                     else None
                 )
-                resource_revision = (
-                    SkillResourceRevision(
+                resource_revision = None
+                if resources:
+                    resource_revision = SkillResourceRevision(
                         skill_id=selected_id,
                         expected_version=selected_version,
                         path=resources[0].path,
                         content=resources[0].content,
                         additional_resources=resources[1:],
+                        additional_patches=resource_patches,
                         remove_paths=removals,
                     )
-                    if resources
-                    else None
-                )
+                elif resource_patches:
+                    first_patch, *additional_patches = resource_patches
+                    resource_revision = SkillResourceRevision(
+                        skill_id=selected_id,
+                        expected_version=selected_version,
+                        path=first_patch.path,
+                        old_string=first_patch.old_string,
+                        new_string=first_patch.new_string,
+                        replace_all=first_patch.replace_all,
+                        additional_patches=additional_patches,
+                        remove_paths=removals,
+                    )
                 edit_call_id = next(
                     call["id"]
                     for call in calls
@@ -2122,7 +2158,9 @@ class Coordinator:
                     edit_calls,
                     revision_calls,
                     resource_revision=resource_revision,
-                    resource_removal=(resource_removal_operation if not resources else None),
+                    resource_removal=(
+                        resource_removal_operation if resource_revision is None else None
+                    ),
                     content_revision=content_revision,
                 )
             except PermissionError:
@@ -2165,6 +2203,7 @@ class Coordinator:
                 raise PermissionError("Tool is not authorized in the current catalog.")
             batch_calls: list[tuple[str, str, dict[str, Any]]] = []
             resources: list[SkillResourceText] = []
+            resource_patches: list[SkillResourcePatch] = []
             removals: list[str] = []
             resource_removal_operation: SkillResourceRemoval | None = None
             current_content: str | None = None
@@ -2177,6 +2216,7 @@ class Coordinator:
                     if not isinstance(raw_arguments, dict):
                         raise TypeError("Procedure edit batch arguments must be objects.")
                     raw_arguments = cast(dict[str, Any], raw_arguments)
+                    current_patches: list[SkillResourcePatch] = []
                     if name == "procedure_revise":
                         content_edit = SkillContentRevision.model_validate(raw_arguments)
                         skill_id = content_edit.skill_id
@@ -2210,10 +2250,24 @@ class Coordinator:
                             )
                     elif name == "procedure_resource_revise":
                         revision = SkillResourceRevision.model_validate(raw_arguments)
-                        current_resources = [
-                            SkillResourceText(path=revision.path, content=revision.content),
-                            *revision.additional_resources,
-                        ]
+                        current_resources = list(revision.additional_resources)
+                        current_patches = list(revision.additional_patches)
+                        if revision.content is not None:
+                            current_resources.insert(
+                                0, SkillResourceText(path=revision.path, content=revision.content)
+                            )
+                        else:
+                            assert revision.old_string is not None
+                            assert revision.new_string is not None
+                            current_patches.insert(
+                                0,
+                                SkillResourcePatch(
+                                    path=revision.path,
+                                    old_string=revision.old_string,
+                                    new_string=revision.new_string,
+                                    replace_all=revision.replace_all,
+                                ),
+                            )
                         current_removals = revision.remove_paths
                         skill_id = revision.skill_id
                         expected_version = revision.expected_version
@@ -2230,16 +2284,19 @@ class Coordinator:
                     if skill_id != selected_id or expected_version != selected_version:
                         raise ValueError("All edit calls must target the same selected version.")
                     resources.extend(current_resources)
+                    if name == "procedure_resource_revise":
+                        resource_patches.extend(current_patches)
                     removals.extend(current_removals)
                     batch_calls.append((call["id"], name, raw_arguments))
                 if (
                     (
                         not resources
+                        and not resource_patches
                         and current_content is None
                         and resource_removal_operation is None
                     )
                     or len(removals) > 1
-                    or len(resources) + len(removals) > 8
+                    or len(resources) + len(resource_patches) + len(removals) > 8
                 ):
                     raise ValueError(
                         "A procedure edit batch needs a content/resource write or one standalone removal, with at most eight resource operations."
@@ -2255,18 +2312,29 @@ class Coordinator:
                     if current_content is not None
                     else None
                 )
-                revision = (
-                    SkillResourceRevision(
+                revision = None
+                if resources:
+                    revision = SkillResourceRevision(
                         skill_id=selected_id,
                         expected_version=selected_version,
                         path=resources[0].path,
                         content=resources[0].content,
                         additional_resources=resources[1:],
+                        additional_patches=resource_patches,
                         remove_paths=removals,
                     )
-                    if resources
-                    else None
-                )
+                elif resource_patches:
+                    first_patch, *additional_patches = resource_patches
+                    revision = SkillResourceRevision(
+                        skill_id=selected_id,
+                        expected_version=selected_version,
+                        path=first_patch.path,
+                        old_string=first_patch.old_string,
+                        new_string=first_patch.new_string,
+                        replace_all=first_patch.replace_all,
+                        additional_patches=additional_patches,
+                        remove_paths=removals,
+                    )
                 selected = run.get("procedure_trial")
                 if (
                     selected is None
@@ -2274,7 +2342,9 @@ class Coordinator:
                     or selected.get("version") != selected_version
                 ):
                     raise ValueError("Resource batch must target the selected procedure version.")
-                if resources and not run.get("allow_procedure_resource_revision"):
+                if (resources or resource_patches) and not run.get(
+                    "allow_procedure_resource_revision"
+                ):
                     raise PermissionError("This run has no grant to revise procedure resources.")
                 if removals and not run.get("allow_procedure_resource_removal"):
                     raise PermissionError("This run has no grant to remove procedure resources.")

@@ -365,6 +365,148 @@ def test_model_resource_revision_writes_multiple_files_in_one_candidate_version(
         )
 
 
+def test_model_resource_revision_applies_exact_patch_and_preserves_parent_version(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "procedure-resource-patch.sqlite3")
+    skills = SkillStore(store)
+    original = _draft()
+    original.assets = [
+        SkillAsset(
+            path="references/guide.md",
+            media_type="text/markdown",
+            sha256=hashlib.sha256(b"Step one. Step two.").hexdigest(),
+            content_base64=base64.b64encode(b"Step one. Step two.").decode("ascii"),
+        )
+    ]
+    entry = skills.create(original)
+    before = skills.version(entry["id"], 1)
+    run_id, owner = _resource_revision_run(store, entry["id"])
+
+    result = skills.create_model_resource_revision_from_run(
+        run_id,
+        owner,
+        "patch-resource",
+        SkillResourceRevision(
+            skill_id=entry["id"],
+            expected_version=1,
+            path="references/guide.md",
+            old_string="Step two.",
+            new_string="Step two, then verify.",
+        ),
+    )
+
+    after = skills.version(entry["id"], 2)
+    assert result["resource_edit"] == "replaced"
+    assert result["resources"] == [
+        {
+            "path": "references/guide.md",
+            "sha256": hashlib.sha256(b"Step one. Step two, then verify.").hexdigest(),
+            "edit": "replaced",
+        }
+    ]
+    assert (
+        base64.b64decode(after["assets"][0]["content_base64"])
+        == b"Step one. Step two, then verify."
+    )
+    assert after["provenance"]["operation"] == "model_resource_revision"
+    assert after["evaluation_evidence"]["state"] == "candidate"
+    assert skills.version(entry["id"], 1) == before
+
+
+def test_model_resource_patch_rejects_ambiguous_missing_and_binary_targets(
+    workspace_tmp_path: Path,
+) -> None:
+    store = RunStore(workspace_tmp_path / "procedure-resource-patch-errors.sqlite3")
+    skills = SkillStore(store)
+    original = _draft()
+    original.assets = [
+        SkillAsset(
+            path="references/repeated.md",
+            media_type="text/markdown",
+            sha256=hashlib.sha256(b"Repeat. Repeat.").hexdigest(),
+            content_base64=base64.b64encode(b"Repeat. Repeat.").decode("ascii"),
+        ),
+        SkillAsset(
+            path="assets/example.pdf",
+            media_type="application/pdf",
+            sha256=hashlib.sha256(b"%PDF-example").hexdigest(),
+            content_base64=base64.b64encode(b"%PDF-example").decode("ascii"),
+        ),
+    ]
+    entry = skills.create(original)
+    run_id, owner = _resource_revision_run(store, entry["id"])
+
+    ambiguous = SkillResourceRevision(
+        skill_id=entry["id"],
+        expected_version=1,
+        path="references/repeated.md",
+        old_string="Repeat.",
+        new_string="Changed.",
+    )
+    with pytest.raises(SkillConflict, match="occurs more than once"):
+        skills.create_model_resource_revision_from_run(run_id, owner, "ambiguous", ambiguous)
+    with pytest.raises(SkillConflict, match="not found"):
+        skills.create_model_resource_revision_from_run(
+            run_id,
+            owner,
+            "missing",
+            SkillResourceRevision(
+                skill_id=entry["id"],
+                expected_version=1,
+                path="references/repeated.md",
+                old_string="Absent.",
+                new_string="Changed.",
+            ),
+        )
+    with pytest.raises(SkillConflict, match="Only linked UTF-8 text"):
+        skills.create_model_resource_revision_from_run(
+            run_id,
+            owner,
+            "binary",
+            SkillResourceRevision(
+                skill_id=entry["id"],
+                expected_version=1,
+                path="assets/example.pdf",
+                old_string="example",
+                new_string="changed",
+            ),
+        )
+    assert skills.get(entry["id"])["latest_version"] == 1
+    skills.create_model_resource_revision_from_run(
+        run_id,
+        owner,
+        "replace-all",
+        SkillResourceRevision(
+            skill_id=entry["id"],
+            expected_version=1,
+            path="references/repeated.md",
+            old_string="Repeat.",
+            new_string="Changed.",
+            replace_all=True,
+        ),
+    )
+    patched = skills.version(entry["id"], 2)
+    repeated = next(
+        asset for asset in patched["assets"] if asset["path"] == "references/repeated.md"
+    )
+    assert base64.b64decode(repeated["content_base64"]) == b"Changed. Changed."
+    assert skills.get(entry["id"])["latest_version"] == 2
+    with pytest.raises(ValidationError, match="either resource content"):
+        SkillResourceRevision(
+            skill_id=entry["id"],
+            expected_version=1,
+            path="references/repeated.md",
+        )
+    with pytest.raises(ValidationError, match="both old_string and new_string"):
+        SkillResourceRevision(
+            skill_id=entry["id"],
+            expected_version=1,
+            path="references/repeated.md",
+            old_string="Repeat.",
+        )
+
+
 def test_model_resource_batch_atomically_replaces_and_removes_with_both_grants(
     workspace_tmp_path: Path,
 ) -> None:
@@ -1399,7 +1541,8 @@ async def test_coordinator_commits_parallel_resource_calls_as_one_candidate(
                         skill_id=entry["id"],
                         expected_version=1,
                         path="references/replace.md",
-                        content="updated",
+                        old_string="old",
+                        new_string="updated",
                     ).model_dump(mode="json")
                 ),
             },
